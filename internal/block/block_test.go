@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,5 +199,42 @@ func TestWebhook(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("没有收到解除推送")
+	}
+}
+
+// 全局白名单（含页面登记）中的地址不能封禁；地址加入白名单后，生效中的封禁解除、待审批的申请驳回。
+func TestTrustedAndReleaseMatching(t *testing.T) {
+	trusted := map[string]bool{}
+	m, err := New(Options{Cfg: config.BlockConfig{Enabled: true}, Path: filepath.Join(t.TempDir(), "block.json"), Trusted: func(ip string) bool { return trusted[ip] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted["203.0.113.9"] = true
+	var pe *ProtectedError
+	if _, err := m.Request("203.0.113.9", "x", 0, 0, "ana"); !errors.As(err, &pe) || !strings.Contains(err.Error(), "白名单") {
+		t.Fatalf("白名单中的地址不能封禁: %v", err)
+	}
+	a, _ := m.Request("203.0.113.1", "x", 0, 0, "ana")
+	m.Approve(a.ID, "root")
+	m.Request("203.0.113.2", "x", 0, 0, "ana")
+	c, _ := m.Request("203.0.113.3", "x", 0, 0, "ana")
+	m.Approve(c.ID, "root")
+	n := m.ReleaseMatching(func(ip string) bool { return ip == "203.0.113.1" || ip == "203.0.113.2" }, "root", "加入白名单：合作方")
+	if n != 2 {
+		t.Fatalf("处理条数 %d", n)
+	}
+	got := map[string]string{}
+	for _, it := range m.List(0) {
+		got[it.IP] = it.Status
+	}
+	if got["203.0.113.1"] != StatusReleased || got["203.0.113.2"] != StatusRejected || got["203.0.113.3"] != StatusActive {
+		t.Fatalf("状态: %v", got)
+	}
+	if act := m.Active(); len(act) != 1 || act[0] != "203.0.113.3" {
+		t.Fatalf("下发名单: %v", act)
+	}
+	var nilM *Manager
+	if nilM.ReleaseMatching(func(string) bool { return true }, "", "") != 0 {
+		t.Fatal("nil 安全")
 	}
 }

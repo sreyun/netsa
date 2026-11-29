@@ -6,7 +6,7 @@
 
 ## nginx
 
-默认 `main` / `combined` 格式即可直接识别。站点位于 CDN/负载均衡之后时，务必记录 `$http_x_forwarded_for`，并把 CDN 回源网段加入 `real_ip.trusted_proxies`；多站点建议记录 `$host`：
+默认 `main` / `combined` 格式即可直接识别。本机有多个站点（nginx、Nginx UI、1Panel、宝塔）时，数据源写 `discover: auto` 即可自动找到每个站点的日志并带上站点名，见[自动接入网站日志](configuration.md#自动接入网站日志)。站点位于 CDN/负载均衡之后时，务必记录 `$http_x_forwarded_for`，并把 CDN 回源网段加入 `real_ip.trusted_proxies`；多站点建议记录 `$host`：
 
 ```nginx
 log_format netsa '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent '

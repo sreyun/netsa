@@ -8,7 +8,7 @@ name: netsa
 services:
   netsa:
     # 默认跟随最新发布版本；生产环境建议在 .env 中固定版本，例如
-    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.15.2
+    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.16.0
     # 内网环境可改为私有仓库地址；从源码构建的镜像同样通过该变量指定（见 docs/deployment.md「从源码构建镜像」）
     image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
     container_name: netsa
@@ -54,6 +54,18 @@ services:
       # 必须挂载目录而不是单个文件：logrotate 轮转会创建新文件，单文件挂载会一直指向旧文件
       - /var/log/nginx:/logs/nginx:ro
       - /var/log:/logs/host:ro
+      # 可选：自动接入网站日志（configs/docker.yaml 中的 discover 数据源）。按宿主机原路径只读挂载，只挂载用到的面板；
+      # 容器以 uid 10001 运行，文件需要可读（读不到站点配置时按日志文件名推断站点名）
+      # 1Panel：
+      # - /opt/1panel/apps/openresty/openresty/www/sites:/opt/1panel/apps/openresty/openresty/www/sites:ro
+      # 宝塔：
+      # - /www/server/nginx/conf:/www/server/nginx/conf:ro
+      # - /www/server/panel/vhost:/www/server/panel/vhost:ro
+      # - /www/wwwlogs:/www/wwwlogs:ro
+      # nginx / Nginx UI：
+      # - /etc/nginx:/etc/nginx:ro
+      # - /var/log/nginx:/var/log/nginx:ro
+      # - /usr/local/etc/nginx-ui:/usr/local/etc/nginx-ui:ro
       # 可选：MaxMind GeoLite2 数据库（获得精确经纬度与 ASN）
       # - ./data/GeoLite2-City.mmdb:/app/data/GeoLite2-City.mmdb:ro
       # - ./data/GeoLite2-ASN.mmdb:/app/data/GeoLite2-ASN.mmdb:ro

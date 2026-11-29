@@ -114,7 +114,7 @@ go build -o bin/netsa ./cmd/netsa
 
 | 模块 | 能力 |
 |---|---|
-| [日志采集](docs/log-sources.md) | 实时跟踪文件（通配符、logrotate 轮转）、批量分析（含 `.gz`）、Syslog UDP / TCP / TLS（可双向认证）、[NetFlow / sFlow / IPFIX 采集](docs/log-sources.md#流量日志zeeknetflow--sflow-与云抗-d-服务)；发送端识别、白名单、限速与断流告警 |
+| [日志采集](docs/log-sources.md) | 实时跟踪文件（通配符、logrotate 轮转）、[自动接入 nginx / Nginx UI / 1Panel / 宝塔的全部网站日志](docs/configuration.md#自动接入网站日志)、批量分析（含 `.gz`）、Syslog UDP / TCP / TLS（可双向认证）、[NetFlow / sFlow / IPFIX 采集](docs/log-sources.md#流量日志zeeknetflow--sflow-与云抗-d-服务)；发送端识别、白名单、限速与断流告警 |
 | [攻击检测](docs/detection.md) | SQL 注入、XSS、命令执行、Log4Shell、SSRF、XXE、反序列化、WebShell、已知漏洞利用等特征规则，部分规则改编自 OWASP CRS；[libinjection 语法分析](docs/detection.md#语法分析libinjection)；[国产 OA、中间件漏洞接口签名](docs/detection.md#国产-oa中间件漏洞接口签名)；CC、暴力破解、撞库、接口遍历、端口扫描、WebShell 行为画像、数据外传、横向移动、带宽型 DDoS 等行为检测；多轮解码对抗常见绕过 |
 | [结果研判](docs/detection.md#研判复核用证据排除表面成功) | 按响应与会话证据区分已拦截、失败、未拦截、疑似成功；排除单页应用兜底页、统一错误页、未到达服务的“放行”、长连接重连、页面资源加载等表面现象 |
 | [主机与 DNS 检测](docs/log-sources.md#主机认证日志与-dns-日志) | SSH / RDP / VPN 暴力破解与破解成功、密码喷洒、日志被清除、新建账号与提权、[账号盗用](docs/detection.md#账号盗用)；[主机进程检测](docs/detection.md#主机进程检测)（Web 进程执行命令、反弹 Shell、凭证窃取、持久化）；DNSLog 带外回连、DNS 隧道、DGA、矿池域名 |

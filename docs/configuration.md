@@ -21,7 +21,9 @@
 | `server.demo_login` | 公开演示环境：登录页显示配置文件中的账号与密码（`server.username` / `password`，密码须为明文），可一键填入。只用于对外演示，生产环境不要开启 |
 | `syslog.tls` / `tls_cert` / `tls_key` / `tls_client_ca` | syslog over TLS 监听与证书；配置客户端 CA 时要求双向认证 |
 | `syslog.allowlist` / `senders` / `rate_limit` | 发送端白名单（`true` 时界面不能关闭）/ 配置文件登记的发送端（名称、分组、`allow` / `block`、断流阈值）/ 单发送端每秒日志上限 |
-| `alert.source_silence` / `sources[].silence` | 数据源断流告警的默认阈值（默认 30m，`off` 关闭）/ 单个数据源的阈值 |
+| `sources[].discover` / `discover_root` | 自动接入网站日志：`auto` 或 `nginx`、`nginxui`、`1panel`、`bt`（宝塔）的列表，按 nginx 配置与面板目录找到每个站点的日志与站点名，每分钟重新查找，新建的站点自动接入，可以不写 `paths`；宿主机根目录的挂载位置（见[自动接入网站日志](#自动接入网站日志)） |
+| `sources[].paths` / `host` | 日志路径，支持通配符（每 10 秒重新匹配，新出现的文件从头读取）；可含一处 `{host}`，匹配到的部分作为站点名 / 日志中没有 `$host` 时的固定站点名 |
+| `alert.source_silence` / `sources[].silence` | 数据源断流告警的默认阈值（默认 30m，`off` 关闭）/ 单个数据源的阈值；通配符、`{host}` 与自动接入匹配到的所有文件合并判断 |
 | `flow.netflow` / `sflow` / `sampling` / `exporters` / `allowlist` / `window` | 流量采集：NetFlow v5 / v9 与 IPFIX、sFlow v5 的 UDP 监听地址（为空不启用）/ 设备没有报告采样率时使用的采样率 / 按设备（地址或网段）登记名称与采样率 / 只接收登记的设备（UDP 源地址可伪造，建议开启）/ 合并窗口（默认 10s） |
 | `deception.paths` / `tokens` / `accounts` / `hosts` / `file` | 诱饵：诱饵路径（`*` 结尾为前缀）/ 写在诱饵内容中的线索 / 诱饵账号 / 蜜罐地址（IP、网段或 `地址:端口`）/ 页面登记的诱饵与命中记录文件（默认 `deception.json`）；与“事件处置 → 诱饵”中登记的合并生效 |
 | `ai_usage.enabled` / `policies` / `services` / `disable` / `retention_days` / `max_records` / `file` | [AI 使用统计](ai-usage.md)：开关（默认开启）/ 服务的使用策略（服务编号 → `allow` / `restrict` / `deny`）/ 新增服务或按 `id` 覆盖内置服务 / 停用的内置服务 / 按天统计的保留天数（默认 62）/ 记录数上限（默认 300000，约 40 MB）/ 状态文件（默认 `aiuse.json.gz`）；与“风险管理 → AI 使用 → 服务目录”中的设定合并生效，页面设定的策略优先 |
@@ -34,7 +36,7 @@
 | `detect.thresholds` | 行为检测阈值：CC、目录扫描、暴力破解、端口扫描、主机探测、洪泛，以及分布式暴力破解（`dist_window`、`dist_brute_*`）、分布式 CC（`dist_cc_*`）、多源 DDoS（`ddos_events`、`ddos_sources`）、数据外传（`exfil_window`、`exfil_bytes`）、单来源下载量突增（`download_window`、`download_bytes`）、带宽型 DDoS（`ddos_bps`、`ddos_pps`）、接口遍历（`enum_*`）、周期性外连（`beacon_conns`）、主机认证（`auth_failures`、`auth_users`）、DNS（`dns_nxdomain`、`dns_subdomains`） |
 | `alert.webhooks` | 配置文件方式的告警机器人：`type`、`url`、`secret`（加签）、`levels`（多选 medium / high / critical） |
 | `server.web_dir` / `serve -web` | 从磁盘目录加载前端页面，用于定制界面 |
-| `detect.whitelist` | 自有监控、扫描器等白名单，只统计流量不检测 |
+| `detect.whitelist` | 全局白名单：IP、网段、地址范围或 IPv4 通配，IPv4 / IPv6、内网与公网均可；名单内的来源只统计流量、不检测、不能封禁。与“事件处置 → 全局白名单”中登记的合并生效（见[全局白名单](#全局白名单)） |
 | `detect.rules_file` | 自定义规则；与内置规则 ID 相同时覆盖内置规则，`disable` 可禁用内置规则，`methods` 可限定 HTTP 方法 |
 | `real_ip.trusted_proxies` / `trusted_presets` | 可信代理网段；`trusted_presets: [cloudflare]` 使用内置的 Cloudflare 回源网段 |
 | `real_ip.auto_learn` | 反向代理自动识别（默认开启）：内网 / 本机地址持续携带 X-Forwarded-For 且客户端分散时自动按可信代理还原；公网节点只提示 |
@@ -54,6 +56,59 @@
 | `archive.dsn` / `NETSA_ARCHIVE_DSN` | 可选的 PostgreSQL 告警归档连接串，不配置则不启用 |
 | `archive.retention_years` | 归档保留周期（年）：`0` 永久保留（默认）；`N` 至少保留最近 N 年，更早的月分区整表删除 |
 | `archive.batch_size` / `flush_interval` / `queue_size` | 每批写入条数（1000）/ 最长等待（2s）/ 内存队列容量（10 万） |
+
+## 自动接入网站日志
+
+一个数据源接入本机所有网站的访问日志与错误日志，不用逐个填写路径，站点名自动带上（默认的 `main` 日志格式里没有 `$host`）：
+
+```yaml
+sources:
+  - name: sites
+    type: nginx
+    discover: auto        # 或只写需要的：[1panel]、[bt]、[nginx, nginxui]
+```
+
+| 类型 | 查找方式 | 站点名 |
+| --- | --- | --- |
+| `1panel` | OpenResty 网站目录 `sites/<网站代号>/log/access.log`、`error.log`（v1 在 `/opt/1panel/apps/openresty/openresty/www/sites`，v2 在 `/opt/1panel/www/sites`；安装目录取自 `/usr/local/bin/1pctl` 的 `BASE_DIR`） | 网站代号（默认是主域名） |
+| `bt`（宝塔） | `/www/server/nginx/conf/nginx.conf` 及其 include 的站点配置（`/www/server/panel/vhost/nginx/*.conf`）、`/www/server/panel/vhost/apache/*.conf` 的 `CustomLog`；都找不到时按 `/www/wwwlogs` 下的文件名 | `server_name` / `ServerName`；按文件名时取 `a.com.log`、`a.com.error.log`、`a.com-access_log` 中的域名 |
+| `nginx` | `/etc/nginx/nginx.conf`、`/usr/local/nginx/conf/nginx.conf`、`/usr/local/openresty/nginx/conf/nginx.conf` 及其 include 的配置；找不到配置时按 `/var/log/nginx` 下的文件名 | 每个 `server` 的 `server_name`；日志路径中的 `$host` 按路径取 |
+| `nginxui` | Nginx UI 的 `app.ini`（`/usr/local/etc/nginx-ui/` 或 `/etc/nginx-ui/`）中 `[nginx]` 的 `ConfigDir` / `ConfigPath` 与 `AccessLogPath` / `ErrorLogPath`；没有 `app.ini` 时同 `nginx` | 同 `nginx` |
+
+- nginx 配置按 nginx 的规则读取：跟随 `include`（相对路径以 `nginx.conf` 所在目录为准），`server` 中（含其中的 `location`）的 `access_log` / `error_log` 归该站点，`http` 级别的日志与全局错误日志不带站点名；`off`、`syslog:`、`/dev/stdout`、`stream` 中的日志与含其他变量的路径跳过。多个站点共用的日志不带站点名，并提示需要在日志格式中记录 `$host`。
+- 每分钟重新查找一次：面板中新建的站点最迟约 1 分钟后接入，新文件从头读取；删除的站点在日志文件消失 10 分钟后停止跟踪。读取断点、轮转处理与普通数据源相同；同一个文件已由明确配置的数据源读取时（例如原来的 `nginx` 数据源），自动接入跳过它，不会重复统计。
+- 状态页与事件中的数据源名称为 `sites:a.com.log`、`sites:a.com/access.log`（文件名不含站点名时加上站点名）；断流告警按整个数据源判断，访问量很小的站点长时间没有日志不会逐个告警。
+- 先预览能找到什么：`netsa discover`（Docker 中为 `docker compose exec netsa /app/netsa discover -c /app/configs/docker.yaml`），列出每个日志文件、站点名与依据，以及提示（日志目录没有挂载、共用日志等）。启动日志中也会列出自动接入的结果。
+- `discover` 只能在一个数据源中使用（需要的类型写在同一个列表里），可以与 `paths` 同时写。
+
+**Docker 部署**：程序在容器中运行，需要把宿主机上的配置与日志目录挂载进容器。推荐按原路径只读挂载，路径不用换算，只挂载用到的面板：
+
+```yaml
+    volumes:
+      # 1Panel
+      - /opt/1panel/apps/openresty/openresty/www/sites:/opt/1panel/apps/openresty/openresty/www/sites:ro
+      # 宝塔
+      - /www/server/nginx/conf:/www/server/nginx/conf:ro
+      - /www/server/panel/vhost:/www/server/panel/vhost:ro
+      - /www/wwwlogs:/www/wwwlogs:ro
+      # nginx / Nginx UI
+      - /etc/nginx:/etc/nginx:ro
+      - /var/log/nginx:/var/log/nginx:ro
+      - /usr/local/etc/nginx-ui:/usr/local/etc/nginx-ui:ro
+```
+
+容器以 uid 10001 运行，文件需要对它可读；读不到站点配置时（如宝塔的 `panel/vhost` 权限收紧）自动按日志文件名推断站点名。也可以把宿主机根目录只读挂载到 `/host`（`- /:/host:ro`）：`discover_root` 为空时原路径找不到会再到 `/host` 下找，也可以明确写 `discover_root: /host`。这种方式容器能读到宿主机的全部文件，按需选择。
+
+**按路径取站点名**：日志路径固定、只是不想逐个写站点时，也可以在 `paths` 中用 `{host}` 代替路径里的站点名，例如 1Panel 的 `/opt/1panel/apps/openresty/openresty/www/sites/{host}/log/access.log`、宝塔的 `["/www/wwwlogs/{host}.log", "/www/wwwlogs/{host}.error.log"]`。`{host}` 按通配符 `*` 匹配一级目录名或文件名中的一段，每条路径最多一处，所在这一级不能再有其他通配符，不能与 `host` 同时设置；同一个文件被多条路径匹配时取更具体（固定字符更多）的一条，上例中 `a.com.error.log` 的站点名是 `a.com`。
+
+## 全局白名单
+
+名单内的来源只统计流量、不做攻击检测：不告警、不计入攻击统计与威胁评分、不参与自学习，也不能被联动封禁。
+
+- **写法**：单个 IP（`203.0.113.10`、`2001:db8::1`）、网段（`10.0.0.0/8`、`2001:db8::/32`）、地址范围（`192.168.1.10-192.168.1.50`，IPv4 可简写为 `192.168.1.10-50`）、IPv4 通配（`172.16.*.*`）。内网与公网地址均可；IPv4 映射的 IPv6 地址（`::ffff:1.2.3.4`）按 IPv4 匹配。范围最大 IPv4 `/8`、IPv6 `/7`，避免误把大量来源排除在检测之外。
+- **两个来源**：配置文件 `detect.whitelist`（启动时校验写法，修改后重启生效，页面上只读）；“事件处置 → 全局白名单”中由管理员登记（必须填写说明，立即生效，不需要重启，保存在状态目录的 `whitelist.json`，登记与删除写入操作审计）。页面上可以查询某个 IP 是否在名单中、命中的是哪一条，每条显示放行的日志数与最近命中时间。
+- **范围**：判断的是日志的来源地址（反向代理之后按还原的真实地址）；内网主机出站连接的公网目的地址在名单中时（信任的外部服务，如被情报误标的 CDN、合作方接口）同样不检测。攻击白名单中服务器的流量照常检测（白名单信任的是来源，不是被访问的目标），内网主机的 DNS 查询与主机失陷迹象也照常检测。
+- 加入白名单后，名单内地址生效中的联动封禁自动解除、待审批的申请驳回；已有的告警与攻击源记录保留。
 
 ## 运行注意事项
 

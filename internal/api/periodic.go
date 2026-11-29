@@ -291,9 +291,15 @@ func (s *Server) BuildPeriodReport(kind, rng string) *PeriodReport {
 		}
 		r.Summary = append(r.Summary, line+"。")
 	}
+	silent := map[string]bool{}
 	for _, st := range r.Sources {
-		if st.Silent {
-			r.Summary = append(r.Summary, "数据源 "+st.Name+" 已断流，存在监测盲区。")
+		name := st.Name
+		if st.Group != "" { // 断流按配置的数据源整体判断：通配符匹配到的多个文件（如每个站点的日志）只写一次
+			name = st.Group
+		}
+		if st.Silent && !silent[name] {
+			silent[name] = true
+			r.Summary = append(r.Summary, "数据源 "+name+" 已断流，存在监测盲区。")
 		}
 	}
 	return r

@@ -39,13 +39,14 @@ home:
   lat: 31.23
   lon: 121.47
 
-# 日志数据源：type 为 auto 时自动识别格式；paths 支持通配符，新出现的文件会被自动发现
+# 日志数据源：type 为 auto 时自动识别格式；paths 支持通配符，每 10 秒重新匹配，新出现的文件从头读取。
+# paths 中可写一处 {host}：按通配符匹配，匹配到的部分作为站点名，如 1Panel 的 .../www/sites/{host}/log/access.log、宝塔的 /www/wwwlogs/{host}.log
 sources:
   - name: nginx
     type: auto            # auto | nginx | firewall | dns | auth | nginx_json | netfilter | pfsense | windows_firewall | cisco_asa | kv_firewall | json_firewall
     paths: ["/var/log/nginx/*access*.log"]
     from_beginning: false # true 表示每次启动都先分析已有内容（适合演示或一次性补录；长期运行建议 false，避免重启后重复统计）
-    host: ""              # 日志中没有 $host 时用于区分站点
+    host: ""              # 日志中没有 $host 时用于区分站点（paths 中含 {host} 时不能再设置）
     silence: ""           # 断流告警阈值（如 10m、2h；off 关闭），为空使用 alert.source_silence
     # 使用自定义 log_format 时，把 nginx.conf 中的格式原样粘贴到这里：
     # log_format: '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$http_x_forwarded_for" $request_time $host'
@@ -55,6 +56,13 @@ sources:
   #   type: nginx
   #   paths: ["/var/log/nginx/*error*.log"]
   #   silence: "off"
+  # 自动接入网站日志：按 nginx 配置（含 include）与面板目录找到每个站点的访问日志、错误日志与站点名（server_name / 站点目录），
+  # 每分钟重新查找，新建的站点自动接入，不用写 paths。类型：auto，或 nginx、nginxui（Nginx UI）、1panel、bt（宝塔）的列表；
+  # discover 只能在一个数据源中使用。先运行 netsa discover 预览能找到哪些日志。说明见 docs/configuration.md「自动接入网站日志」
+  # - name: sites
+  #   type: nginx
+  #   discover: auto
+  #   discover_root: ""   # 宿主机根目录的挂载位置（容器中把宿主机 / 挂载到 /host 时填 /host）；为空时先找原路径，再找 /host 下
   - name: firewall
     type: firewall
     paths: ["/var/log/ufw.log", "/var/log/kern.log", "/var/log/firewalld"]
@@ -212,7 +220,10 @@ detect:
   # 等级判定：规则里的 severity 只是建议值，最终等级由分类底线 + 响应结果统一裁决
   # （已拦截 / 失败的利用最高为高危，只有 2xx 响应的疑似成功也最高为高危，有证据的成功利用与失陷迹象才为严重）。详见 docs/detection.md「威胁等级判定」。
   rules_file: ""                 # 自定义规则，例如 configs/rules.example.yaml
-  whitelist: []                  # 白名单 IP/网段（只统计流量，不做检测），例如自有监控与扫描器
+  # 全局白名单：名单内的来源只统计流量、不做检测、不能封禁，例如自有监控、内部扫描器、合作方接口。写法：IP（203.0.113.10、2001:db8::1）、
+  # 网段（10.0.0.0/8、2001:db8::/32）、地址范围（192.168.1.10-192.168.1.50，可简写为 192.168.1.10-50）、IPv4 通配（172.16.*.*），内网与公网均可。
+  # 与大屏“事件处置 → 全局白名单”中登记的合并生效（页面登记立即生效，这里修改后重启生效）
+  whitelist: []
   success_min_bytes: 1           # 2xx 响应体大于该值才研判为“疑似成功”
   alerts_per_rule: 5             # 同一 IP 同一规则 10 分钟内最多记录的告警条数（计数不受影响）
   thresholds:

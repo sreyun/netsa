@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,8 @@ type Stat struct {
 	Silence    string    `json:"silence,omitempty"`
 	Silent     bool      `json:"silent,omitempty"`
 	LastActive time.Time `json:"last_active,omitempty"`
+	// Group 为断流检测的分组：配置的数据源名称（通配符匹配到的多个文件同属一组）或 syslog；离线分析为空
+	Group string `json:"group,omitempty"`
 }
 
 type source struct {
@@ -67,6 +70,7 @@ type source struct {
 	track    *offsetTracker
 	pos      func() (checkpoint, bool)
 	live     atomic.Bool   // 已追上文件末尾，之后读到的都是实时写入的日志
+	auto     bool          // 自动发现（discover）的文件
 	tf       timeFix       // 时区偏差自动校正
 	offsetFn func() string // 非空时用于展示时区校正情况（syslog 汇总多个发送端）
 	detectFn func() string // 非空时用于展示识别出的格式（syslog 汇总多个发送端）
@@ -115,12 +119,18 @@ type Manager struct {
 	batches map[*model.Event]batchRef
 	mu      sync.Mutex
 	sources []*source
+	// retired 是各断流分组中已移除的数据源（通配符匹配的文件已删除）读过的行数，由 mu 保护：
+	// 分组的累计行数因此不会因移除文件而减少，否则移除的那一分钟里其他文件的新日志会被抵消，误判为没有新日志
+	retired map[string]lineCount
 	smu     sync.Mutex
 	silence map[string]*silenceState
 	wg      sync.WaitGroup
-	// 测试中缩短文件被删除后的处理时限（零值使用 rotateGrace / fileGoneAfter）
-	goneGrace, goneAfter time.Duration
+	// 测试中缩短文件被删除后的处理时限与重新匹配通配符的间隔（零值使用 rotateGrace / fileGoneAfter / rescanEvery）
+	goneGrace, goneAfter, rescan time.Duration
 }
+
+// lineCount 是读取的行数与其中无法解析的行数。
+type lineCount struct{ lines, failed int64 }
 
 // NewManager 创建管理器，buffer 为输出通道可缓存的批数。
 func NewManager(buffer int) *Manager {
@@ -147,9 +157,38 @@ func (m *Manager) remove(s *source) {
 	for i, x := range m.sources {
 		if x == s {
 			m.sources = append(m.sources[:i:i], m.sources[i+1:]...)
+			if s.group != "" {
+				if m.retired == nil {
+					m.retired = map[string]lineCount{}
+				}
+				r := m.retired[s.group]
+				r.lines += s.lines.Load()
+				r.failed += s.failed.Load()
+				m.retired[s.group] = r
+			}
 			return
 		}
 	}
+}
+
+// readBy 返回已在读取文件 path 的、明确配置的数据源名称（同一个文件，按文件身份判断）；没有时返回空。
+func (m *Manager) readBy(path string) string {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	m.mu.Lock()
+	srcs := append([]*source(nil), m.sources...)
+	m.mu.Unlock()
+	for _, s := range srcs {
+		if s.auto || s.group == "" {
+			continue
+		}
+		if si, err := os.Stat(s.path); err == nil && os.SameFile(fi, si) {
+			return s.name
+		}
+	}
+	return ""
 }
 
 // QueueLen / QueueCap 返回事件投递通道的当前批次数与容量：长度持续接近容量说明下游处理不过来。
@@ -167,6 +206,7 @@ func (m *Manager) Stats() []Stat {
 	for _, s := range srcs {
 		st := s.stat()
 		if s.group != "" {
+			st.Group = s.group
 			st.Silence, st.Silent, st.LastActive = m.silenceView(s.group, s.silence)
 		}
 		out = append(out, st)
@@ -341,60 +381,135 @@ func (m *Manager) StartSource(ctx context.Context, sc config.SourceConfig) error
 	if strings.TrimSpace(sc.Silence) != "" {
 		silence, _ = config.ParseSilence(sc.Silence, 0)
 	}
-	var smu sync.Mutex // 保护 started：跟踪协程在通配符文件消失后会移除记录
-	started := map[string]bool{}
-	seen := &fileSet{}
-	scan := func(first bool) {
-		for _, pattern := range sc.Paths {
-			wild := strings.ContainsAny(pattern, "*?[")
-			matches, _ := filepath.Glob(pattern)
-			if len(matches) == 0 && !wild {
-				matches = []string{pattern} // 文件尚不存在，等待创建
-			}
-			sort.Strings(matches)
-			for _, path := range matches {
-				smu.Lock()
-				skip := started[path] || strings.HasSuffix(path, ".gz")
-				started[path] = true
-				smu.Unlock()
-				if skip {
-					continue
-				}
-				// 轮转后被重命名的旧文件（如 access.log → access.log.1）已经读过，再次被通配符匹配时跳过
-				if !first && seen.contains(path) {
-					continue
-				}
-				name := sc.Name
-				if len(matches) > 1 || wild {
-					name = sc.Name + ":" + filepath.Base(path)
-				}
-				s, err := m.add(name, path, sc.Type, sc.LogFormat, sc.Host)
-				if err != nil {
-					log.Printf("[ingest] %s: %v", path, err)
-					continue
-				}
-				s.group, s.silence = sc.Name, silence
-				// 通配符匹配到的文件（如按日期命名、按保留期删除的日志）长期不存在时停止跟踪并移除，
-				// 否则每个删除过的文件都会留下一个空转的跟踪协程与状态页条目；再次出现时由下一轮扫描重新发现。
-				// 明确配置的单个文件始终等待其出现
-				var gone func()
-				if wild {
-					p := path
-					gone = func() {
-						smu.Lock()
-						delete(started, p)
-						smu.Unlock()
-						m.remove(s)
-					}
-				}
-				// 首轮发现的文件按配置决定是否从头读取；之后新出现的文件总是从头读取
-				go m.tail(ctx, s, path, sc.FromBeginning || !first, seen, gone)
+	pats := make([]pathPattern, len(sc.Paths))
+	kinds, _ := config.DiscoverKinds(sc.Discover)
+	// 含 {host} 或自动发现的数据源：其他路径匹配到的文件也按 名称:文件名 命名，便于与各站点区分
+	hostPaths := len(kinds) > 0
+	for i, p := range sc.Paths {
+		pats[i] = newPathPattern(p)
+		hostPaths = hostPaths || pats[i].host
+	}
+	var auto []pathPattern // 自动发现的日志（discover），每 discoverEvery 次扫描重新查找一次
+	lastFound := ""
+	rediscover := func() {
+		res := Discover(kinds, sc.DiscoverRoot)
+		auto = make([]pathPattern, 0, len(res.Logs))
+		for i := range res.Logs {
+			auto = append(auto, res.Logs[i].pattern())
+		}
+		if sum := summarizeDiscovery(res); sum != lastFound { // 结果有变化时才记录日志
+			lastFound = sum
+			for _, line := range strings.Split(sum, "\n") {
+				log.Printf("[ingest] 数据源 %s %s", sc.Name, line)
 			}
 		}
 	}
+	var smu sync.Mutex // 保护 started：跟踪协程在通配符文件消失后会移除记录
+	started := map[string]bool{}
+	seen := &fileSet{}
+	scans := 0
+	scan := func(first bool) {
+		if len(kinds) > 0 && scans%discoverEvery == 0 {
+			rediscover()
+		}
+		scans++
+		all := pats
+		if len(auto) > 0 {
+			all = append(append(make([]pathPattern, 0, len(pats)+len(auto)), pats...), auto...)
+		}
+		// 先汇总各条路径的匹配结果：同一个文件被多条路径匹配时，默认归第一条；涉及 {host} 时归更具体（固定字符更多）的一条，
+		// 例如宝塔的 {host}.error.log 与 {host}.log 都能匹配 a.com.error.log，站点名应取 a.com 而不是 a.com.error
+		type found struct {
+			pat   *pathPattern
+			multi bool // 该路径匹配到多个文件
+		}
+		cands := map[string]found{}
+		var order []string
+		for i := range all {
+			pp := &all[i]
+			matches, _ := filepath.Glob(pp.glob)
+			if len(matches) == 0 && !pp.wild {
+				matches = []string{pp.glob} // 文件尚不存在，等待创建
+			}
+			sort.Strings(matches)
+			for _, path := range matches {
+				if strings.HasSuffix(path, ".gz") {
+					continue
+				}
+				c, ok := cands[path]
+				if !ok {
+					order = append(order, path)
+				} else if !(c.pat.host || pp.host) || pp.literal <= c.pat.literal {
+					continue
+				}
+				cands[path] = found{pp, len(matches) > 1}
+			}
+		}
+		for _, path := range order {
+			pp, multi := cands[path].pat, cands[path].multi
+			smu.Lock()
+			skip := started[path]
+			started[path] = true
+			smu.Unlock()
+			if skip {
+				continue
+			}
+			// 轮转后被重命名的旧文件（如 access.log → access.log.1）已经读过，再次被通配符匹配时跳过
+			if !first && seen.contains(path) {
+				continue
+			}
+			// 自动发现的文件已由其他配置的数据源读取（同一个文件经不同路径挂载）：以明确配置的为准，不重复读取
+			if pp.auto {
+				if other := m.readBy(path); other != "" {
+					log.Printf("[ingest] 数据源 %s 自动发现的 %s 已由数据源 %s 读取，跳过", sc.Name, path, other)
+					continue
+				}
+			}
+			name, host := sc.Name, sc.Host
+			switch {
+			case pp.host:
+				host = pp.hostOf(path)
+				name = sc.Name + ":" + hostFileName(path, host)
+			case multi || pp.wild || hostPaths:
+				name = sc.Name + ":" + filepath.Base(path)
+			}
+			s, err := m.add(name, path, sc.Type, sc.LogFormat, host)
+			if err != nil {
+				log.Printf("[ingest] %s: %v", path, err)
+				continue
+			}
+			s.group, s.silence, s.auto = sc.Name, silence, pp.auto
+			if !first {
+				site := ""
+				if host != "" {
+					site = "（站点 " + host + "）"
+				}
+				log.Printf("[ingest] 数据源 %s 发现新文件 %s%s，从头读取", sc.Name, path, site)
+			}
+			// 通配符匹配到的文件（如按日期命名、按保留期删除的日志、面板中删除的站点）长期不存在时停止跟踪并移除，
+			// 否则每个删除过的文件都会留下一个空转的跟踪协程与状态页条目；再次出现时由下一轮扫描重新发现。
+			// 明确配置的单个文件始终等待其出现
+			var gone func()
+			if pp.wild {
+				p := path
+				gone = func() {
+					smu.Lock()
+					delete(started, p)
+					smu.Unlock()
+					m.remove(s)
+				}
+			}
+			// 首轮发现的文件按配置决定是否从头读取；之后新出现的文件（如面板中新建的站点）总是从头读取
+			go m.tail(ctx, s, path, sc.FromBeginning || !first, seen, gone)
+		}
+	}
 	scan(true)
+	every := rescanEvery
+	if m.rescan > 0 {
+		every = m.rescan
+	}
 	go func() {
-		t := time.NewTicker(10 * time.Second)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -628,7 +743,91 @@ const (
 	rotateGrace   = 30 * time.Second // 轮转后继续读取旧文件的最长时间；文件被删除后继续读取已打开文件的宽限期
 	rotateQuiet   = 5 * time.Second  // 旧文件持续无新内容达到该时间即关闭
 	fileGoneAfter = 10 * time.Minute // 通配符匹配到的文件持续不存在超过该时间即停止跟踪
+	rescanEvery   = 10 * time.Second // 重新匹配通配符、发现新文件的间隔
+	discoverEvery = 6                // 自动发现（discover）每隔几次扫描重新查找一次（约 1 分钟）
+	fileSetMax    = 4096             // 每个数据源记住的文件身份数：覆盖一个数据源跟踪数百个站点日志及其轮转
 )
+
+// pathPattern 是数据源 paths 中的一条，或自动发现的一条日志。
+type pathPattern struct {
+	glob    string                   // 传给 filepath.Glob 的模式（{host} 换成 *）
+	wild    bool                     // 匹配不到时不等待；匹配到的文件长期不存在时停止跟踪
+	host    bool                     // 站点名取自文件路径（{host}、自动发现）
+	hostOf  func(path string) string // host 为 true 时返回文件的站点名
+	literal int                      // 固定字符个数，同一个文件被多条路径匹配时用来挑选更具体的一条
+	auto    bool                     // 自动发现
+}
+
+func newPathPattern(p string) pathPattern {
+	if hp, ok, err := config.ParseHostPath(p); ok && err == nil {
+		return pathPattern{glob: hp.Glob, wild: true, host: true, hostOf: hp.Host, literal: hp.Literal}
+	}
+	return pathPattern{glob: p, wild: strings.ContainsAny(p, "*?["), literal: literalLen(p)}
+}
+
+func literalLen(p string) int { return len(p) - strings.Count(p, "*") - strings.Count(p, "?") }
+
+// pattern 把自动发现的日志转为扫描用的路径模式：配置中明确写出的文件（固定字符最多）优先于目录推断的通配符。
+func (l *DiscoveredLog) pattern() pathPattern {
+	g := l.glob()
+	return pathPattern{glob: g, wild: true, host: true, hostOf: l.HostOf, literal: literalLen(g), auto: true}
+}
+
+// summarizeDiscovery 把自动发现的结果写成几行日志。
+func summarizeDiscovery(res Discovery) string {
+	if len(res.Logs) == 0 {
+		return "自动发现没有找到 1Panel / 宝塔 / Nginx UI / nginx 的网站日志；Docker 部署时请把宿主机上的配置与日志目录按原路径只读挂载进容器（见 docs/configuration.md）"
+	}
+	type group struct {
+		kind, from string
+		n          int
+		hosts      map[string]bool
+		patterns   []string
+	}
+	var groups []*group
+	idx := map[string]*group{}
+	for _, l := range res.Logs {
+		k := l.Kind + "\x00" + l.From
+		g := idx[k]
+		if g == nil {
+			g = &group{kind: l.Kind, from: l.From, hosts: map[string]bool{}}
+			idx[k] = g
+			groups = append(groups, g)
+		}
+		g.n++
+		if l.Host != "" {
+			g.hosts[l.Host] = true
+		}
+		if l.Host == "" {
+			g.patterns = append(g.patterns, l.Path)
+		}
+	}
+	var lines []string
+	for _, g := range groups {
+		line := "自动发现 " + KindLabel(g.kind) + "：" + g.from + " → " + strconv.Itoa(g.n) + " 个日志"
+		if len(g.hosts) > 0 {
+			line += "（" + strconv.Itoa(len(g.hosts)) + " 个站点）"
+		}
+		if len(g.patterns) > 0 && len(g.patterns) <= 4 {
+			line += "：" + strings.Join(g.patterns, "、")
+		}
+		lines = append(lines, line)
+	}
+	for _, n := range res.Notes {
+		lines = append(lines, "自动发现提示："+n)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// hostFileName 是站点名取自路径的文件在状态页与事件中的数据源名称（拼在配置的名称之后）：
+// 文件名已含站点名时直接用文件名（宝塔 a.com.error.log），否则为“站点名/文件名”（1Panel a.com/access.log）。
+func hostFileName(path, host string) string {
+	base := filepath.Base(path)
+	if host == "" || strings.Contains(base, host) {
+		return base
+	}
+	return host + "/" + base
+}
 
 // rotated 是已被轮转但仍在收尾读取的旧文件。
 type rotated struct {
@@ -651,8 +850,8 @@ func (fs *fileSet) add(fi os.FileInfo) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.infos = append(fs.infos, fi)
-	if len(fs.infos) > 256 {
-		fs.infos = fs.infos[len(fs.infos)-256:]
+	if len(fs.infos) > fileSetMax {
+		fs.infos = fs.infos[len(fs.infos)-fileSetMax:]
 	}
 }
 

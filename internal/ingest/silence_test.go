@@ -59,3 +59,36 @@ func TestCheckSilence(t *testing.T) {
 		t.Fatalf("解析异常告警有间隔: %+v", n)
 	}
 }
+
+// 通配符匹配到的文件被移除（站点已删除）时，它读过的行数仍计入分组：否则分组累计行数回退，
+// 同一分钟里其他文件的新日志被抵消，最近活动时间停在更早的时候，提前误报断流。
+func TestCheckSilenceRemovedFile(t *testing.T) {
+	m := NewManager(1)
+	m.DefaultSilence = 30 * time.Minute
+	gone, _ := m.add("sites:old.com/access.log", "/logs/sites/old.com/log/access.log", "auto", "", "old.com")
+	live, _ := m.add("sites:a.com/access.log", "/logs/sites/a.com/log/access.log", "auto", "", "a.com")
+	for _, s := range []*source{gone, live} {
+		s.group, s.silence = "sites", -1
+		s.setStatus("tailing", "")
+	}
+	gone.lines.Store(1000)
+	live.lines.Store(10)
+	now := time.Now()
+	m.CheckSilence(now)
+	m.remove(gone)
+	live.lines.Add(5)
+	if n := m.CheckSilence(now.Add(time.Minute)); len(n) != 0 {
+		t.Fatalf("有新日志: %+v", n)
+	}
+	if n := m.CheckSilence(now.Add(31 * time.Minute)); len(n) != 0 {
+		t.Fatalf("最近活动在 1 分钟时，31 分钟时还没有超过 30 分钟: %+v", n)
+	}
+	if n := m.CheckSilence(now.Add(32 * time.Minute)); len(n) != 1 || n[0].Kind != "silent" || n[0].Source != "sites" {
+		t.Fatalf("断流按分组通知一次: %+v", n)
+	}
+	for _, st := range m.Stats() {
+		if st.Group != "sites" || !st.Silent {
+			t.Fatalf("状态页: %+v", st)
+		}
+	}
+}

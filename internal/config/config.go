@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"netsa/internal/whitelist"
 )
 
 type Config struct {
@@ -92,12 +94,19 @@ type HomeConfig struct {
 }
 
 type SourceConfig struct {
-	Name          string   `yaml:"name"`
-	Type          string   `yaml:"type"` // auto | nginx | firewall | 具体解析器名
+	Name string `yaml:"name"`
+	Type string `yaml:"type"` // auto | nginx | firewall | 具体解析器名
+	// Paths 支持通配符，每 10 秒重新匹配一次（新文件从头读取）；可含一处 {host}（HostPlaceholder），匹配到的内容作为该文件的站点名
 	Paths         []string `yaml:"paths"`
 	FromBeginning bool     `yaml:"from_beginning"`
 	LogFormat     string   `yaml:"log_format"` // 自定义 nginx log_format
-	Host          string   `yaml:"host"`       // 日志中没有 $host 时使用的站点名
+	Host          string   `yaml:"host"`       // 日志中没有 $host 时使用的站点名（paths 含 {host} 时不能再设置）
+	// Discover 自动寻找网站日志：nginx、nginxui、1panel、bt（宝塔），auto 为全部。按 nginx 配置与面板的目录找到每个站点的
+	// 访问日志与错误日志，站点名取自 server_name 或站点目录；每分钟重新查找一次，新建的站点自动接入。可以不写 paths
+	Discover StringList `yaml:"discover"`
+	// DiscoverRoot 是宿主机根目录在本机的挂载位置（Docker 中把宿主机 / 只读挂载到 /host 时填 /host）；
+	// 为空时先按原路径查找，找不到再到 /host 下查找
+	DiscoverRoot string `yaml:"discover_root"`
 	// Silence 为断流告警阈值：实时日志超过该时间没有新内容时推送告警，例如 10m；off 关闭；为空使用 alert.source_silence
 	Silence string `yaml:"silence"`
 }
@@ -307,7 +316,8 @@ type BlocklistConfig struct {
 type DetectConfig struct {
 	RulesFile string `yaml:"rules_file"`
 	// RulePackKeys 信任的规则包公钥（base64），为空时不能安装规则包
-	RulePackKeys    []string   `yaml:"rule_pack_keys"`
+	RulePackKeys []string `yaml:"rule_pack_keys"`
+	// Whitelist 全局白名单：IP、网段、地址范围（a-b）或 IPv4 通配（10.1.*.*），IPv4 / IPv6、内网与公网均可；与页面登记的合并生效
 	Whitelist       []string   `yaml:"whitelist"`
 	SuccessMinBytes int64      `yaml:"success_min_bytes"`
 	AlertsPerRule   int        `yaml:"alerts_per_rule"` // 同一 IP 同一规则在节流窗口内最多生成的告警数
@@ -598,6 +608,11 @@ func (c *Config) Validate() error {
 	if err := c.validateExposure(); err != nil {
 		return err
 	}
+	for i, w := range c.Detect.Whitelist {
+		if _, err := whitelist.Parse(w); err != nil {
+			return fmt.Errorf("detect.whitelist[%d]: %w", i, err)
+		}
+	}
 	if (c.Server.Username == "") != (c.Server.Password == "") {
 		return fmt.Errorf("server.username 与 server.password 需同时设置")
 	}
@@ -649,9 +664,21 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.session_ttl 不能小于 5 分钟")
 	}
 	names := map[string]bool{}
+	discover := ""
 	for i, s := range c.Sources {
-		if len(s.Paths) == 0 {
-			return fmt.Errorf("sources[%d] 未配置 paths", i)
+		if len(s.Paths) == 0 && len(s.Discover) == 0 {
+			return fmt.Errorf("sources[%d] 未配置 paths（或用 discover 自动寻找网站日志）", i)
+		}
+		if len(s.Discover) > 0 {
+			if discover != "" {
+				return fmt.Errorf("sources[%d]: discover 只能在一个数据源中使用（已在 %s 中使用），需要的面板写在同一个列表里", i, discover)
+			}
+			discover = s.Name
+			if _, err := DiscoverKinds(s.Discover); err != nil {
+				return fmt.Errorf("sources[%d].discover: %w", i, err)
+			}
+		} else if s.DiscoverRoot != "" {
+			return fmt.Errorf("sources[%d]: discover_root 需要与 discover 一起使用", i)
 		}
 		if names[s.Name] {
 			return fmt.Errorf("数据源名称重复: %s", s.Name)
@@ -659,6 +686,9 @@ func (c *Config) Validate() error {
 		names[s.Name] = true
 		if _, err := ParseSilence(s.Silence, 0); err != nil {
 			return fmt.Errorf("sources[%d].silence: %w", i, err)
+		}
+		if err := validateSourcePaths(i, s); err != nil {
+			return err
 		}
 	}
 	switch c.RealIP.Header {
@@ -807,6 +837,9 @@ func (c *Config) fill() {
 		}
 		if c.Sources[i].Name == "" && len(c.Sources[i].Paths) > 0 {
 			c.Sources[i].Name = c.Sources[i].Paths[0]
+		}
+		if c.Sources[i].Name == "" && len(c.Sources[i].Discover) > 0 {
+			c.Sources[i].Name = "sites"
 		}
 	}
 }

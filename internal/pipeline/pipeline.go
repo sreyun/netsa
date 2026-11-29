@@ -4,7 +4,6 @@ package pipeline
 import (
 	"context"
 	"log"
-	"net/netip"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	"netsa/internal/safe"
 	"netsa/internal/store"
 	"netsa/internal/suppress"
+	"netsa/internal/whitelist"
 )
 
 type item struct {
@@ -65,38 +65,33 @@ type Pipeline struct {
 	// Drain 是退出（ctx 结束）后继续处理队列中已有日志的最长时间；0 表示立即停止（离线分析按 Ctrl+C 时）
 	Drain time.Duration
 
-	whitelist []netip.Prefix
+	// Whitelist 是全局白名单（配置文件 detect.whitelist 与页面登记，可为空）：名单内的来源只统计流量，不做攻击检测
+	Whitelist *whitelist.Manager
 	processed atomic.Int64
 	cb        callbacks // 防火墙与 Web 日志联动：被攻击后回连攻击者（见 callback.go）
 }
 
-// SetWhitelist 设置白名单（这些来源只统计流量，不做攻击检测）。
+// SetWhitelist 用一组地址设置白名单（只读，不保存；离线分析与测试使用，实时服务使用 Whitelist）。无效的写法忽略。
 func (p *Pipeline) SetWhitelist(list []string) {
-	p.whitelist = nil
+	var ok []string
 	for _, s := range list {
-		if pr, err := netip.ParsePrefix(s); err == nil {
-			p.whitelist = append(p.whitelist, pr.Masked())
-		} else if a, err := netip.ParseAddr(s); err == nil {
-			p.whitelist = append(p.whitelist, netip.PrefixFrom(a, a.BitLen()))
+		if _, err := whitelist.Parse(s); err == nil {
+			ok = append(ok, s)
 		}
 	}
+	p.Whitelist, _ = whitelist.New(ok, "")
 }
 
-func (p *Pipeline) whitelisted(ip string) bool {
-	if len(p.whitelist) == 0 {
+// whitelisted 判断事件是否来自白名单：来源地址在名单中；或内网主机出站连接的公网目的地址在名单中（信任的外部服务，
+// 如被情报误标的 CDN、合作方接口）。攻击白名单中服务器的流量照常检测：白名单信任的是来源，不是被访问的目标。
+func (p *Pipeline) whitelisted(ev *model.Event) bool {
+	if p.Whitelist == nil {
 		return false
 	}
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return false
+	if p.Whitelist.Match(ev.SrcIP) {
+		return true
 	}
-	a = a.Unmap()
-	for _, pr := range p.whitelist {
-		if pr.Contains(a) {
-			return true
-		}
-	}
-	return false
+	return ev.Outbound && ev.DstIP != "" && !geo.IsPrivate(ev.DstIP) && p.Whitelist.Match(ev.DstIP)
 }
 
 // Processed 返回已处理事件数。
@@ -221,7 +216,7 @@ func (p *Pipeline) inspect(ev *model.Event) item {
 		}
 	}
 	// 白名单用于信任的访问来源（如内部扫描器）；DNS 查询与主机事件的主体是内网主机本身（检测的是其是否失陷），不受白名单影响
-	if ev.Kind != model.KindDNS && !ev.SubjectHost && p.whitelisted(ev.SrcIP) {
+	if ev.Kind != model.KindDNS && !ev.SubjectHost && p.whitelisted(ev) {
 		it.whitelisted, it.hits = true, nil
 		return it
 	}

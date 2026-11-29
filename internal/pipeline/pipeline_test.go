@@ -13,6 +13,7 @@ import (
 	"netsa/internal/rawlog"
 	"netsa/internal/store"
 	"netsa/internal/suppress"
+	"netsa/internal/whitelist"
 )
 
 func TestRealIP(t *testing.T) {
@@ -159,5 +160,51 @@ func TestPipelineAssetsSuppressRaw(t *testing.T) {
 	res, _ := raw.Search(context.Background(), rawlog.Query{From: now.Add(-time.Minute), To: now.Add(time.Minute)})
 	if len(res.Records) != 2 {
 		t.Fatalf("原始日志应留存全部事件（含被抑制的）: %+v", res)
+	}
+}
+
+// 全局白名单：来源在名单中（地址范围、IPv6）只统计流量、不检测；攻击白名单中服务器的流量照常检测；
+// 内网主机出站连接的公网目的地址在名单中时不检测，内网目的地址不受影响。
+func TestPipelineWhitelist(t *testing.T) {
+	eng, err := detect.NewEngine("", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wl, err := whitelist.New([]string{"198.51.100.10-20", "2001:db8::/32", "10.0.0.5", "203.0.113.50"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(1000, 1000, 5, time.Hour)
+	p := &Pipeline{Engine: eng, Behavior: detect.NewBehavior(config.Default().Detect.Thresholds), Store: st, Whitelist: wl}
+	in := make(chan []*model.Event, 10)
+	done := p.Run(context.Background(), in, 2)
+	now := time.Now()
+	attack := func(src, dst string) *model.Event {
+		return &model.Event{Kind: model.KindWeb, SrcIP: src, DstIP: dst, Method: "GET", URI: "/p?id=1%20union%20select%201,2", Status: 200, Time: now}
+	}
+	in <- []*model.Event{attack("198.51.100.15", ""), attack("198.51.100.21", ""), attack("2001:db8::7", ""), attack("203.0.113.9", "10.0.0.5")}
+	close(in)
+	<-done
+	for ip, want := range map[string]bool{"198.51.100.15": false, "198.51.100.21": true, "2001:db8::7": false, "203.0.113.9": true} {
+		prof := st.Profile(ip)
+		if got := prof != nil && prof.Attacks > 0; got != want {
+			t.Errorf("%s 产生攻击 %v，应为 %v: %+v", ip, got, want, prof)
+		}
+	}
+	for _, c := range []struct {
+		ev   model.Event
+		want bool
+	}{
+		{model.Event{Outbound: true, SrcIP: "10.1.1.1", DstIP: "203.0.113.50"}, true}, // 信任的外部服务
+		{model.Event{Outbound: true, SrcIP: "10.1.1.1", DstIP: "10.0.0.5"}, false},    // 连接白名单中的内网服务器：照常检测（横向移动）
+		{model.Event{SrcIP: "198.51.100.200", DstIP: "203.0.113.50"}, false},          // 不是出站：访问白名单地址的外部来源照常检测
+		{model.Event{SrcIP: "::ffff:198.51.100.12", DstIP: "192.0.2.1"}, true},        // IPv4 映射地址
+	} {
+		if got := p.whitelisted(&c.ev); got != c.want {
+			t.Errorf("%+v: %v，应为 %v", c.ev, got, c.want)
+		}
+	}
+	if hits := wl.List()[0].Hits; hits < 2 {
+		t.Fatalf("命中统计: %d", hits)
 	}
 }

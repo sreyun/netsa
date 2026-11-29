@@ -29,7 +29,7 @@ var routePolicy = map[string]string{
 	"GET /api/archive/alerts": auth.RoleViewer, "GET /api/archive/stats": auth.RoleViewer, "GET /api/archive/export": auth.RoleViewer, "GET /api/incidents": auth.RoleViewer,
 	"GET /api/incidents/{id}": auth.RoleViewer, "GET /metrics": auth.RoleViewer, "GET /api/assets": auth.RoleViewer, "GET /api/assets/template": auth.RoleViewer,
 	"GET /api/assets/{id}": auth.RoleViewer, "GET /api/vulns": auth.RoleViewer, "GET /api/reports/periodic": auth.RoleViewer, "GET /api/rawlog/status": auth.RoleViewer,
-	"GET /api/syslog/senders": auth.RoleViewer, "GET /api/suppressions": auth.RoleViewer, "GET /api/authscans": auth.RoleViewer, "GET /api/deception": auth.RoleViewer, "GET /api/alert/robots": auth.RoleViewer, // 机器人地址中的令牌已隐藏
+	"GET /api/syslog/senders": auth.RoleViewer, "GET /api/suppressions": auth.RoleViewer, "GET /api/authscans": auth.RoleViewer, "GET /api/whitelist": auth.RoleViewer, "GET /api/whitelist/check": auth.RoleViewer, "GET /api/deception": auth.RoleViewer, "GET /api/alert/robots": auth.RoleViewer, // 机器人地址中的令牌已隐藏
 	"GET /api/block/edl": auth.RoleViewer, // 防火墙用只读令牌拉取
 
 	// 运营分析员：处置事件、误报抑制、原始日志（可能有 Cookie、令牌、个人信息）、平台账号的学习记录
@@ -52,6 +52,7 @@ var routePolicy = map[string]string{
 	"DELETE /api/alert/robots/{id}": auth.RoleAdmin, "POST /api/alert/robots/{id}/test": auth.RoleAdmin, "POST /api/alert/robots/{id}/report": auth.RoleAdmin, "POST /api/alert/test": auth.RoleAdmin,
 	"POST /api/assets": auth.RoleAdmin, "POST /api/assets/import": auth.RoleAdmin, "PUT /api/assets/{id}": auth.RoleAdmin, "DELETE /api/assets/{id}": auth.RoleAdmin,
 	"DELETE /api/vulns/{id}": auth.RoleAdmin, "POST /api/block/{id}/{action}": auth.RoleAdmin, "POST /api/learn/rules/{rule}/{action}": auth.RoleAdmin, "PUT /api/learn/policy": auth.RoleAdmin,
+	"POST /api/whitelist": auth.RoleAdmin, "DELETE /api/whitelist/{id}": auth.RoleAdmin, // 白名单关闭对来源的检测
 	"POST /api/aiuse/services": auth.RoleAdmin, "PUT /api/aiuse/services/{id}": auth.RoleAdmin, "DELETE /api/aiuse/services/{id}": auth.RoleAdmin, // AI 服务目录决定统计口径
 	"POST /api/rawlog/verify": auth.RoleAdmin, "POST /api/reports/email": auth.RoleAdmin, "POST /api/rules/managed": auth.RoleAdmin, "DELETE /api/rules/managed/{id}": auth.RoleAdmin,
 	"POST /api/rules/packs": auth.RoleAdmin, "DELETE /api/rules/packs/{name}": auth.RoleAdmin, "POST /api/rules/sigma": auth.RoleAdmin, "POST /api/rules/test": auth.RoleAdmin,

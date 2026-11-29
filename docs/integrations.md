@@ -114,7 +114,7 @@ https://soc.example.com/api/block/edl
 
 ### 边界
 
-- 内网和保留地址、`protect` 和 `detect.whitelist` 中的地址都不能封禁，审批时会重新检查。
+- 内网和保留地址、`protect` 和全局白名单（`detect.whitelist` 与页面登记）中的地址都不能封禁，审批时会重新检查；地址加入白名单时，生效中的封禁自动解除、待审批的申请驳回。
 - 只能封禁单个 IP，不能封禁网段。
 - 申请人不能批准自己的申请，除非打开 `allow_self_approve`。
 - 每条封禁都有有效期，到期后立刻从名单中移除。

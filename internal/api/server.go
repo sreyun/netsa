@@ -44,6 +44,7 @@ import (
 	"netsa/internal/sso"
 	"netsa/internal/store"
 	"netsa/internal/suppress"
+	"netsa/internal/whitelist"
 )
 
 // HTTP 服务的读写超时。处理时间可能超过该时长的接口（实时告警流、历史告警导出）需自行调整连接期限：
@@ -81,6 +82,7 @@ type Server struct {
 	Archive   *archive.Archive   // 为 nil 表示未启用告警归档
 	Suppress  *suppress.Manager  // 误报抑制规则
 	AuthScan  *authscan.Manager  // 授权扫描登记
+	Whitelist *whitelist.Manager // 全局白名单（配置文件 detect.whitelist 与页面登记）
 	Deception *deception.Manager // 诱饵
 	RawLog    *rawlog.Store      // 原始日志留存，为 nil 表示未启用
 	Assets    *assets.Manager    // 资产与漏洞
@@ -258,6 +260,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/suppressions", s.suppressions)
 	mux.HandleFunc("POST /api/suppressions", s.suppressionCreate)
 	mux.HandleFunc("DELETE /api/suppressions/{id}", s.suppressionDelete)
+	mux.HandleFunc("GET /api/whitelist", s.whitelistList)
+	mux.HandleFunc("GET /api/whitelist/check", s.whitelistCheck)
+	mux.HandleFunc("POST /api/whitelist", s.whitelistCreate)
+	mux.HandleFunc("DELETE /api/whitelist/{id}", s.whitelistDelete)
 	mux.HandleFunc("GET /api/authscans", s.authScans)
 	mux.HandleFunc("POST /api/authscans", s.authScanCreate)
 	mux.HandleFunc("POST /api/authscans/{id}/end", s.authScanEnd)
@@ -406,7 +412,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 		"proxies":             s.proxyPeers(),
 		"exposure_reach":      s.Exposure.ReachCheck(), "exposure_unreached": s.Exposure.Unreached(), "exposure_learned": s.Exposure.LearnedCount(), "learn": s.Learn != nil, "ai": s.AI.Status(), "exposure_policies": topPolicies(s.Exposure.Policies(), 5),
 		"require_2fa": s.Cfg.Server.Require2FA, "rawlog": s.RawLog != nil, "assets": s.Assets != nil, "audit": s.Trail != nil,
-		"syslog": s.Cfg.Syslog.Enabled, "suppress": s.Suppress != nil, "authscan_active": s.AuthScan.Active(), "auth": s.Auth != nil, "block": s.Block != nil,
+		"syslog": s.Cfg.Syslog.Enabled, "suppress": s.Suppress != nil, "authscan_active": s.AuthScan.Active(), "whitelist": s.Whitelist.Len(), "auth": s.Auth != nil, "block": s.Block != nil,
 		"aiuse": s.AIUse != nil,
 	})
 }

@@ -77,6 +77,7 @@ type Options struct {
 	Path      string
 	IsPrivate func(string) bool      // 内网判断
 	Whitelist []string               // detect.whitelist：信任的来源同样不能封禁
+	Trusted   func(ip string) bool   // 全局白名单（含页面登记，随时变化）：名单内的地址不能封禁
 	Audit     func(user, msg string) // 审计
 	Token     string                 // Webhook 的令牌
 }
@@ -172,7 +173,43 @@ func (m *Manager) check(ip string) (string, error) {
 			return "", &ProtectedError{"地址在保护名单中，不能封禁：" + p.String()}
 		}
 	}
+	if m.opt.Trusted != nil && m.opt.Trusted(a.String()) {
+		return "", &ProtectedError{"地址在白名单中，不能封禁"}
+	}
 	return a.String(), nil
+}
+
+// ReleaseMatching 解除生效中、驳回待审批的封禁中 match 返回 true 的地址（地址加入白名单后调用），返回处理的条数。
+func (m *Manager) ReleaseMatching(match func(ip string) bool, user, note string) int {
+	if m == nil || match == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now, n := m.nowFunc(), 0
+	for _, it := range m.items {
+		if !match(it.IP) {
+			continue
+		}
+		switch it.Status {
+		case StatusActive:
+			it.Status, it.Closed, it.Note = StatusReleased, now, note
+			m.audit(user, fmt.Sprintf("解除封禁 #%d %s（%s）", it.ID, it.IP, note))
+			m.emit(event{Action: "unblock", ID: it.ID, IP: it.IP})
+		case StatusPending:
+			it.Status, it.DecidedBy, it.Decided, it.Closed, it.Note = StatusRejected, user, now, now, note
+			m.audit(user, fmt.Sprintf("驳回封禁申请 #%d %s（%s）", it.ID, it.IP, note))
+		default:
+			continue
+		}
+		n++
+	}
+	if n > 0 {
+		if err := m.saveLocked(); err != nil {
+			log.Printf("[block] 保存封禁记录失败: %v", err)
+		}
+	}
+	return n
 }
 
 func (m *Manager) saveLocked() error {

@@ -376,6 +376,53 @@ $('#supTable').addEventListener('click', async (e) => {
   loadSuppressions().catch(console.error);
 });
 
+// ---------------- 全局白名单 ----------------
+// 名单内的来源只统计流量、不做攻击检测；配置文件中的条目只读，页面登记的由管理员添加、删除，立即生效
+const WL_SCOPE = { private: ['内网', 'nt-on'], public: ['公网', 'nt-warn'], mixed: ['内网 + 公网', 'muted'] };
+async function loadWhitelist() {
+  const r = await api('/api/whitelist');
+  const list = r.entries || [];
+  const cfgN = list.filter((x) => x.source === 'config').length;
+  $('#wlCount').textContent = `${list.length} 条（配置文件 ${cfgN} 条）· 累计放行 ${num(r.hits || 0)} 条日志`;
+  $('#wlTable').innerHTML = `<thead><tr><th>地址</th><th>范围</th><th>类型</th><th>来源</th><th>说明</th><th class="num">放行日志</th><th>最近命中</th><th></th></tr></thead><tbody>${list.map((x) => {
+    const [label, cls] = WL_SCOPE[x.scope] || [x.scope, ''];
+    const size = x.size > 1 ? `<div class="muted">${x.size >= 1e15 ? '海量' : num(x.size)} 个地址</div>` : '';
+    const src = x.source === 'config' ? '<span class="muted">配置文件</span>' : '页面登记';
+    const who = x.source === 'page' ? `<div class="muted">${esc(x.creator || '')} · ${esc(fmtShort(x.created))}</div>` : '';
+    const ops = x.source === 'page' && isAdmin() ? `<button type="button" class="btn danger" data-wl-del="${esc(x.id)}">删除</button>` : '';
+    return `<tr><td class="mono">${esc(x.value)}</td><td class="mono">${esc(x.range)}${size}</td><td><span class="${cls}">${label}</span> <span class="muted">${x.family === 'ipv6' ? 'IPv6' : 'IPv4'}</span></td>
+      <td>${src}</td><td>${esc(x.note || '')}${who}</td><td class="num">${num(x.hits)}</td><td class="nowrap">${esc(fmtShort(x.last_hit))}</td><td class="nowrap num">${ops}</td></tr>`;
+  }).join('') || empty(8, '暂无白名单')}</tbody>`;
+}
+$('#wlForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = (t, ok) => { $('#wlMsg').textContent = t; $('#wlMsg').className = 'form-msg ' + (ok ? 'ok' : 'err'); };
+  const body = { value: $('#wlValue').value.trim(), note: $('#wlNote').value.trim() };
+  if (!body.value || !body.note) { msg('请填写地址与说明'); return; }
+  try {
+    const x = await api('/api/whitelist', 'POST', body);
+    msg(`已加入白名单：${x.entry.range}${x.released_blocks ? `，解除 / 驳回封禁 ${x.released_blocks} 条` : ''}`, true);
+    $('#wlValue').value = ''; $('#wlNote').value = '';
+  } catch (err) { msg(err.message); return; }
+  loadWhitelist().catch(console.error);
+});
+$('#wlCheckForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = (t, ok) => { $('#wlCheckMsg').textContent = t; $('#wlCheckMsg').className = 'form-msg ' + (ok ? 'ok' : 'err'); };
+  const ip = $('#wlCheckIP').value.trim();
+  if (!ip) { msg('请输入 IP'); return; }
+  try {
+    const x = await api('/api/whitelist/check?ip=' + encodeURIComponent(ip));
+    msg(x.matched ? `在白名单中：${x.entry.value}（${x.entry.note || (x.entry.source === 'config' ? '配置文件' : '')}）` : '不在白名单中，照常检测', x.matched);
+  } catch (err) { msg(err.message); }
+});
+$('#wlTable').addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-wl-del]');
+  if (!del || !confirm('确定删除该白名单？之后这些来源将重新检测。')) return;
+  try { await api('/api/whitelist/' + encodeURIComponent(del.dataset.wlDel), 'DELETE'); } catch (err) { alert(err.message); }
+  loadWhitelist().catch(console.error);
+});
+
 // ---------------- 授权扫描登记 ----------------
 // 登记的时间窗内扫描源只记录、不告警，到期自动恢复检测
 const ASN_STATUS = { active: ['生效中', 'nt-on'], pending: ['未开始', 'nt-warn'], ended: ['已结束', 'muted'] };
@@ -1399,7 +1446,7 @@ $('#aiTestBtn').addEventListener('click', () => {
 // ---------------- 调度 ----------------
 Object.assign(loaders, {
   learn: () => loadLearn().catch(console.error),
-  incidents: () => Promise.all([loadIncidents(), loadSuppressions(), loadAuthScans(), loadDeception()]).catch(console.error),
+  incidents: () => Promise.all([loadIncidents(), loadWhitelist(), loadSuppressions(), loadAuthScans(), loadDeception()]).catch(console.error),
   assets: () => loadAssets().catch(console.error),
   reports: () => loadReports().catch(console.error),
   rawlog: () => loadRawlog().catch(console.error),

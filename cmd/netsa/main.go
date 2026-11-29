@@ -63,12 +63,13 @@ import (
 	"netsa/internal/sso"
 	"netsa/internal/store"
 	"netsa/internal/suppress"
+	"netsa/internal/whitelist"
 	"netsa/web"
 )
 
 // version 是构建版本号。默认值用于本地构建；镜像构建通过
 // -ldflags "-X main.version=<tag>" 注入，`netsa version` 与 /api/meta 都会显示注入后的值。
-var version = "1.15.2"
+var version = "1.16.0"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `netsa %s —— 网络安全态势感知与攻击面分析系统
@@ -86,6 +87,7 @@ func usage() {
   netsa standby  -c config.yaml -primary URL     备机：定时从主机同步状态，主机长时间不可用时可自动接管
   netsa passwd   -c config.yaml -u admin         重置登录密码（忘记密码时使用）
   netsa hash-password                           生成密码哈希（用于配置文件 server.password）
+  netsa discover [-c config.yaml]                预览自动发现的网站日志（nginx、Nginx UI、1Panel、宝塔）与站点名
   netsa version
 
 运行 "netsa <命令> -h" 查看各命令选项。
@@ -124,6 +126,8 @@ func main() {
 		err = cmdPasswd(os.Args[2:])
 	case "hash-password":
 		err = cmdHashPassword(os.Args[2:])
+	case "discover":
+		err = cmdDiscover(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Println("netsa", version)
 	default:
@@ -150,6 +154,7 @@ type app struct {
 	archive   *archive.Archive   // 可选的 PostgreSQL 告警归档
 	suppress  *suppress.Manager  // 误报抑制规则
 	authscan  *authscan.Manager  // 授权扫描登记
+	whitelist *whitelist.Manager // 全局白名单（配置文件 detect.whitelist 与页面登记）
 	deception *deception.Manager // 诱饵
 	aiuse     *aiuse.Manager     // AI 使用统计（未开启时为 nil）
 	raw       *rawlog.Store      // 原始日志留存
@@ -246,6 +251,10 @@ func build(cfg *config.Config) (*app, error) {
 	if a.authscan, err = authscan.Load(dataFile(cfg, "", "authscans.json")); err != nil {
 		return nil, err
 	}
+	if a.whitelist, err = whitelist.New(cfg.Detect.Whitelist, dataFile(cfg, "", "whitelist.json")); err != nil {
+		return nil, err
+	}
+	a.whitelist.IsPrivate = geo.IsPrivate
 	if a.deception, err = deception.Load(cfg.Deception, dataFile(cfg, cfg.Deception.File, "deception.json")); err != nil {
 		return nil, err
 	}
@@ -304,7 +313,7 @@ func build(cfg *config.Config) (*app, error) {
 			}
 		}()
 	}
-	a.pipe.SetWhitelist(cfg.Detect.Whitelist)
+	a.pipe.Whitelist = a.whitelist
 	if a.forward, err = forward.New(cfg.Forward, version); err != nil {
 		return nil, err
 	}
@@ -312,7 +321,7 @@ func build(cfg *config.Config) (*app, error) {
 	if cfg.Block.WebhookTokenEnv != "" {
 		token = os.Getenv(cfg.Block.WebhookTokenEnv)
 	}
-	if a.block, err = block.New(block.Options{Cfg: cfg.Block, Path: dataFile(cfg, "", "block.json"), IsPrivate: geo.IsPrivate, Whitelist: cfg.Detect.Whitelist, Token: token,
+	if a.block, err = block.New(block.Options{Cfg: cfg.Block, Path: dataFile(cfg, "", "block.json"), IsPrivate: geo.IsPrivate, Trusted: a.whitelist.Contains, Token: token,
 		Audit: func(user, msg string) { a.auditLog(user, "联动封禁", msg) }}); err != nil {
 		return nil, err
 	}
@@ -371,7 +380,7 @@ func (a *app) server(listen string) (*http.Server, error) {
 	s := &api.Server{
 		Cfg: a.cfg, Store: a.store, Ingest: a.ingest, Pipeline: a.pipe, Geo: a.geo, Engine: a.engine,
 		RDAP: a.rdap, Static: staticFS(a.cfg), Version: version, Broker: a.broker, Notifier: a.notifier,
-		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
+		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
 	}
 	// 外部模型在 Web 管理页面（自学习 → 外部模型）配置，保存在状态目录的 ai.json；
 	// 界面从未保存过时沿用配置文件 ai 段与环境变量中的密钥
@@ -568,11 +577,21 @@ func cmdServe(args []string) error {
 	a.pipe.Drain = shutdownDrain
 	done := a.pipe.Run(ctx, a.ingest.Out, 0)
 
-	for _, src := range cfg.Sources {
-		if err := a.ingest.StartSource(ctx, src); err != nil {
-			return fmt.Errorf("数据源 %s: %w", src.Name, err)
+	// 明确配置路径的数据源先启动，自动发现（discover）的数据源最后：同一个文件已由明确配置的数据源读取时，自动发现跳过它
+	for _, auto := range []bool{false, true} {
+		for _, src := range cfg.Sources {
+			if (len(src.Discover) > 0) != auto {
+				continue
+			}
+			if err := a.ingest.StartSource(ctx, src); err != nil {
+				return fmt.Errorf("数据源 %s: %w", src.Name, err)
+			}
+			paths := strings.Join(src.Paths, ", ")
+			if auto {
+				paths = strings.TrimPrefix(paths+", 自动发现 "+strings.Join(src.Discover, "、"), ", ")
+			}
+			log.Printf("[ingest] 数据源 %s (%s): %s", src.Name, src.Type, paths)
 		}
-		log.Printf("[ingest] 数据源 %s (%s): %s", src.Name, src.Type, strings.Join(src.Paths, ", "))
 	}
 	if err := a.ingest.StartSyslog(ctx, cfg.Syslog); err != nil {
 		return fmt.Errorf("启动 syslog 失败: %w", err)
@@ -623,6 +642,9 @@ func cmdServe(args []string) error {
 			if err := a.authscan.Flush(); err != nil {
 				log.Printf("[authscan] %v", err)
 			}
+			if err := a.whitelist.Flush(); err != nil {
+				log.Printf("[whitelist] %v", err)
+			}
 			if err := a.deception.Flush(); err != nil {
 				log.Printf("[deception] %v", err)
 			}
@@ -660,6 +682,7 @@ func cmdServe(args []string) error {
 			closing.Wait()
 			a.suppress.Flush()
 			a.authscan.Flush()
+			a.whitelist.Flush()
 			a.deception.Flush()
 			if err := a.learn.Save(); err != nil {
 				log.Printf("[learn] 保存学习状态失败: %v", err)

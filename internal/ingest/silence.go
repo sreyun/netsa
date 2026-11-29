@@ -33,6 +33,8 @@ const (
 func liveStatus(st string) bool { return st == "tailing" || st == "waiting" || st == "listening" }
 
 // CheckSilence 每分钟调用一次：实时数据源（跟踪中的文件、syslog 监听）超过阈值没有新日志时返回断流通知，恢复后返回恢复通知；
+// 按分组判断：一个配置的数据源通配符匹配到的所有文件（如 {host} 匹配到的每个站点）合并为一组，任一文件有新日志即视为正常，
+// 访问量很小的站点长时间没有日志不会逐个告警。
 // 一分钟内解析失败率超过一半时返回解析异常通知（通常是日志格式被修改，检测随之失效）。默认阈值为 DefaultSilence（0 表示默认关闭）。
 func (m *Manager) CheckSilence(now time.Time) []SourceNotice {
 	def := m.DefaultSilence
@@ -43,6 +45,10 @@ func (m *Manager) CheckSilence(now time.Time) []SourceNotice {
 	}
 	m.mu.Lock()
 	srcs := append([]*source(nil), m.sources...)
+	retired := make(map[string]lineCount, len(m.retired))
+	for k, v := range m.retired {
+		retired[k] = v
+	}
 	m.mu.Unlock()
 	groups := map[string]*agg{}
 	var order []string
@@ -52,7 +58,8 @@ func (m *Manager) CheckSilence(now time.Time) []SourceNotice {
 		}
 		g := groups[s.group]
 		if g == nil {
-			g = &agg{silence: def}
+			r := retired[s.group] // 已移除的文件读过的行数仍计入分组，累计值不回退
+			g = &agg{silence: def, lines: r.lines, failed: r.failed}
 			if s.silence >= 0 {
 				g.silence = s.silence
 			}

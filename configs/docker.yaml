@@ -42,6 +42,22 @@ sources:
     type: auto
     paths: ["/logs/nginx/*access*.log"]
     from_beginning: false
+  # 自动接入网站日志（nginx、Nginx UI、1Panel、宝塔）：按 nginx 配置与面板目录找到每个站点的访问日志、错误日志与站点名，
+  # 每分钟重新查找，面板中新建的站点自动接入，不用逐个写路径。需要在 docker-compose.yml 中把宿主机上的配置与日志目录
+  # 按原路径只读挂载进容器（示例见其中的注释）；先用 docker compose exec netsa /app/netsa discover -c /app/configs/docker.yaml
+  # 预览能找到哪些日志。同一个文件已由上面的 nginx 数据源读取时自动跳过，不会重复统计。说明见 docs/configuration.md「自动接入网站日志」
+  # - name: sites
+  #   type: nginx
+  #   discover: auto          # 或只写需要的：[1panel]、[bt]、[nginx, nginxui]
+  # 日志路径固定、只是不想逐个写站点时，也可以用 {host} 从路径取站点名（与上面的 discover 二选一）：
+  # 1Panel（挂载 /opt/1panel/apps/openresty/openresty/www/sites:/logs/sites:ro）：
+  # - name: 1panel
+  #   type: nginx
+  #   paths: ["/logs/sites/{host}/log/access.log", "/logs/sites/{host}/log/error.log"]
+  # 宝塔（挂载 /www/wwwlogs:/logs/wwwlogs:ro）：
+  # - name: bt
+  #   type: nginx
+  #   paths: ["/logs/wwwlogs/{host}.log", "/logs/wwwlogs/{host}.error.log"]
   # nginx / Tengine / OpenResty 错误日志：ModSecurity、naxsi 的拦截与 limit_req 限流作为 WAF 判定接入，其余错误计为跳过。
   # 错误日志可能长时间没有新内容，关闭断流告警：
   # - name: nginx-error
@@ -115,6 +131,8 @@ geo:
 
 detect:
   rules_file: ""
+  # 全局白名单：名单内的来源只统计流量、不做检测、不能封禁。IP、网段、地址范围或 IPv4 通配，IPv4 / IPv6、内网与公网均可；
+  # 也可在大屏“事件处置 → 全局白名单”中由管理员登记（立即生效）。例如 ["10.10.0.5", "198.51.100.0/24", "192.168.1.10-50", "2001:db8::/32"]
   whitelist: []
 
 # 威胁情报：默认拉取两份免费、无需注册、持续更新的名单：Feodo Tracker 的远控地址（内网主机连接即为失陷迹象），
