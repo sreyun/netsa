@@ -8,7 +8,7 @@ package ingest
 //     下的文件名推断站点名（a.com.access.log、a.com-error.log 等）。
 //   - Nginx UI：读取 app.ini 中 [nginx] 的 ConfigDir / ConfigPath 与 AccessLogPath / ErrorLogPath，再按上面的方式读取 nginx 配置。
 //   - 1Panel：OpenResty 网站目录 sites/<网站代号>/log/access.log 与 error.log，网站代号（默认是主域名）即站点名；
-//     安装目录取自 /usr/local/bin/1pctl 的 BASE_DIR（默认 /opt）。
+//     安装目录取自 /usr/local/bin/1pctl 的 BASE_DIR，另外查找 /opt、/opt/1panel 与根目录下各目录中的 1panel。
 //   - 宝塔：/www/server/nginx/conf/nginx.conf（含 panel/vhost/nginx 下的站点配置）与 panel/vhost/apache 下的 Apache 站点；
 //     找不到配置时按 /www/wwwlogs 下的文件名推断（a.com.log、a.com.error.log、a.com-access_log）。
 //
@@ -159,13 +159,7 @@ func (d *discoverer) note(format string, args ...any) {
 // ---------------- 1Panel ----------------
 
 func (d *discoverer) onePanel() {
-	bases := []string{"/opt"}
-	if l, _, ok := d.find("/usr/local/bin/1pctl"); ok {
-		if b := shellVar(l, "BASE_DIR"); b != "" && b != "/opt" {
-			bases = append([]string{b}, bases...)
-		}
-	}
-	for _, b := range bases {
+	for _, b := range d.onePanelBases() {
 		// v1 的网站目录在 OpenResty 应用目录下；v2 可在面板中设置，默认 <安装目录>/1panel/www
 		for _, sub := range []string{"1panel/apps/openresty/openresty/www/sites", "1panel/www/sites"} {
 			dir := path.Join(b, sub)
@@ -178,6 +172,40 @@ func (d *discoverer) onePanel() {
 			}
 		}
 	}
+}
+
+// onePanelBases 返回 1Panel 可能的安装基准目录（其下的 1panel 目录是安装目录，宿主机路径）：1pctl 中的 BASE_DIR、
+// 默认的 /opt、常见的 /opt/1panel（安装时填写 /opt/1panel 得到 /opt/1panel/1panel），以及根目录下的各个目录（/data、/www 等）。
+// 容器中通常没有挂载 1pctl，只靠 BASE_DIR 会漏掉安装在非默认位置的面板。
+func (d *discoverer) onePanelBases() []string {
+	var bases []string
+	seen := map[string]bool{}
+	add := func(b string) {
+		if b = path.Clean(b); !seen[b] {
+			seen[b] = true
+			bases = append(bases, b)
+		}
+	}
+	if l, _, ok := d.find("/usr/local/bin/1pctl"); ok {
+		if b := shellVar(l, "BASE_DIR"); b != "" {
+			add(b)
+		}
+	}
+	add("/opt")
+	add("/opt/1panel")
+	skip := map[string]bool{"proc": true, "sys": true, "dev": true, "run": true, "tmp": true, "boot": true, "lost+found": true, "host": true}
+	for _, r := range d.roots {
+		entries, err := os.ReadDir(local(r, "/"))
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if (e.IsDir() || e.Type()&os.ModeSymlink != 0) && !skip[e.Name()] { // 数据盘常以符号链接挂在根目录下
+				add("/" + e.Name())
+			}
+		}
+	}
+	return bases
 }
 
 // shellVar 读取 shell 脚本中 NAME=value 形式的变量。

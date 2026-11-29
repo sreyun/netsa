@@ -4,6 +4,11 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.16.1
+
+- **自动接入网站日志找到装在非默认位置的 1Panel**：此前只查找 `/opt/1panel` 与 `1pctl` 中 `BASE_DIR` 指定的位置，容器中通常没有挂载 `1pctl`，安装时填写了 `/opt/1panel`（安装目录为 `/opt/1panel/1panel`）或装在数据盘（如 `/data/1panel`）的面板找不到。现在还查找 `/opt/1panel/1panel` 与根目录下各个目录（含指向数据盘的符号链接）中的 `1panel`。
+- 测试：1Panel 装在 `/opt/1panel/1panel`、`/srv/1panel` 时的发现。
+
 ## 1.16.0
 
 - **自动接入网站日志（nginx、Nginx UI、1Panel、宝塔）**：数据源写 `discover: auto`（或 `[1panel]`、`[bt]`、`[nginx, nginxui]`），按 nginx 配置与面板目录找到本机每个网站的访问日志、错误日志，并带上站点名（默认 `main` 日志格式里没有 `$host`），不用逐个填写路径。此前每个站点要单独配置一个数据源并写上 `host`，新建站点后还要改配置、重启。

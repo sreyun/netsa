@@ -70,7 +70,7 @@ sources:
 
 | 类型 | 查找方式 | 站点名 |
 | --- | --- | --- |
-| `1panel` | OpenResty 网站目录 `sites/<网站代号>/log/access.log`、`error.log`（v1 在 `/opt/1panel/apps/openresty/openresty/www/sites`，v2 在 `/opt/1panel/www/sites`；安装目录取自 `/usr/local/bin/1pctl` 的 `BASE_DIR`） | 网站代号（默认是主域名） |
+| `1panel` | OpenResty 网站目录 `sites/<网站代号>/log/access.log`、`error.log`（v1 在 `<安装目录>/apps/openresty/openresty/www/sites`，v2 在 `<安装目录>/www/sites`；安装目录为 `/usr/local/bin/1pctl` 中 `BASE_DIR` 下的 `1panel`，另外查找 `/opt/1panel`、`/opt/1panel/1panel` 与根目录下各目录中的 `1panel`（如 `/data/1panel`），容器中没有挂载 `1pctl` 时也能找到） | 网站代号（默认是主域名） |
 | `bt`（宝塔） | `/www/server/nginx/conf/nginx.conf` 及其 include 的站点配置（`/www/server/panel/vhost/nginx/*.conf`）、`/www/server/panel/vhost/apache/*.conf` 的 `CustomLog`；都找不到时按 `/www/wwwlogs` 下的文件名 | `server_name` / `ServerName`；按文件名时取 `a.com.log`、`a.com.error.log`、`a.com-access_log` 中的域名 |
 | `nginx` | `/etc/nginx/nginx.conf`、`/usr/local/nginx/conf/nginx.conf`、`/usr/local/openresty/nginx/conf/nginx.conf` 及其 include 的配置；找不到配置时按 `/var/log/nginx` 下的文件名 | 每个 `server` 的 `server_name`；日志路径中的 `$host` 按路径取 |
 | `nginxui` | Nginx UI 的 `app.ini`（`/usr/local/etc/nginx-ui/` 或 `/etc/nginx-ui/`）中 `[nginx]` 的 `ConfigDir` / `ConfigPath` 与 `AccessLogPath` / `ErrorLogPath`；没有 `app.ini` 时同 `nginx` | 同 `nginx` |

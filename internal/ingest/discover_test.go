@@ -133,21 +133,26 @@ server { server_name off.com; access_log off; error_log syslog:server=10.0.0.1; 
 	}
 }
 
-// 1Panel：网站目录 sites/<网站代号>/log/ 下的访问与错误日志，代号即站点名；安装目录取自 1pctl 的 BASE_DIR。
+// 1Panel：网站目录 sites/<网站代号>/log/ 下的访问与错误日志，代号即站点名。安装目录取自 1pctl 的 BASE_DIR，
+// 容器中没有 1pctl 时也能找到装在 /opt/1panel/1panel、根目录下其他目录（/srv/1panel 等）的面板。
 func TestDiscover1Panel(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"/opt/1panel/apps/openresty/openresty/www/sites/a.com/log/access.log": "",
 		"/opt/1panel/apps/openresty/openresty/www/sites/a.com/log/error.log":  "",
 		"/opt/1panel/apps/openresty/openresty/www/sites/a.com/index/x.html":   "",
-		"/usr/local/bin/1pctl":                        "#!/bin/bash\nBASE_DIR=/data\nORIGINAL_PORT=10086\n",
-		"/data/1panel/www/sites/b.com/log/access.log": "",
+		"/usr/local/bin/1pctl":                                               "#!/bin/bash\nBASE_DIR=/data\nORIGINAL_PORT=10086\n",
+		"/data/1panel/www/sites/b.com/log/access.log":                        "",
+		"/opt/1panel/1panel/www/sites/c.com/log/access.log":                  "", // 安装时填写了 /opt/1panel
+		"/srv/1panel/apps/openresty/openresty/www/sites/e.com/log/error.log": "", // 根目录下其他目录
 	})
 	res := Discover([]string{config.Discover1Panel}, root)
 	want := map[string]string{
 		"/opt/1panel/apps/openresty/openresty/www/sites/a.com/log/access.log": "a.com",
 		"/opt/1panel/apps/openresty/openresty/www/sites/a.com/log/error.log":  "a.com",
 		"/data/1panel/www/sites/b.com/log/access.log":                         "b.com",
+		"/opt/1panel/1panel/www/sites/c.com/log/access.log":                   "c.com",
+		"/srv/1panel/apps/openresty/openresty/www/sites/e.com/log/error.log":  "e.com",
 	}
 	if got := filesByHost(root, res); !sameMap(got, want) {
 		t.Fatalf("\n得到 %v\n应为 %v", got, want)
