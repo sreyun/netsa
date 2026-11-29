@@ -416,6 +416,20 @@ $('#wlCheckForm').addEventListener('submit', async (e) => {
     msg(x.matched ? `在白名单中：${x.entry.value}（${x.entry.note || (x.entry.source === 'config' ? '配置文件' : '')}）` : '不在白名单中，照常检测', x.matched);
   } catch (err) { msg(err.message); }
 });
+// IP 溯源详情中的“加入白名单”：预填白名单表单，由管理员确认说明后提交
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-wl-ip]');
+  if (!b) return;
+  closeDrawer();
+  $('#wlValue').value = b.dataset.wlIp;
+  $('#wlNote').value = '';
+  $('#wlMsg').textContent = `已预填 ${b.dataset.wlIp}，请填写说明（来源用途）后提交`;
+  $('#wlMsg').className = 'form-msg ok';
+  switchTab('whitelist').catch(() => {}).finally(() => {
+    $('#wlForm').scrollIntoView({ block: 'center' });
+    $('#wlNote').focus({ preventScroll: true });
+  });
+});
 $('#wlTable').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-wl-del]');
   if (!del || !confirm('确定删除该白名单？之后这些来源将重新检测。')) return;
@@ -1446,7 +1460,8 @@ $('#aiTestBtn').addEventListener('click', () => {
 // ---------------- 调度 ----------------
 Object.assign(loaders, {
   learn: () => loadLearn().catch(console.error),
-  incidents: () => Promise.all([loadIncidents(), loadWhitelist(), loadSuppressions(), loadAuthScans(), loadDeception()]).catch(console.error),
+  incidents: () => Promise.all([loadIncidents(), loadSuppressions(), loadAuthScans(), loadDeception()]).catch(console.error),
+  whitelist: () => loadWhitelist().catch(console.error),
   assets: () => loadAssets().catch(console.error),
   reports: () => loadReports().catch(console.error),
   rawlog: () => loadRawlog().catch(console.error),

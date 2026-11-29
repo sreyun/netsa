@@ -1537,7 +1537,8 @@ async function openIP(ip) {
   const comp = ['恶意外连', '恶意软件/远控', '可疑外连', 'DNS隧道', '带外探测回连', 'DGA域名', '挖矿'].filter((c) => (p.categories || {})[c]);
   const compBanner = comp.length ? `<div class="comp-banner">⚠ 该主机疑似已失陷（${comp.map(esc).join('、')}）：请立即隔离排查，详见“安全评估 → 失陷研判”
     <button type="button" class="btn sm" data-chain-open="${esc(ip)}">查看资产攻击链路 ›</button></div>` : '';
-  $('#drawerTitle').innerHTML = `<div class="ipbig">${esc(ip)} ${badge(s.level)} <span style="font-size:14px">威胁评分 <b style="color:${LV_COLOR[s.level]}">${Math.round(s.score)}</b></span></div><div>${intel}${tags}</div>${compBanner}`;
+  const wlBtn = isAdmin() ? ` <button type="button" class="btn sm" data-wl-ip="${esc(ip)}" title="信任的来源（自有监控、内部扫描器、合作方接口）：之后只统计流量、不做攻击检测">加入白名单</button>` : '';
+  $('#drawerTitle').innerHTML = `<div class="ipbig">${esc(ip)} ${badge(s.level)} <span style="font-size:14px">威胁评分 <b style="color:${LV_COLOR[s.level]}">${Math.round(s.score)}</b></span>${wlBtn}</div><div>${intel}${tags}</div>${compBanner}`;
 
   const loc = [g.country, g.province, g.city, g.district].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' / ') || '未知';
   const coord = g.has_coord
