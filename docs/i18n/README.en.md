@@ -19,6 +19,8 @@ No Elasticsearch, Kafka or database required. Works fully offline. Up and runnin
 
 [Quick start](#quick-start) · [Screenshots](#screenshots) · [Core capabilities](#core-capabilities) · [How it works](#how-it-works) · [Supported logs](#supported-logs) · [Documentation](#documentation)
 
+[Live demo](https://netsa.demo.sreyun.com) · [Product page](https://www.sreyun.com/en/product/netsa.html) · Made by [SREYUN](https://www.sreyun.com/en/)
+
 </div>
 
 ![Situation overview: two-way attack map, live alerts and threat index](../images/overview.png)
