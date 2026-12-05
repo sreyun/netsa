@@ -5,6 +5,8 @@
   --mono: "JetBrains Mono", Consolas, "SFMono-Regular", Menlo, monospace;
 }
 * { box-sizing: border-box; }
+/* 键盘焦点：与主界面一致的半透明青色描边（鼠标点击不显示） */
+button:focus-visible, a:focus-visible, input[type=checkbox]:focus-visible { outline: 2px solid rgba(95, 227, 255, .55); outline-offset: 2px; }
 html, body { height: 100%; margin: 0; }
 body {
   min-height: 100%; overflow-x: hidden; color: var(--text); background: var(--bg);
@@ -31,7 +33,7 @@ body {
 .fx-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 45% 50%, transparent 45%, rgba(0, 0, 0, .65) 100%); }
 
 /* 四角 HUD 边框 */
-.hud-corner { position: fixed; width: 46px; height: 46px; z-index: 2; pointer-events: none; border-color: rgba(95, 227, 255, .55); border-style: solid; border-width: 0; }
+.hud-corner { position: fixed; width: 46px; height: 46px; z-index: 2; pointer-events: none; border-color: rgba(95, 227, 255, .32); border-style: solid; border-width: 0; }
 .hud-corner.tl { top: 14px; left: 14px; border-top-width: 2px; border-left-width: 2px; }
 .hud-corner.tr { top: 14px; right: 14px; border-top-width: 2px; border-right-width: 2px; }
 .hud-corner.bl { bottom: 14px; left: 14px; border-bottom-width: 2px; border-left-width: 2px; }
@@ -114,7 +116,7 @@ body {
   background: rgba(3, 10, 24, .75); border: 1px solid rgba(64, 169, 255, .3); transition: border-color .15s, box-shadow .15s;
 }
 .input input::placeholder { color: rgba(125, 141, 179, .6); }
-.input input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(95, 227, 255, .14), 0 0 18px rgba(95, 227, 255, .18); }
+.input input:focus { border-color: rgba(95, 227, 255, .6); box-shadow: 0 0 0 3px rgba(95, 227, 255, .1); }
 .input input[type=password], .input input#password { padding-right: 58px; }
 .pw-toggle { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 12px; padding: 4px 8px; }
 .pw-toggle:hover { color: var(--text); }
@@ -135,7 +137,7 @@ body {
 .login-btn:disabled { opacity: .65; cursor: progress; transform: none; }
 .demo-acct {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -8px 0 18px; padding: 10px 12px;
-  border: 1px dashed rgba(95, 227, 255, .45); border-radius: 7px; background: rgba(54, 207, 201, .08);
+  border: 1px solid rgba(95, 227, 255, .2); border-radius: 7px; background: rgba(54, 207, 201, .07);
 }
 .demo-acct[hidden] { display: none; }
 .demo-acct-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 13px; color: var(--muted); }
@@ -143,9 +145,9 @@ body {
 .demo-acct-info code { color: #eaf6ff; font-family: var(--mono); font-size: 14px; user-select: all; }
 .demo-fill {
   flex: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; letter-spacing: 1px;
-  color: var(--cyan); background: transparent; border: 1px solid rgba(95, 227, 255, .5);
+  color: var(--cyan); background: rgba(95, 227, 255, .06); border: 1px solid rgba(95, 227, 255, .3);
 }
-.demo-fill:hover { color: #fff; border-color: var(--cyan); background: rgba(95, 227, 255, .12); }
+.demo-fill:hover { color: #fff; border-color: rgba(95, 227, 255, .55); background: rgba(95, 227, 255, .14); }
 .card-foot { margin: 20px 0 0; text-align: center; color: var(--muted); font-size: 12px; }
 .card-foot code { color: #8fe9ff; font-family: var(--mono); }
 
@@ -182,7 +184,7 @@ body {
 :root[data-motion="off"] .hud-status .dot { animation: none !important; }
 .hud-motion { background: none; border: 1px solid rgba(143, 233, 255, .3); color: var(--muted); font: inherit; font-size: 12px; letter-spacing: 1px;
   padding: 1px 8px; border-radius: 10px; cursor: pointer; }
-.hud-motion:hover, .hud-motion:focus-visible { color: #8fe9ff; border-color: #8fe9ff; outline: none; }
+.hud-motion:hover { color: #8fe9ff; border-color: rgba(143, 233, 255, .6); }
 
 /* 双因素认证（第二步） */
 .two-tip { margin: 0 0 4px; font-size: 13px; line-height: 1.7; color: #9fb3d9; }

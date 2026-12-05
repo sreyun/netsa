@@ -210,10 +210,10 @@ function chart(id) {
   }
   return c;
 }
-const baseTooltip = { backgroundColor: 'rgba(8,16,34,.95)', borderColor: '#2b4a80', textStyle: { color: '#d6e2ff', fontSize: 12 } };
+const baseTooltip = { backgroundColor: 'rgba(8,16,34,.95)', borderColor: 'rgba(120,160,230,.3)', textStyle: { color: '#d6e2ff', fontSize: 12 } };
 
 // 可下钻图表的提示信息末尾附加操作说明
-const hintLine = (t) => (t ? `<br/><span style="color:#7d8db3">${esc(t)}</span>` : '');
+const hintLine = (t) => (t ? `<br/><span style="color:var(--muted)">${esc(t)}</span>` : '');
 const HINT = hintLine('点击查看明细');
 
 function barChart(id, items, color, horizontal = true, hint = '') {
@@ -437,8 +437,10 @@ async function loadOverview() {
   $('#kpis').innerHTML = kpis.map(([l, v, s, c, tip, go]) => `<div class="kpi${go ? ' clickable' : ''}"${go ? ` data-go="${go}"` : ''} title="${esc(tip || s)}"><div class="label">${l}</div><div class="value" style="color:${c}">${v}</div><div class="sub">${esc(s)}</div></div>`).join('');
   const tb = $('#threatBadge');
   tb.innerHTML = `威胁等级 <b>${esc(LV[o.threat_level] === '信息' ? '安全' : LV[o.threat_level])}</b> · ${o.threat_index}`;
-  tb.style.color = LV_COLOR[o.threat_level] || '#52c41a';
-  tb.style.borderColor = tb.style.color;
+  const tc = LV_COLOR[o.threat_level] || '#52c41a';
+  tb.style.color = tc;
+  tb.style.borderColor = `color-mix(in srgb, ${tc} 38%, transparent)`;
+  tb.style.background = `color-mix(in srgb, ${tc} 8%, transparent)`;
   $('#rangeText').textContent = zero(o.from) ? '' : `${fmtShort(o.from)} ~ ${fmtShort(o.to)}`;
 
   renderSituation();
@@ -666,13 +668,13 @@ function outTip(o) {
   return `<b>内部对外 → ${esc(o.name || placeShort(o))}</b><br/>外部地址 ${o.targets} 个 · 内网主机 ${o.hosts} 台 · ${num(o.hits)} 次`
     + `<br/>最高等级 <span style="color:${LV_COLOR[o.level]}">${LV[o.level]}</span>`
     + (top ? `<br/>${esc(top.name || top.category)}：${esc(top.hosts.join('、'))} → ${esc(top.ip)}` : '')
-    + '<br/><span style="color:#7d8db3">点击查看外部地址与内网主机</span>';
+    + '<br/><span style="color:var(--muted)">点击查看外部地址与内网主机</span>';
 }
 
 function pointTip(p) {
   return `<b>${esc(p.name || placeShort(p))}</b><br/>攻击源 ${p.attackers} 个 · 攻击 ${num(p.attacks)} 次<br/>最高等级 <span style="color:${LV_COLOR[p.level]}">${LV[p.level]}</span>`
-    + (p.internal ? '<br/><span style="color:#ffd666">内网攻击源 · 自定义网段</span>' : '')
-    + `<br/><span style="color:#7d8db3">${esc(COORD[p.coord_source] || '')} · 点击查看攻击源</span>`;
+    + (p.internal ? '<br/><span style="color:var(--warn-text)">内网攻击源 · 自定义网段</span>' : '')
+    + `<br/><span style="color:var(--muted)">${esc(COORD[p.coord_source] || '')} · 点击查看攻击源</span>`;
 }
 
 // 带涟漪动画的攻击来源数量（涟漪只是突出重点，其余来源用静态点）。飞线不限数量：服务端返回的每个来源地点
@@ -1621,7 +1623,7 @@ async function openIP(ip) {
     <h4>最近告警${meta.archive ? ' <button type="button" class="btn" id="hsFromIP" style="margin-left:8px;font-weight:400">查看全部历史告警（归档库）</button>' : ''}${canOperate() && meta.rawlog ? ' <button type="button" class="btn" id="rawFromIP" style="margin-left:8px;font-weight:400">检索原始日志</button>' : ''}</h4><div class="scroll"><table class="table"><thead><tr><th>时间</th><th>规则</th><th>结果</th><th>目标</th><th>证据</th></tr></thead><tbody>${recent || empty(5)}</tbody></table></div>
     ${relHTML}
     <h4>处置建议</h4>
-    ${advice.map((a) => `<div class="note" style="color:#b7eb8f">• ${esc(a)}</div>`).join('')}
+    ${advice.map((a) => `<div class="note" style="color:var(--good-text)">• ${esc(a)}</div>`).join('')}
     <pre class="cmd"># Linux iptables
 ${v6 ? 'ip6tables' : 'iptables'} -I INPUT -s ${esc(ip)} -j DROP
 # nginx
@@ -1776,7 +1778,7 @@ async function loadAssess() {
         // 底色最深 0.55：再深白字的对比度不到 4.5
         const alpha = x.hits ? 0.14 + 0.41 * Math.log10(1 + x.hits) / Math.log10(1 + maxHits) : 0;
         return `<button type="button" class="attck-tech${x.hits ? ' hit' : ''}" ${x.hits ? `data-tech="${esc(x.id)}" data-name="${esc(x.name)}"` : 'disabled'}
-          style="${x.hits ? `background:rgba(255,122,69,${alpha.toFixed(2)});border-color:${LV_COLOR[x.max_severity] || '#2b4a80'}` : ''}"
+          style="${x.hits ? `background:rgba(255,122,69,${alpha.toFixed(2)});border-color:color-mix(in srgb, ${LV_COLOR[x.max_severity] || '#5a7ab8'} 45%, transparent)` : ''}"
           title="${esc(x.id)} ${esc(x.name)}&#10;对应检测：${esc(x.categories.join('、'))}${x.hits ? `&#10;命中 ${num(x.hits)} 次 · 攻击源 ${num(x.attackers)} 个 · 点击查看告警` : '&#10;暂未观测到'}">
           <span class="tid">${esc(x.id)}</span><span class="tname">${esc(x.name)}</span>${x.hits ? `<span class="thits">${num(x.hits)} 次 · ${num(x.attackers)} 源</span>` : ''}</button>`;
       }).join('')}</div>`).join('');
