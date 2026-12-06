@@ -42,7 +42,7 @@ git clone https://github.com/sreyun/netsa.git && cd netsa
 docker compose -f docker-compose.demo.yml up -d --build
 ```
 
-打开 <http://localhost:8080>，账号 `admin`，密码 `Netsa@demo2026`。
+打开 <http://localhost:8080>，账号 `admin`，密码 `Netsa@demo2026`；登录页显示的 `demo` 是只读演示账号。
 
 **生产部署**：
 

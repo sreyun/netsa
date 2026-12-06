@@ -925,3 +925,13 @@ body.map-max-open { overflow: hidden; }
 #auCatTable .mono, #auEpTable .mono, #auCandTable .mono { word-break: break-all; }
 .modal .field textarea { width: 100%; resize: vertical; }
 #auSvcTable tr.sel td { background: var(--sel-bg); }
+
+/* 数据质量 */
+.dq-cov .chip { margin: 2px 4px 2px 0; }
+.chip.dq-on { color: var(--ok, #52c41a); }
+.chip.dq-part { color: var(--warn, #faad14); }
+.chip.dq-off { opacity: .55; text-decoration: line-through; }
+.dq-tips { margin: 0; padding-left: 16px; font-size: 12px; line-height: 1.7; }
+.dq-fmt { margin-top: 10px; }
+.dq-fmt summary { cursor: pointer; color: var(--muted, #8c9bb5); }
+.dq-fmt pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; padding: 10px; margin: 8px 0; background: rgba(0, 0, 0, .25); border-radius: 6px; }

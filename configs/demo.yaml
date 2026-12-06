@@ -1,11 +1,13 @@
 # 演示配置：配合 `netsa simulate -o demo-logs` 生成的模拟日志使用
 server:
   listen: ":8080"
-  # 演示环境的登录账号（生产环境请勿使用弱口令；不配置时首次启动自动生成 admin 初始密码并输出到日志）
-  username: admin
-  password: "Netsa@demo2026"
+  # 公开演示：访客使用只读演示账号（只能查看，不能修改任何配置），登录页显示并可一键填入。
+  # 管理员 admin 不公开：首次启动随机生成初始密码并输出到日志（docker compose logs netsa | grep 初始密码），
+  # 也可用环境变量 NETSA_ADMIN_PASSWORD 指定。演示环境不保存账号，每次重启重新生成。
+  demo_user: demo
+  demo_password: "Netsa@demo2026"
+  demo_login: true       # 只用于对外演示，生产环境不要开启
   pprof: true            # 演示环境开启性能剖析，便于验证 /debug/pprof/（仅管理员）
-  demo_login: true       # 登录页显示上面的演示账号并可一键填入（只用于对外演示，生产环境不要开启）
 
 home:
   name: "上海数据中心"

@@ -419,3 +419,21 @@ func TestExternalCannotShadowMixedCaseLocal(t *testing.T) {
 		t.Fatalf("本地账号: %+v %v", s, err)
 	}
 }
+
+// 只读演示账号：配置文件账号，角色为只读，不能改密码；没有配置管理员时照常生成管理员初始密码
+func TestDemoUser(t *testing.T) {
+	m, initial := newMgr(t, Options{DemoUser: "demo", DemoPassword: "Demo-pass1"})
+	if initial == "" {
+		t.Fatal("只有演示账号时仍应生成管理员初始密码")
+	}
+	s, err := m.CheckBasic("demo", "Demo-pass1", "1.1.1.1")
+	if err != nil || s.Role != RoleViewer {
+		t.Fatalf("演示账号应为只读: %v %+v", err, s)
+	}
+	if _, err := m.ChangePassword("demo", "Demo-pass1", "New-pass12"); !errors.Is(err, ErrReadOnly) {
+		t.Fatal("演示账号不能修改密码")
+	}
+	if _, _, err := New(Options{ConfigUser: "demo", ConfigPassword: "x", DemoUser: "demo", DemoPassword: "y"}); err == nil {
+		t.Fatal("演示账号不能与管理员同名")
+	}
+}

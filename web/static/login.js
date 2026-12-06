@@ -23,6 +23,7 @@ fetch('/api/auth/session', { headers: { Accept: 'application/json' } })
 
 // 公开演示环境（server.demo_login）：显示演示账号，可一键填入
 function showDemo(d) {
+  if (d.readonly) $('#demoAcct b').textContent = '演示账号（只读）';
   $('#demoUser').textContent = d.username;
   $('#demoPass').textContent = d.password;
   $('#demoAcct').hidden = false;

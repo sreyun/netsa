@@ -42,7 +42,7 @@
 | `GET /api/vulns?status=&severity=&q=&ip=`、`PUT /api/vulns/{id}`、`DELETE /api/vulns/{id}` | 漏洞列表与状态修改 |
 | `GET /api/reports/periodic?period=week|month&range=recent|last&format=html`、`POST /api/reports/email` | 周报 / 月报（JSON 或可打印 HTML）/ 立即发送邮件（管理员） |
 | `GET /api/compliance/mlps?format=html` | 等保 2.0 合规检查报告（管理员） |
-| `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/session` | 登录 / 退出 / 当前会话（其余接口均需登录，或使用 HTTP Basic 认证）；配置文件账号、外部账号的会话带 `password_note`，说明密码不能在页面修改的原因；开启 `server.demo_login` 时，未登录的会话带 `demo`（演示账号的用户名与密码） |
+| `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/session` | 登录 / 退出 / 当前会话（其余接口均需登录，或使用 HTTP Basic 认证）；配置文件账号、外部账号的会话带 `password_note`，说明密码不能在页面修改的原因；开启 `server.demo_login` 时，未登录的会话带 `demo`（演示账号的用户名与密码，只读账号带 `readonly: true`） |
 | `POST /api/auth/password` | 修改自己的密码 |
 | `GET/POST /api/auth/users`、`PUT/DELETE /api/auth/users/{name}`、`GET /api/auth/audit` | 账号管理与登录记录（管理员） |
 | `POST /api/alert/robots/{id}/report` | 立即向该机器人发送安全日报（管理员） |
@@ -61,7 +61,7 @@
 | `GET /api/alerts?severity=&category=&result=&kind=&ip=&q=` | 告警查询；下钻条件 `phase`、`target`、`from` / `to`（Unix 秒或 RFC3339）、`technique`、`asset`（目标资产）、`incident`（所属事件） |
 | `GET /api/surface` | 攻击面分析 |
 | `GET /api/assessment` | 安全评估：七个维度评分与总评、P0~P3 处置建议、疑似失陷资产、ATT&CK 矩阵（`GET /api/report` 中同样包含） |
-| `GET /api/sources` / `GET /api/rules` | 数据源与运行状态 / 规则列表（等级为最终生效值） |
+| `GET /api/sources` / `GET /api/rules` | 数据源与运行状态（每个数据源的解析计数、`web` Web 事件数与 `fields` 各字段的记录数）/ 规则列表（等级为最终生效值） |
 | `GET /api/rules/stats` | 规则命中统计：已加载条数、本次运行有命中的条数、每条规则命中次数（用于发现长期未触发的规则） |
 | `GET /api/stream` | SSE 实时告警流 |
 | `GET /api/export/blocklist?format=nginx&level=high` | 导出封禁列表：`txt`、`nginx`（nginx / Tengine / OpenResty / Nginx UI）、`iptables`、`ipset`、`firewalld`、`windows`、`csv`、`apisix`、`kong`（ip-restriction 插件 JSON）；`level` 为 `low` / `medium` / `high`（默认）/ `critical`，写错时返回 400 |

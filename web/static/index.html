@@ -526,6 +526,16 @@
   <!-- 数据源 -->
   <section id="tab-sources" class="tab">
     <div class="panel"><h3>日志数据源 <small id="procCount"></small></h3><div class="table-wrap"><table class="table" id="srcTable"></table></div></div>
+    <div class="panel" id="dqPanel" hidden><h3>数据质量 <small>各数据源的解析情况，以及 Web 日志记录了哪些字段、补上后能多发现什么</small></h3>
+      <div class="table-wrap"><table class="table" id="dqTable"></table></div>
+      <details class="dq-fmt"><summary>推荐的 nginx 日志格式（OpenResty、Tengine、1Panel、宝塔通用）</summary>
+        <pre class="mono" id="dqFormat">log_format netsa '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent '
+                 '"$http_referer" "$http_user_agent" "$http_x_forwarded_for" $request_time $host '
+                 'rl=$request_length us=$upstream_status urt=$upstream_response_time ssl=$ssl_protocol cipher=$ssl_cipher';
+access_log /var/log/nginx/access.log netsa;</pre>
+        <div class="muted">改完执行 nginx -s reload，新日志自动识别，不用改 netsa 的配置。多站点（1Panel、宝塔）在面板的网站设置里把日志格式改为 netsa，或在 nginx.conf 的 http 段定义后各站点引用。</div>
+        <button type="button" class="btn" id="dqCopy">复制</button></details>
+    </div>
     <div class="panel" id="sndPanel" hidden><h3>Syslog 发送端 <small id="sndSummary"></small></h3>
       <div class="toolbar">
         <label class="snd-switch need-admin-enable" title="开启后只接收已登记（允许）的发送端的日志，其余发送端的数据报被丢弃、TCP / TLS 连接被立即断开">

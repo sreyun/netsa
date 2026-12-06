@@ -66,8 +66,8 @@ func TestSessionDemoLogin(t *testing.T) {
 	s.Cfg.Server.DemoLogin = true
 	rec := do(h, http.MethodGet, "/api/auth/session", "", nil)
 	var v struct {
-		Authenticated bool              `json:"authenticated"`
-		Demo          map[string]string `json:"demo"`
+		Authenticated bool           `json:"authenticated"`
+		Demo          map[string]any `json:"demo"`
 	}
 	decode(t, rec.Body.Bytes(), &v)
 	if v.Authenticated || v.Demo["username"] != "admin" || v.Demo["password"] != "Demo-pass-2026" {
@@ -75,6 +75,11 @@ func TestSessionDemoLogin(t *testing.T) {
 	}
 	if rec := get(h, "/api/auth/session", "admin", "Demo-pass-2026"); strings.Contains(rec.Body.String(), "Demo-pass-2026") {
 		t.Fatalf("已登录的会话不需要再返回密码：%s", rec.Body.String())
+	}
+	s.Cfg.Server.DemoUser, s.Cfg.Server.DemoPassword = "demo", "View-only-2026"
+	decode(t, do(h, http.MethodGet, "/api/auth/session", "", nil).Body.Bytes(), &v)
+	if v.Demo["username"] != "demo" || v.Demo["password"] != "View-only-2026" {
+		t.Fatalf("配置了只读演示账号时登录页应显示它：%v", v.Demo)
 	}
 }
 

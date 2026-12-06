@@ -18,7 +18,8 @@
 | `server.tls_cert` / `tls_key` | 直接提供 HTTPS |
 | `server.allow_networks` | 只允许这些来源网段访问大屏与 API（本机与 `/healthz` 不受限）；反向代理之后需配合 `real_ip.trusted_proxies` |
 | `server.require_2fa` | 强制所有界面账号绑定身份验证器（双因素认证） |
-| `server.demo_login` | 公开演示环境：登录页显示配置文件中的账号与密码（`server.username` / `password`，密码须为明文），可一键填入。只用于对外演示，生产环境不要开启 |
+| `server.demo_login` | 公开演示环境：登录页显示演示账号与密码（密码须为明文），可一键填入。只用于对外演示，生产环境不要开启 |
+| `server.demo_user` / `demo_password` | 只读演示账号（配置文件账号，只能查看，不能修改任何配置）。设置后 `demo_login` 显示的是它而不是管理员；不设置时显示 `server.username`（管理员，访客能修改配置，不建议公开） |
 | `syslog.tls` / `tls_cert` / `tls_key` / `tls_client_ca` | syslog over TLS 监听与证书；配置客户端 CA 时要求双向认证 |
 | `syslog.allowlist` / `senders` / `rate_limit` | 发送端白名单（`true` 时界面不能关闭）/ 配置文件登记的发送端（名称、分组、`allow` / `block`、断流阈值）/ 单发送端每秒日志上限 |
 | `sources[].discover` / `discover_root` | 自动接入网站日志：`auto` 或 `nginx`、`nginxui`、`1panel`、`bt`（宝塔）的列表，按 nginx 配置与面板目录找到每个站点的日志与站点名，每分钟重新查找，新建的站点自动接入，可以不写 `paths`；宿主机根目录的挂载位置（见[自动接入网站日志](#自动接入网站日志)） |

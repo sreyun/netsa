@@ -29,6 +29,9 @@ services:
     command: ["serve", "-c", "/app/configs/demo.yaml"]
     environment:
       TZ: Asia/Shanghai
+      # 本机体验用的管理员密码（登录页显示的是只读演示账号 demo）。对外公开的演示环境请去掉或改掉：
+      # 不设置时管理员初始密码随机生成并输出到日志
+      NETSA_ADMIN_PASSWORD: ${NETSA_ADMIN_PASSWORD:-Netsa@demo2026}
     ports:
       - "8080:8080"
     volumes:

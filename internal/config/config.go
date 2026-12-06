@@ -78,6 +78,10 @@ type ServerConfig struct {
 	// DemoLogin 公开演示环境：登录页显示配置文件中的账号与密码（server.username / password）并可一键填入。
 	// 只用于对外演示，生产环境不要开启；password 须为明文。
 	DemoLogin bool `yaml:"demo_login"`
+	// DemoUser / DemoPassword 只读演示账号（配置文件账号，不能修改任何配置）。设置后登录页显示的是这个账号而不是管理员：
+	// 公开演示时访客只能查看，管理员密码不公开（不配置 username 时首次启动随机生成并输出到日志）。
+	DemoUser     string `yaml:"demo_user"`
+	DemoPassword string `yaml:"demo_password"`
 	// LDAP / OIDC 外部账号登录（说明见 docs/integrations.md）
 	LDAP LDAPConfig `yaml:"ldap"`
 	OIDC OIDCConfig `yaml:"oidc"`
@@ -616,12 +620,22 @@ func (c *Config) Validate() error {
 	if (c.Server.Username == "") != (c.Server.Password == "") {
 		return fmt.Errorf("server.username 与 server.password 需同时设置")
 	}
+	if (c.Server.DemoUser == "") != (c.Server.DemoPassword == "") {
+		return fmt.Errorf("server.demo_user 与 server.demo_password 需同时设置")
+	}
+	if c.Server.DemoUser != "" && c.Server.DemoUser == c.Server.Username {
+		return fmt.Errorf("server.demo_user 不能与 server.username 相同：演示账号是只读的")
+	}
 	if c.Server.DemoLogin {
-		if c.Server.Username == "" {
-			return fmt.Errorf("server.demo_login 需要同时设置 server.username 与 server.password（登录页显示的就是这个账号）")
+		user, pass, key := c.Server.Username, c.Server.Password, "server.password"
+		if c.Server.DemoUser != "" {
+			user, pass, key = c.Server.DemoUser, c.Server.DemoPassword, "server.demo_password"
 		}
-		if strings.HasPrefix(c.Server.Password, "pbkdf2-sha256$") {
-			return fmt.Errorf("server.demo_login 需要明文的 server.password：哈希无法在登录页显示")
+		if user == "" {
+			return fmt.Errorf("server.demo_login 需要设置 server.demo_user 与 server.demo_password（推荐，只读），或 server.username 与 server.password（登录页显示的就是这个账号）")
+		}
+		if strings.HasPrefix(pass, "pbkdf2-sha256$") {
+			return fmt.Errorf("server.demo_login 需要明文的 %s：哈希无法在登录页显示", key)
 		}
 	}
 	if t := strings.TrimSpace(c.Alert.ReportTime); t != "" && t != "off" {

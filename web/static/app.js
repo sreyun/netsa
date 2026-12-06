@@ -1447,6 +1447,7 @@ async function loadSources() {
         ? `<div class="lv-medium" style="font-size:12px" title="日志时间与实际时间相差整时区，已自动校正。通常是日志产生方（服务器 / 设备）按 UTC 等其他时区记录，而 timezone 配置为 ${esc(meta.timezone || '本地时区')}。可将日志产生方的时区改为一致，或忽略（已自动校正）。">时区已自动校正 ${esc(s.time_offset)}</div>` : ''}</td>
       <td class="num">${num(s.lines)}</td><td class="num">${num(s.parsed)}</td><td class="num">${s.failed ? `<span class="lv-medium">${num(s.failed)}</span>` : 0}</td>
       <td class="nowrap muted">${esc(fmtShort(s.last_event))}</td><td class="evidence">${esc(s.sample_failed || '')}</td></tr>`).join('') || empty(10, '未配置数据源')}</tbody>`;
+  renderDataQuality(r.sources || []);
   const sl = r.syslog || {};
   $('#caps').innerHTML = `<div class="kv">
     <div class="k">IP 溯源数据源</div><div>${(meta.geo_providers || []).map((p) => `<span class="chip">${esc(SRC[p] || p)}</span>`).join('') || '<span class="lv-high">未配置</span>'}</div>
@@ -1478,6 +1479,59 @@ async function loadSources() {
   if (meta.archive) await loadArchiveStatus();
   await loadSenders();
 }
+// 数据质量：按数据源（通配符 / 自动发现的多个文件合并为一组）汇总解析成功率与 Web 字段覆盖，给出补字段的建议
+const DQ_FIELDS = {
+  host: ['站点名', '多站点日志无法区分被攻击的站点（记录 $host）'],
+  ua: ['User-Agent', '无法按客户端识别扫描器与自动化工具'],
+  client_ip: ['代理头', '经 CDN / 反向代理访问时攻击会记在代理地址上（记录 $http_x_forwarded_for；直连的站点可忽略）', true],
+  request_time: ['请求耗时', '无法判断慢速攻击与业务受损（记录 $request_time）'],
+  upstream: ['后端响应码', '无法用后端响应码复核攻击是否成功（记录 $upstream_status）'],
+  request_length: ['请求长度', 'WebShell 交互与上传的识别会变弱（记录 $request_length）'],
+  body: ['请求体', '看不到 POST 载荷：接入 WAF 判定，或 JSON 日志记录 $request_body', true],
+  tls: ['TLS 指纹', '无法比对轮换出口的同一工具（记录 $ssl_protocol $ssl_cipher）', true],
+};
+function dqGroups(list) {
+  const g = new Map();
+  for (const s of list) {
+    const key = s.group || s.name;
+    const a = g.get(key) || { name: key, files: 0, lines: 0, parsed: 0, failed: 0, skipped: 0, web: 0, fields: {}, silent: false, offset: '' };
+    a.files++; a.lines += s.lines || 0; a.parsed += s.parsed || 0; a.failed += s.failed || 0; a.skipped += s.skipped || 0; a.web += s.web || 0;
+    for (const [k, v] of Object.entries(s.fields || {})) a.fields[k] = (a.fields[k] || 0) + v;
+    a.silent = a.silent || s.silent; a.offset = a.offset || s.time_offset || '';
+    g.set(key, a);
+  }
+  return [...g.values()];
+}
+function renderDataQuality(list) {
+  const groups = dqGroups(list).filter((a) => a.lines > 0);
+  $('#dqPanel').hidden = !groups.length;
+  if (!groups.length) return;
+  const rows = groups.map((a) => {
+    const tried = a.lines - a.skipped;
+    const rate = tried > 0 ? a.parsed / tried : 1;
+    const tips = [];
+    if (tried >= 20 && rate < 0.95) tips.push(`<li class="lv-medium">解析失败 ${(100 - rate * 100).toFixed(1)}%：检查日志格式，失败样例见上表；自定义格式可把 log_format 填到数据源的 log_format</li>`);
+    if (a.silent) tips.push('<li class="lv-high">已断流：确认日志仍在写入、路径与权限没有变化</li>');
+    if (a.offset) tips.push(`<li class="muted">时间已自动校正 ${esc(a.offset)}：日志产生方的时区与配置不一致</li>`);
+    let cov = '<span class="muted">—</span>';
+    if (a.web > 0) {
+      cov = Object.entries(DQ_FIELDS).map(([k, [label, tip, optional]]) => {
+        const p = (a.fields[k] || 0) / a.web;
+        const cls = p >= 0.95 ? 'dq-on' : p >= 0.05 ? 'dq-part' : 'dq-off';
+        if (p < 0.05) tips.push(`<li class="${optional ? 'muted' : ''}">${optional ? '可选：' : ''}缺少${esc(label)}：${esc(tip)}</li>`);
+        return `<span class="chip ${cls}" title="${esc(label)}：${(p * 100).toFixed(0)}% 的访问记录了该字段">${p >= 0.95 ? '✓' : p >= 0.05 ? '◐' : '✗'} ${esc(label)}</span>`;
+      }).join('');
+    }
+    return `<tr><td>${esc(a.name)}${a.files > 1 ? ` <span class="muted">（${a.files} 个文件）</span>` : ''}</td>
+      <td class="num">${num(a.parsed)}</td><td class="num ${rate < 0.95 && tried >= 20 ? 'lv-medium' : ''}">${tried > 0 ? (rate * 100).toFixed(1) + '%' : '-'}</td>
+      <td class="dq-cov">${cov}</td><td>${tips.length ? `<ul class="dq-tips">${tips.join('')}</ul>` : '<span class="nt-on">正常</span>'}</td></tr>`;
+  }).join('');
+  $('#dqTable').innerHTML = `<thead><tr><th>数据源</th><th class="num">解析成功</th><th class="num">成功率</th><th>Web 日志字段</th><th>建议</th></tr></thead><tbody>${rows}</tbody>`;
+}
+$('#dqCopy').addEventListener('click', async (e) => {
+  try { await navigator.clipboard.writeText($('#dqFormat').textContent); e.currentTarget.textContent = '已复制'; } catch (_) { e.currentTarget.textContent = '复制失败，请手动选择'; }
+});
+
 const fmtBytes = (b) => (b >= 1 << 30 ? (b / (1 << 30)).toFixed(2) + ' GB' : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
 async function loadArchiveStatus() {
   const st = await api('/api/archive/status');

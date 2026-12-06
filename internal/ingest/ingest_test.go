@@ -399,3 +399,30 @@ func TestNginxErrorLogCounts(t *testing.T) {
 		t.Fatalf("parsed=%d skipped=%d failed=%d", s.parsed.Load(), s.skipped.Load(), s.failed.Load())
 	}
 }
+
+// 数据质量：统计 Web 事件中各字段的记录情况，数据源配置的站点名计入 host
+func TestWebFieldCoverage(t *testing.T) {
+	p, err := parser.NewAuto("auto", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &source{name: "site", host: "www.example.com", parser: p}
+	for _, line := range []string{
+		`203.0.113.5 - - [05/Nov/2026:10:00:00 +0800] "GET /a HTTP/1.1" 200 12 "-" "curl/8.0" "-"`,
+		`203.0.113.6 - - [05/Nov/2026:10:00:01 +0800] "GET /b HTTP/1.1" 404 12 "-" "Mozilla/5.0" "198.51.100.7"`,
+	} {
+		s.parseLineStatus(p, line)
+	}
+	st := s.stat()
+	if st.Web != 2 || st.Fields["host"] != 2 || st.Fields["ua"] != 2 || st.Fields["client_ip"] != 1 || st.Fields["upstream"] != 0 || st.Fields["body"] != 0 {
+		t.Fatalf("web=%d fields=%v", st.Web, st.Fields)
+	}
+	for _, k := range WebFields {
+		if _, ok := st.Fields[k]; !ok {
+			t.Fatalf("缺少字段 %s", k)
+		}
+	}
+	if (&source{parser: p}).stat().Fields != nil {
+		t.Fatal("没有 Web 事件时不应输出字段统计")
+	}
+}

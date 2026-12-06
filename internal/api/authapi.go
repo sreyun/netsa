@@ -468,8 +468,12 @@ func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 		if s.OIDC != nil {
 			res["oidc"] = s.OIDC.DisplayName()
 		}
-		if c := s.Cfg; c != nil && c.Server.DemoLogin && c.Server.Username != "" {
-			res["demo"] = map[string]string{"username": c.Server.Username, "password": c.Server.Password} // 公开演示环境的账号
+		if c := s.Cfg; c != nil && c.Server.DemoLogin {
+			if c.Server.DemoUser != "" { // 公开演示环境的账号：优先显示只读演示账号
+				res["demo"] = map[string]any{"username": c.Server.DemoUser, "password": c.Server.DemoPassword, "readonly": true}
+			} else if c.Server.Username != "" {
+				res["demo"] = map[string]any{"username": c.Server.Username, "password": c.Server.Password}
+			}
 		}
 		writeJSON(w, res)
 		return

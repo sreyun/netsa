@@ -57,6 +57,19 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("demo_login 配置明文账号应通过: %v", err)
 	}
 	c = Default()
+	c.Server.DemoLogin, c.Server.DemoUser, c.Server.DemoPassword = true, "demo", "Demo-pass1"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("demo_login 配置只读演示账号应通过: %v", err)
+	}
+	c.Server.DemoPassword = ""
+	if c.Validate() == nil {
+		t.Fatal("demo_user 缺少密码应报错")
+	}
+	c.Server.DemoPassword, c.Server.Username, c.Server.Password = "Demo-pass1", "demo", "x"
+	if c.Validate() == nil {
+		t.Fatal("demo_user 与 username 同名应报错")
+	}
+	c = Default()
 	c.Sources = []SourceConfig{{Name: "a", Paths: []string{"x"}}, {Name: "a", Paths: []string{"y"}}}
 	if c.Validate() == nil {
 		t.Fatal("数据源重名应报错")

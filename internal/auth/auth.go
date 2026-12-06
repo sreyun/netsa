@@ -95,6 +95,8 @@ type Options struct {
 	Audit          AuditSink     // 审计链（可为空）：登录与操作记录同时写入
 	ConfigUser     string        // 配置文件中的管理员账号
 	ConfigPassword string        // 明文或哈希
+	DemoUser       string        // 配置文件中的只读演示账号（公开演示环境给访客使用，不能修改任何配置）
+	DemoPassword   string        // 演示账号的密码（明文或哈希）
 	File           string        // 账号文件；为空时只保存在内存中（重启后需重新登录，初始密码会重新生成）
 	TTL            time.Duration // 登录有效期，期间有访问会自动续期
 	MaxAge         time.Duration // 登录的最长有效期（自登录起），到期后必须重新登录
@@ -167,6 +169,20 @@ func New(opt Options) (m *Manager, initial string, err error) {
 			m.users[u.Name] = u
 		}
 		u.Hash, u.Role, u.Source, u.MustChange = opt.ConfigPassword, RoleAdmin, "config", false
+	}
+	if opt.DemoUser != "" {
+		if !nameRe.MatchString(opt.DemoUser) {
+			return nil, "", fmt.Errorf("server.demo_user %q 只能包含字母、数字与 _ . @ -，长度 2~32", opt.DemoUser)
+		}
+		if opt.DemoUser == opt.ConfigUser {
+			return nil, "", fmt.Errorf("server.demo_user 不能与 server.username 相同")
+		}
+		u := m.users[opt.DemoUser]
+		if u == nil {
+			u = &User{Name: opt.DemoUser, Created: m.now()}
+			m.users[u.Name] = u
+		}
+		u.Hash, u.Role, u.Source, u.MustChange = opt.DemoPassword, RoleViewer, "config", false
 	}
 	if len(m.key) == 0 {
 		m.key = make([]byte, 32)

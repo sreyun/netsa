@@ -49,6 +49,54 @@ type Stat struct {
 	LastActive time.Time `json:"last_active,omitempty"`
 	// Group 为断流检测的分组：配置的数据源名称（通配符匹配到的多个文件同属一组）或 syslog；离线分析为空
 	Group string `json:"group,omitempty"`
+	// Web 为解析出的 Web 访问事件数，Fields 为其中记录了各字段的事件数（数据质量：缺少哪些字段、补上后能多发现什么）
+	Web    int64            `json:"web,omitempty"`
+	Fields map[string]int64 `json:"fields,omitempty"`
+}
+
+// WebFields 是数据质量统计的 Web 日志字段，顺序即页面展示顺序。
+var WebFields = []string{"host", "ua", "client_ip", "request_time", "upstream", "request_length", "body", "tls"}
+
+// webCov 统计 Web 事件中各字段的记录情况（原子计数，热路径无锁）。
+type webCov struct {
+	n                                                          atomic.Int64
+	host, ua, clientIP, reqTime, upstream, reqLen, body, tlsFp atomic.Int64
+}
+
+func (c *webCov) add(ev *model.Event) {
+	c.n.Add(1)
+	if ev.Host != "" {
+		c.host.Add(1)
+	}
+	if ev.UA != "" && ev.UA != "-" {
+		c.ua.Add(1)
+	}
+	if ev.XFF != "" || ev.XRealIP != "" || len(ev.ClientHeaders) > 0 || ev.PeerIP != "" {
+		c.clientIP.Add(1)
+	}
+	if ev.ReqTime > 0 {
+		c.reqTime.Add(1)
+	}
+	if ev.Upstream != 0 {
+		c.upstream.Add(1)
+	}
+	if ev.ReqLength > 0 {
+		c.reqLen.Add(1)
+	}
+	if ev.Body != "" {
+		c.body.Add(1)
+	}
+	if ev.TLSProto != "" || ev.TLSFinger != "" {
+		c.tlsFp.Add(1)
+	}
+}
+
+func (c *webCov) fill(st *Stat) {
+	if st.Web = c.n.Load(); st.Web == 0 {
+		return
+	}
+	st.Fields = map[string]int64{"host": c.host.Load(), "ua": c.ua.Load(), "client_ip": c.clientIP.Load(), "request_time": c.reqTime.Load(),
+		"upstream": c.upstream.Load(), "request_length": c.reqLen.Load(), "body": c.body.Load(), "tls": c.tlsFp.Load()}
 }
 
 type source struct {
@@ -59,6 +107,7 @@ type source struct {
 
 	lines, parsed, failed, skipped atomic.Int64
 	lastEvent                      atomic.Int64 // UnixNano
+	cov                            webCov
 
 	mu        sync.Mutex // 保护以下低频字段
 	status    string
@@ -87,6 +136,7 @@ func (s *source) stat() Stat {
 	st := Stat{Name: s.name, Path: s.path, Type: s.typ, Status: s.status, LastError: s.lastError, Sample: s.sample}
 	s.mu.Unlock()
 	st.Lines, st.Parsed, st.Failed, st.Skipped = s.lines.Load(), s.parsed.Load(), s.failed.Load(), s.skipped.Load()
+	s.cov.fill(&st)
 	if ns := s.lastEvent.Load(); ns != 0 {
 		st.LastEvent = time.Unix(0, ns)
 	}
@@ -281,8 +331,11 @@ func (s *source) parseLineStatus(p *parser.Auto, line string) (ev *model.Event, 
 	}
 	s.parsed.Add(1)
 	ev.Source = s.name
-	if ev.Host == "" && ev.Kind == model.KindWeb && s.host != "" {
-		ev.Host = s.host
+	if ev.Kind == model.KindWeb {
+		if ev.Host == "" && s.host != "" {
+			ev.Host = s.host
+		}
+		s.cov.add(ev)
 	}
 	return ev, lineParsed
 }
