@@ -411,6 +411,8 @@ type WebhookConfig struct {
 	Disabled    bool   `yaml:"disabled"`
 	// Report 接收每日安全日报（推送时间见 alert.report_time）
 	Report bool `yaml:"report"`
+	// Mode 推送方式：incident（按事件，默认）/ alert（每条告警，通用 Webhook 的默认值）
+	Mode string `yaml:"mode"`
 }
 
 // AuditConfig 是防篡改审计链：登录与操作记录按月写入哈希链文件。

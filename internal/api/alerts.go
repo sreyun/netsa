@@ -20,10 +20,11 @@ type robotForm struct {
 	Levels      []string `json:"levels"`
 	Enabled     bool     `json:"enabled"`
 	Report      bool     `json:"report"`
+	Mode        string   `json:"mode"`
 }
 
 func (f robotForm) robot() alert.Robot {
-	return alert.Robot{Name: f.Name, Type: f.Type, URL: f.URL, Secret: f.Secret, Levels: f.Levels, Enabled: f.Enabled, Report: f.Report}
+	return alert.Robot{Name: f.Name, Type: f.Type, URL: f.URL, Secret: f.Secret, Levels: f.Levels, Enabled: f.Enabled, Report: f.Report, Mode: f.Mode}
 }
 
 func decodeForm(w http.ResponseWriter, r *http.Request, v any) bool {

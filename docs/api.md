@@ -46,7 +46,8 @@
 | `POST /api/auth/password` | 修改自己的密码 |
 | `GET/POST /api/auth/users`、`PUT/DELETE /api/auth/users/{name}`、`GET /api/auth/audit` | 账号管理与登录记录（管理员） |
 | `POST /api/alert/robots/{id}/report` | 立即向该机器人发送安全日报（管理员） |
-| `GET/POST /api/alert/robots`、`PUT/DELETE /api/alert/robots/{id}`、`POST /api/alert/robots/{id}/test` | 告警推送机器人管理与测试（写操作需管理员） |
+| `GET/POST /api/alert/robots`、`PUT/DELETE /api/alert/robots/{id}`、`POST /api/alert/robots/{id}/test` | 告警推送机器人管理与测试（写操作需管理员）；`mode` 为推送方式 `incident`（按事件）/ `alert`（每条告警），统计中 `incidents` 为推送的事件数、`merged` 为归入已推送事件的告警数 |
+| `GET /api/rules/quality` | 规则质量：最近 7 天（以最新告警为终点）各规则的告警量、每天告警数、占比、来源与目标数及最集中的来源 / 目标、疑似成功与失败 / 拦截数、分析员结论，以及降噪建议 `advice` |
 | `GET /api/alerts/summary` | 告警条数与攻击命中次数的分等级统计 |
 | `GET /api/meta` | 版本、定位数据源、省级地图索引 |
 | `GET /api/overview` | 态势总览（KPI、分布、城市排行、威胁指数） |

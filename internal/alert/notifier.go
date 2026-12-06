@@ -42,6 +42,8 @@ type Stats struct {
 	Events     int64     `json:"events"`     // 已推送的告警事件数
 	Failed     int64     `json:"failed"`     // 发送失败的消息数
 	Suppressed int64     `json:"suppressed"` // 因频率限制被合并汇总的告警数
+	Merged     int64     `json:"merged"`     // 按事件推送时归入已推送事件、没有单独推送的告警数
+	Incidents  int64     `json:"incidents"`  // 按事件推送时推送的事件数（含等级升高、首次疑似成功的再次推送）
 	LastOK     time.Time `json:"last_ok"`
 	LastError  string    `json:"last_error,omitempty"`
 	LastErrAt  time.Time `json:"last_error_at"`
@@ -65,6 +67,55 @@ type worker struct {
 	suppressed map[model.Severity]int
 	q          chan Event
 	cancel     context.CancelFunc
+	inc        map[string]incState // 按事件推送：来源 → 已推送的事件状态
+}
+
+// incState 是按事件推送时一个来源的事件状态。
+type incState struct {
+	sev     model.Severity
+	success bool
+	last    time.Time // 最近一条告警的时间：超过 incidentIdle 没有告警视为事件结束，之后的告警作为新事件推送
+	merged  int
+}
+
+// incidentIdle 是按事件推送时同一来源两次告警的最长间隔，超过后作为新事件推送。
+const incidentIdle = 6 * time.Hour
+
+// gate 判断按事件推送的机器人是否推送这条告警（调用方持有 w.mu）：事件第一次出现、等级升高、
+// 首次疑似攻击成功时推送，其余告警合并计数。运维通知、日报与按告警推送的机器人不受影响。
+func (w *worker) gate(ev Event, now time.Time) bool {
+	if w.robot.Mode != ModeIncident || ev.IP == "" || (ev.Kind != "alert" && ev.Kind != "escalation") {
+		return true
+	}
+	if w.inc == nil {
+		w.inc = map[string]incState{}
+	}
+	st, ok := w.inc[ev.IP]
+	if ok && now.Sub(st.last) > incidentIdle {
+		ok = false
+	}
+	success := ev.Kind == "alert" && ev.Result == model.ResultSuccess
+	if !ok || ev.Severity > st.sev || (success && !st.success) {
+		if !ok {
+			st = incState{}
+			if len(w.inc) >= 20000 { // 来源很多时清理已结束的事件
+				for ip, x := range w.inc {
+					if now.Sub(x.last) > incidentIdle {
+						delete(w.inc, ip)
+					}
+				}
+			}
+		}
+		st.sev, st.success, st.last = max(st.sev, ev.Severity), st.success || success, now
+		w.inc[ev.IP] = st
+		w.stats.Incidents++
+		return true
+	}
+	st.last = now
+	st.merged++
+	w.inc[ev.IP] = st
+	w.stats.Merged++
+	return false
 }
 
 func (w *worker) snapshot() Robot {
@@ -101,7 +152,7 @@ func New(cfg config.AlertConfig, path string) (*Notifier, error) {
 	}
 	for i, h := range cfg.Webhooks {
 		r := Robot{ID: fmt.Sprintf("config-%d", i+1), Name: h.Name, Type: h.Type, URL: h.URL, Secret: h.Secret,
-			Levels: h.Levels, Enabled: !h.Disabled, Report: h.Report, Source: "config"}
+			Levels: h.Levels, Enabled: !h.Disabled, Report: h.Report, Mode: h.Mode, Source: "config"}
 		if len(r.Levels) == 0 {
 			r.Levels = levelsFrom(h.MinSeverity)
 		}
@@ -274,12 +325,13 @@ func (n *Notifier) Notify(key string, ev Event) {
 	if key != "" && n.seen.Seen(key, time.Now(), n.dedup) {
 		return
 	}
+	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, id := range n.order {
 		w := n.workers[id]
 		w.mu.Lock()
-		ok := w.robot.Enabled && w.robot.wants(ev.Severity)
+		ok := w.robot.Enabled && w.robot.wants(ev.Severity) && w.gate(ev, now)
 		w.mu.Unlock()
 		if !ok {
 			continue
@@ -429,6 +481,7 @@ type RobotView struct {
 	Levels    []string  `json:"levels"`
 	Enabled   bool      `json:"enabled"`
 	Report    bool      `json:"report"`
+	Mode      string    `json:"mode"`
 	Source    string    `json:"source"`
 	Created   time.Time `json:"created"`
 	Stats     Stats     `json:"stats"`
@@ -462,7 +515,7 @@ func (n *Notifier) Info() Info {
 		st.Queued = len(w.q)
 		info.Robots = append(info.Robots, RobotView{
 			ID: r.ID, Name: r.Name, Type: r.Type, TypeLabel: TypeLabel(r.Type), URL: r.MaskedURL(), HasSecret: r.Secret != "",
-			Levels: append([]string(nil), r.Levels...), Enabled: r.Enabled, Report: r.Report, Source: r.Source, Created: r.Created, Stats: st,
+			Levels: append([]string(nil), r.Levels...), Enabled: r.Enabled, Report: r.Report, Mode: r.Mode, Source: r.Source, Created: r.Created, Stats: st,
 		})
 	}
 	for i := len(n.history) - 1; i >= 0; i-- {

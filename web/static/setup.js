@@ -113,3 +113,35 @@ function toastMsg(text) {
   m.textContent = text;
   m.classList.add('nt-on');
 }
+
+// ---------------- 告警推送：推送方式 ----------------
+segInit('#ntMode', () => {});
+
+// ---------------- 规则质量（自学习页面） ----------------
+let rqData = null;
+async function loadRuleQuality() {
+  rqData = await api('/api/rules/quality');
+  renderRuleQuality();
+}
+function renderRuleQuality() {
+  const d = rqData;
+  if (!d) return;
+  const only = $('#rqOnly').checked;
+  const list = (d.rules || []).map((q) => ({ ...q, advice: q.advice || [] })).filter((q) => !only || q.advice.length);
+  $('#rqSummary').textContent = d.alerts
+    ? `近 ${Math.round(d.days)} 天 ${num(d.alerts)} 条告警，来自 ${num((d.rules || []).length)} 条规则；前 5 条规则占 ${(d.top5_share * 100).toFixed(0)}%；${num(d.noisy)} 条规则有降噪建议`
+    : '近 7 天还没有告警';
+  const pct = (v) => (v * 100).toFixed(0) + '%';
+  $('#rqTable').innerHTML = `<thead><tr><th>规则</th><th>等级</th><th class="num">告警</th><th class="num">每天</th><th class="num">占比</th><th class="num">来源</th><th class="num">目标</th>
+    <th>结果</th><th>研判</th><th>建议</th></tr></thead><tbody>${list.map((q) => `<tr>
+    <td><b>${esc(q.name || q.rule)}</b><div class="muted mono">${esc(q.rule)}</div></td><td>${badge(q.severity)}</td>
+    <td class="num">${num(q.alerts)}</td><td class="num">${q.per_day >= 10 ? num(Math.round(q.per_day)) : q.per_day.toFixed(1)}</td><td class="num">${pct(q.share)}</td>
+    <td class="num" title="${q.top_source ? esc(`最多：${q.top_source}（${pct(q.source_top)}）`) : ''}">${num(q.sources)}</td>
+    <td class="num" title="${q.top_target ? esc(`最多：${q.top_target}（${pct(q.target_top)}）`) : ''}">${num(q.targets)}</td>
+    <td class="nowrap">${q.success ? `<span class="lv-critical">疑似成功 ${num(q.success)}</span><br>` : ''}<span class="muted">失败 / 拦截 ${pct(q.failed / Math.max(q.alerts, 1))}</span></td>
+    <td class="nowrap">${q.tp || q.fp ? `确认 ${num(q.tp)} · 误报 ${num(q.fp)}${q.calibrated ? '<br><span class="lv-medium">已自动下调</span>' : ''}` : '<span class="muted">-</span>'}</td>
+    <td>${q.advice.length ? `<ul class="dq-tips">${q.advice.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : '<span class="muted">-</span>'}</td></tr>`).join('') || empty(10, only ? '没有需要处理的规则' : '暂无告警')}</tbody>`;
+}
+$('#rqOnly').addEventListener('change', renderRuleQuality);
+const _loadLearn = loaders.learn;
+loaders.learn = () => { const p = _loadLearn?.(); loadRuleQuality().catch(console.error); return p; };

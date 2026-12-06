@@ -1919,7 +1919,8 @@ async function loadNotify() {
     const failing = !zero(st.last_error_at) && (zero(st.last_ok) || st.last_error_at > st.last_ok);
     const status = (r.enabled ? '<span class="nt-on">● 启用</span>' : '<span class="muted">○ 停用</span>')
       + (failing ? `<div class="nt-err" title="${esc(st.last_error)}">最近失败：${esc(st.last_error)}</div>` : '');
-    const stats = `消息 ${num(st.messages || 0)} · 告警 ${num(st.events || 0)}${st.failed ? ` · <span class="nt-err-inline">失败 ${num(st.failed)}</span>` : ''}`
+    const stats = `${r.mode === 'alert' ? '<span class="chip">每条告警</span>' : `<span class="chip" title="同一来源的告警归为一个事件，只在事件出现、等级升高、首次疑似成功时推送">按事件</span> 事件 ${num(st.incidents || 0)}${st.merged ? ` · 已合并 ${num(st.merged)} 条告警` : ''}<br>`}`
+      + `消息 ${num(st.messages || 0)} · 告警 ${num(st.events || 0)}${st.failed ? ` · <span class="nt-err-inline">失败 ${num(st.failed)}</span>` : ''}`
       + `<div class="muted">${zero(st.last_ok) ? '尚未成功推送' : '最近成功 ' + esc(fmtShort(st.last_ok))}${st.suppressed ? ` · 合并 ${num(st.suppressed)} 条` : ''}${st.queued ? ` · 待发送 ${st.queued}` : ''}</div>`;
     const ui = r.source === 'ui';
     const acts = !isAdmin() ? '<span class="muted">只读</span>' : `<button class="btn" data-act="test" data-id="${esc(r.id)}">测试</button>`
@@ -1984,6 +1985,7 @@ function openRobotForm(r) {
   $$('#ntLevels input').forEach((c) => { c.checked = levels.includes(c.value); });
   $('#ntEnabled').checked = r ? r.enabled : true;
   $('#ntReport').checked = r ? !!r.report : false;
+  segSet('#ntMode', 'm', r && r.mode === 'alert' ? 'alert' : 'incident');
   const rt = ntState.info && ntState.info.report_time;
   $('#ntReportTime').textContent = rt && rt !== 'off' ? `（每天 ${rt}：安全评分、近 24 小时攻击态势、失陷资产与优先处置事项）` : '（日报已关闭：alert.report_time 为 off）';
   $$('#ntType button').forEach((b) => { b.disabled = !!r; }); // 编辑时不能更改类型
@@ -2003,7 +2005,7 @@ function ntCollect() {
     name: $('#ntName').value.trim(), type: ntState.type, url: $('#ntUrl').value.trim(),
     secret: NT_TYPES[ntState.type].secret ? $('#ntSecret').value.trim() : '', clear_secret: $('#ntClear').checked,
     levels: $$('#ntLevels input').filter((c) => c.checked).map((c) => c.value), enabled: $('#ntEnabled').checked,
-    report: $('#ntReport').checked,
+    report: $('#ntReport').checked, mode: segVal('#ntMode', 'm') || 'incident',
   };
 }
 
@@ -2069,7 +2071,7 @@ $('#ntTable').addEventListener('click', async (e) => {
         });
         break;
       case 'toggle':
-        await api(path, 'PUT', { name: r.name, type: r.type, levels: r.levels, enabled: !r.enabled, report: !!r.report });
+        await api(path, 'PUT', { name: r.name, type: r.type, levels: r.levels, enabled: !r.enabled, report: !!r.report, mode: r.mode });
         break;
       case 'report':
         await ntBusy(b, async () => {

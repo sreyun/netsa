@@ -30,17 +30,27 @@ const (
 
 // Robot 是一个告警推送机器人。
 type Robot struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	Type    string    `json:"type"`
-	URL     string    `json:"url"`
-	Secret  string    `json:"secret,omitempty"` // 钉钉 / 飞书“加签”密钥
-	Levels  []string  `json:"levels"`           // 推送等级，可多选：medium / high / critical
-	Enabled bool      `json:"enabled"`
-	Report  bool      `json:"report"` // 接收每日安全日报
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	URL     string   `json:"url"`
+	Secret  string   `json:"secret,omitempty"` // 钉钉 / 飞书“加签”密钥
+	Levels  []string `json:"levels"`           // 推送等级，可多选：medium / high / critical
+	Enabled bool     `json:"enabled"`
+	Report  bool     `json:"report"` // 接收每日安全日报
+	// Mode 推送方式：incident（默认，按事件）同一来源的告警归为一个事件，只在事件出现、等级升高、
+	// 首次疑似攻击成功时推送，其余合并计数；alert 每条告警都推送（同一来源、规则、结果在去重窗口内一次）。
+	// 通用 Webhook 默认 alert（对接 SIEM、工单系统时需要逐条接收）
+	Mode    string    `json:"mode,omitempty"`
 	Source  string    `json:"source"` // ui：界面添加，可编辑；config：配置文件
 	Created time.Time `json:"created"`
 }
+
+// 推送方式。
+const (
+	ModeIncident = "incident"
+	ModeAlert    = "alert"
+)
 
 // LevelNames 是可选的推送等级。
 var LevelNames = []string{"medium", "high", "critical"}
@@ -87,6 +97,16 @@ func (r *Robot) Validate(strict bool) error {
 	}
 	if r.Name == "" {
 		r.Name = TypeLabel(r.Type) + "机器人"
+	}
+	switch r.Mode = strings.ToLower(strings.TrimSpace(r.Mode)); r.Mode {
+	case "":
+		r.Mode = ModeIncident
+		if r.Type == TypeGeneric {
+			r.Mode = ModeAlert
+		}
+	case ModeIncident, ModeAlert:
+	default:
+		return errors.New("推送方式只能是 incident（按事件）或 alert（每条告警）")
 	}
 	if utf8.RuneCountInString(r.Name) > 40 {
 		return errors.New("名称不能超过 40 个字符")

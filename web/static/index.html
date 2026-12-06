@@ -403,6 +403,9 @@
   <!-- 自学习 -->
   <section id="tab-learn" class="tab">
     <div class="kpis ln-kpis" id="lnKpis"></div>
+    <div class="panel"><h3>规则质量 <small id="rqSummary">近 7 天各规则的告警量、来源与目标的集中度和研判结论，找出噪声最大的规则</small></h3>
+      <div class="toolbar"><label class="inline"><input type="checkbox" id="rqOnly" checked> 只看有建议的规则</label></div>
+      <div class="table-wrap"><table class="table" id="rqTable"></table></div></div>
     <div class="grid-2">
       <div class="panel"><h3>待确认的建议 <small>反复被研判为误报的模式；采纳后创建误报抑制，需人工确认</small></h3><div id="lnSugs" class="scroll"></div></div>
       <div class="panel"><h3>平台安全异常 <small>学习账号的常用登录网段与时段，发现异常登录、批量导出与高危变更</small></h3><div id="lnAnoms" class="scroll"></div></div>
@@ -640,6 +643,9 @@ access_log /var/log/nginx/access.log netsa;</pre>
           <label><input type="checkbox" value="high"> <span class="badge lv-high bg-high">高危</span></label>
           <label><input type="checkbox" value="medium"> <span class="badge lv-medium bg-medium">中危</span></label>
         </span></div>
+      <div class="field"><span class="flabel">推送方式</span>
+        <span class="seg nt-type" id="ntMode"><button type="button" data-m="incident" class="active">按事件（推荐）</button><button type="button" data-m="alert">每条告警</button></span></div>
+      <div class="hint">按事件：同一来源的告警归为一个事件，只在事件出现、等级升高、首次疑似攻击成功时推送，其余合并计数（6 小时没有新告警视为事件结束），一次扫描不再刷屏。</div>
       <label class="inline"><input type="checkbox" id="ntEnabled"> 启用推送</label>
       <label class="inline"><input type="checkbox" id="ntReport"> 接收每日安全日报 <span class="muted" id="ntReportTime"></span></label>
       <div class="nt-help" id="ntHelp"></div>

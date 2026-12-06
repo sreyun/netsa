@@ -36,7 +36,7 @@
 | `alert.base_url` / `dedup_window` | 告警消息中的大屏链接 / 推送去重窗口 |
 | `alert.report_time` | 每日安全日报推送时间（HH:MM，按 `timezone`，默认 09:00，`off` 关闭）；机器人需勾选“接收每日安全日报” |
 | `detect.thresholds` | 行为检测阈值：CC、目录扫描、暴力破解、端口扫描、主机探测、洪泛，以及分布式暴力破解（`dist_window`、`dist_brute_*`）、分布式 CC（`dist_cc_*`）、多源 DDoS（`ddos_events`、`ddos_sources`）、数据外传（`exfil_window`、`exfil_bytes`）、单来源下载量突增（`download_window`、`download_bytes`）、带宽型 DDoS（`ddos_bps`、`ddos_pps`）、接口遍历（`enum_*`）、周期性外连（`beacon_conns`）、主机认证（`auth_failures`、`auth_users`）、DNS（`dns_nxdomain`、`dns_subdomains`） |
-| `alert.webhooks` | 配置文件方式的告警机器人：`type`、`url`、`secret`（加签）、`levels`（多选 medium / high / critical） |
+| `alert.webhooks` | 配置文件方式的告警机器人：`type`、`url`、`secret`（加签）、`levels`（多选 medium / high / critical）、`mode`（`incident` 按事件，钉钉 / 企业微信 / 飞书的默认值；`alert` 每条告警，通用 Webhook 的默认值） |
 | `server.web_dir` / `serve -web` | 从磁盘目录加载前端页面，用于定制界面 |
 | `detect.whitelist` | 全局白名单：IP、网段、地址范围或 IPv4 通配，IPv4 / IPv6、内网与公网均可；名单内的来源只统计流量、不检测、不能封禁。与“系统配置 → 白名单”中登记的合并生效（见[全局白名单](#全局白名单)） |
 | `detect.rules_file` | 自定义规则；与内置规则 ID 相同时覆盖内置规则，`disable` 可禁用内置规则，`methods` 可限定 HTTP 方法 |

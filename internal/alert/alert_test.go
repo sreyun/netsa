@@ -349,3 +349,55 @@ func TestDailyReport(t *testing.T) {
 		t.Fatalf("不存在的机器人: %v", err)
 	}
 }
+
+// 按事件推送：同一来源的告警只在事件出现、等级升高、首次疑似成功时推送，其余合并；按告警推送的机器人逐条收到；
+// 事件超过 6 小时没有新告警后作为新事件推送；运维通知不受影响。通用 Webhook 默认逐条推送。
+func TestIncidentMode(t *testing.T) {
+	n, err := New(config.AlertConfig{Webhooks: []config.WebhookConfig{
+		{Name: "inc", Type: "generic", URL: "http://10.0.0.1/a", Levels: []string{"medium", "high", "critical"}, Mode: "incident"},
+		{Name: "all", Type: "generic", URL: "http://10.0.0.1/b", Levels: []string{"medium", "high", "critical"}},
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inc, all := n.workers["config-1"], n.workers["config-2"]
+	if inc.robot.Mode != ModeIncident || all.robot.Mode != ModeAlert {
+		t.Fatalf("推送方式: %q %q", inc.robot.Mode, all.robot.Mode)
+	}
+	now := time.Now()
+	ev := func(sev model.Severity, result string) Event {
+		return Event{Kind: "alert", IP: "203.0.113.9", Severity: sev, Result: result, Title: "x"}
+	}
+	steps := []struct {
+		ev   Event
+		at   time.Duration
+		want bool
+	}{
+		{ev(model.SevMedium, model.ResultFailed), 0, true},             // 新事件
+		{ev(model.SevMedium, model.ResultFailed), time.Minute, false},  // 合并
+		{ev(model.SevHigh, model.ResultFailed), 2 * time.Minute, true}, // 等级升高
+		{ev(model.SevMedium, model.ResultFailed), 3 * time.Minute, false},
+		{ev(model.SevMedium, model.ResultSuccess), 4 * time.Minute, true}, // 首次疑似成功
+		{ev(model.SevHigh, model.ResultSuccess), 5 * time.Minute, false},
+		{Event{Kind: "escalation", IP: "203.0.113.9", Severity: model.SevHigh}, 6 * time.Minute, false},
+		{Event{Kind: "notice", Severity: model.SevHigh}, 7 * time.Minute, true},
+		{ev(model.SevMedium, model.ResultFailed), 7*time.Minute + 7*time.Hour, true}, // 事件结束后的新事件
+	}
+	for i, s := range steps {
+		inc.mu.Lock()
+		got := inc.gate(s.ev, now.Add(s.at))
+		inc.mu.Unlock()
+		all.mu.Lock()
+		gotAll := all.gate(s.ev, now.Add(s.at))
+		all.mu.Unlock()
+		if got != s.want || !gotAll {
+			t.Fatalf("第 %d 步: 按事件 %v（期望 %v），按告警 %v", i, got, s.want, gotAll)
+		}
+	}
+	if st := n.view("config-1").Stats; st.Incidents != 4 || st.Merged != 4 {
+		t.Fatalf("统计: %+v", st)
+	}
+	if _, err := New(config.AlertConfig{Webhooks: []config.WebhookConfig{{Name: "x", Type: "generic", URL: "http://10.0.0.1/a", Levels: []string{"high"}, Mode: "nope"}}}, ""); err == nil {
+		t.Fatal("未知的推送方式应报错")
+	}
+}
