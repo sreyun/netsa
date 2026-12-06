@@ -60,6 +60,7 @@ import (
 	"netsa/internal/playbook"
 	"netsa/internal/rawlog"
 	"netsa/internal/rulemgr"
+	"netsa/internal/srcui"
 	"netsa/internal/sso"
 	"netsa/internal/store"
 	"netsa/internal/suppress"
@@ -69,7 +70,7 @@ import (
 
 // version 是构建版本号。默认值用于本地构建；镜像构建通过
 // -ldflags "-X main.version=<tag>" 注入，`netsa version` 与 /api/meta 都会显示注入后的值。
-var version = "1.17.0"
+var version = "1.18.0"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `netsa %s —— 网络安全态势感知与攻击面分析系统
@@ -166,6 +167,7 @@ type app struct {
 	block     *block.Manager
 	playbooks *playbook.Engine
 	api       *api.Server
+	srcui     *srcui.Store // 页面添加的数据源（只在实时服务中启用）
 }
 
 func build(cfg *config.Config) (*app, error) {
@@ -381,6 +383,7 @@ func (a *app) server(listen string) (*http.Server, error) {
 		Cfg: a.cfg, Store: a.store, Ingest: a.ingest, Pipeline: a.pipe, Geo: a.geo, Engine: a.engine,
 		RDAP: a.rdap, Static: staticFS(a.cfg), Version: version, Broker: a.broker, Notifier: a.notifier,
 		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
+		SourcesUI: a.srcui,
 	}
 	// 外部模型在 Web 管理页面（自学习 → 外部模型）配置，保存在状态目录的 ai.json；
 	// 界面从未保存过时沿用配置文件 ai 段与环境变量中的密钥
@@ -594,6 +597,24 @@ func cmdServe(args []string) error {
 			log.Printf("[ingest] 数据源 %s (%s): %s", src.Name, src.Type, paths)
 		}
 	}
+	// 页面添加的数据源（保存在状态目录的 sources-ui.json）：每个数据源用独立的上下文启动，删除时停止并移除状态页条目
+	taken := make([]string, 0, len(cfg.Sources))
+	for _, src := range cfg.Sources {
+		taken = append(taken, src.Name)
+	}
+	a.srcui = srcui.New(dataFile(cfg, "", "sources-ui.json"), func(sc config.SourceConfig) (func(), error) {
+		cctx, cancel := context.WithCancel(ctx)
+		if err := a.ingest.StartSource(cctx, sc); err != nil {
+			cancel()
+			return nil, err
+		}
+		log.Printf("[ingest] 数据源 %s (%s): %s（页面添加）", sc.Name, sc.Type, strings.Join(sc.Paths, ", "))
+		return func() { cancel(); a.ingest.RemoveGroup(sc.Name) }, nil
+	}, sourceRoots(cfg), stateDirs(cfg), taken)
+	a.srcui.InUse = a.ingest.ReadBy
+	for _, err := range a.srcui.Load() {
+		log.Printf("[ingest] %v", err)
+	}
 	if err := a.ingest.StartSyslog(ctx, cfg.Syslog); err != nil {
 		return fmt.Errorf("启动 syslog 失败: %w", err)
 	}
@@ -783,6 +804,40 @@ func dataFile(cfg *config.Config, explicit, name string) string {
 		return filepath.Join(filepath.Dir(cfg.Storage.Snapshot), name)
 	}
 	return ""
+}
+
+// sourceRoots 返回页面添加数据源时允许读取的目录：source_roots，默认 /logs、/var/log 与配置的数据源所在目录。
+func sourceRoots(cfg *config.Config) []string {
+	if len(cfg.SourceRoots) > 0 {
+		return cfg.SourceRoots
+	}
+	roots := []string{"/logs", "/var/log"}
+	for _, src := range cfg.Sources {
+		for _, p := range src.Paths {
+			if i := strings.IndexAny(p, "*?[{"); i >= 0 {
+				p = p[:i] + "x"
+			}
+			roots = append(roots, filepath.Dir(p))
+		}
+	}
+	return roots
+}
+
+// stateDirs 返回状态目录（账号、密钥、快照、审计）：页面添加的数据源不能读取这些目录。
+func stateDirs(cfg *config.Config) []string {
+	var dirs []string
+	if cfg.Storage.Snapshot != "" {
+		dirs = append(dirs, filepath.Dir(cfg.Storage.Snapshot))
+	}
+	if cfg.Server.UsersFile != "" {
+		dirs = append(dirs, filepath.Dir(cfg.Server.UsersFile))
+	}
+	for _, d := range []string{cfg.Audit.Dir, cfg.RawLog.Dir} { // 审计链与原始日志留存目录本身
+		if d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
 }
 
 // newAIUse 按配置创建 AI 使用统计（未开启时返回 nil）。状态文件在启动实时服务时恢复（见 SetPath）。

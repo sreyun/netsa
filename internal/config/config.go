@@ -22,27 +22,30 @@ type Config struct {
 	Timezone string `yaml:"timezone"`
 	// TimeCorrection 为 auto（默认）时，自动识别实时日志与实际时间之间的整时区偏差并校正（例如日志按 UTC 记录、
 	// 却按 timezone 解析导致时间慢 8 小时）；off 关闭。
-	TimeCorrection string          `yaml:"time_correction"`
-	Server         ServerConfig    `yaml:"server"`
-	Home           HomeConfig      `yaml:"home"`
-	Sources        []SourceConfig  `yaml:"sources"`
-	Syslog         SyslogConfig    `yaml:"syslog"`
-	Flow           FlowConfig      `yaml:"flow"`
-	Deception      DeceptionConfig `yaml:"deception"`
-	RealIP         RealIPConfig    `yaml:"real_ip"`
-	Geo            GeoConfig       `yaml:"geo"`
-	Intel          IntelConfig     `yaml:"intel"`
-	Detect         DetectConfig    `yaml:"detect"`
-	Exposure       ExposureConfig  `yaml:"exposure"`
-	Alert          AlertConfig     `yaml:"alert"`
-	Archive        ArchiveConfig   `yaml:"archive"`
-	RawLog         RawLogConfig    `yaml:"rawlog"`
-	Audit          AuditConfig     `yaml:"audit"`
-	Report         ReportConfig    `yaml:"report"`
-	Learn          LearnConfig     `yaml:"learn"`
-	AI             AIConfig        `yaml:"ai"`
-	AIUse          AIUseConfig     `yaml:"ai_usage"`
-	Storage        StorageConfig   `yaml:"storage"`
+	TimeCorrection string         `yaml:"time_correction"`
+	Server         ServerConfig   `yaml:"server"`
+	Home           HomeConfig     `yaml:"home"`
+	Sources        []SourceConfig `yaml:"sources"`
+	// SourceRoots 是“数据源”页面添加数据源时允许读取的目录；为空时为 /logs、/var/log 与配置文件中各数据源所在的目录。
+	// 状态目录（账号、密钥、快照）始终不允许
+	SourceRoots []string        `yaml:"source_roots"`
+	Syslog      SyslogConfig    `yaml:"syslog"`
+	Flow        FlowConfig      `yaml:"flow"`
+	Deception   DeceptionConfig `yaml:"deception"`
+	RealIP      RealIPConfig    `yaml:"real_ip"`
+	Geo         GeoConfig       `yaml:"geo"`
+	Intel       IntelConfig     `yaml:"intel"`
+	Detect      DetectConfig    `yaml:"detect"`
+	Exposure    ExposureConfig  `yaml:"exposure"`
+	Alert       AlertConfig     `yaml:"alert"`
+	Archive     ArchiveConfig   `yaml:"archive"`
+	RawLog      RawLogConfig    `yaml:"rawlog"`
+	Audit       AuditConfig     `yaml:"audit"`
+	Report      ReportConfig    `yaml:"report"`
+	Learn       LearnConfig     `yaml:"learn"`
+	AI          AIConfig        `yaml:"ai"`
+	AIUse       AIUseConfig     `yaml:"ai_usage"`
+	Storage     StorageConfig   `yaml:"storage"`
 	// 对接外部系统（说明见 docs/integrations.md）
 	Forward   []ForwardConfig  `yaml:"forward"`
 	Block     BlockConfig      `yaml:"block"`

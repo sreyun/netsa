@@ -221,6 +221,40 @@ func (m *Manager) remove(s *source) {
 	}
 }
 
+// RemoveGroup 移除一个数据源（配置的名称）下的全部文件条目：页面删除数据源、停止跟踪后调用。
+func (m *Manager) RemoveGroup(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.sources[:0:0]
+	for _, s := range m.sources {
+		if s.group != name {
+			kept = append(kept, s)
+		}
+	}
+	m.sources = kept
+	delete(m.retired, name)
+}
+
+// ReadBy 返回已在读取文件 path 的数据源名称（配置的名称，按文件身份判断，含自动发现的文件）；没有时返回空。
+func (m *Manager) ReadBy(path string) string {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	m.mu.Lock()
+	srcs := append([]*source(nil), m.sources...)
+	m.mu.Unlock()
+	for _, s := range srcs {
+		if s.group == "" {
+			continue
+		}
+		if si, err := os.Stat(s.path); err == nil && os.SameFile(fi, si) {
+			return s.group
+		}
+	}
+	return ""
+}
+
 // readBy 返回已在读取文件 path 的、明确配置的数据源名称（同一个文件，按文件身份判断）；没有时返回空。
 func (m *Manager) readBy(path string) string {
 	fi, err := os.Stat(path)

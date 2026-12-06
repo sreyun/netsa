@@ -61,6 +61,9 @@
 | `GET /api/alerts?severity=&category=&result=&kind=&ip=&q=` | 告警查询；下钻条件 `phase`、`target`、`from` / `to`（Unix 秒或 RFC3339）、`technique`、`asset`（目标资产）、`incident`（所属事件） |
 | `GET /api/surface` | 攻击面分析 |
 | `GET /api/assessment` | 安全评估：七个维度评分与总评、P0~P3 处置建议、疑似失陷资产、ATT&CK 矩阵（`GET /api/report` 中同样包含） |
+| `GET /api/sources/ui` / `POST /api/sources/ui` / `DELETE /api/sources/ui/{name}` | 页面添加的数据源：列表（附允许读取的目录 `roots`）/ 添加并立即开始读取（`name`、`path`、`type`、`host`、`log_format`、`from_beginning`，管理员）/ 停止并删除（管理员）；路径须在 `source_roots` 内，已被其他数据源读取的文件、与配置文件同名的数据源会被拒绝 |
+| `POST /api/sources/preview` | 试读（管理员）：读取文件末尾最多 200 行，按所选类型解析，返回识别的格式、成功 / 跳过 / 失败数、解析样例与失败样例 |
+| `GET /api/setup` | 上线检查：账号安全（初始密码、管理员双因素、HTTPS、公开的演示账号）、数据接入（解析情况、断流、未配置的代理、syslog 白名单、资产台账）、告警推送（机器人、详情链接）、数据保存（快照、定时备份、告警归档），每项 `status` 为 ok / todo / warn / info |
 | `GET /api/sources` / `GET /api/rules` | 数据源与运行状态（每个数据源的解析计数、`web` Web 事件数与 `fields` 各字段的记录数）/ 规则列表（等级为最终生效值） |
 | `GET /api/rules/stats` | 规则命中统计：已加载条数、本次运行有命中的条数、每条规则命中次数（用于发现长期未触发的规则） |
 | `GET /api/stream` | SSE 实时告警流 |

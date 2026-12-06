@@ -43,6 +43,7 @@
     <div class="nav-group" data-group="admin" data-label="系统配置">
       <button type="button" class="nav-g" aria-haspopup="true">系统配置<span class="caret" aria-hidden="true">▾</span></button>
       <div class="nav-menu nav-menu-end" role="menu">
+        <button data-tab="setup" data-label="上线检查" role="menuitem"><b>上线检查 <i class="nav-count" id="setupCount" hidden></i></b><span>账号安全、数据接入、告警推送与数据保存的待办</span></button>
         <button data-tab="sources" data-label="数据源" role="menuitem"><b>数据源</b><span>日志接入、Syslog 发送端与断流</span></button>
         <button data-tab="whitelist" data-label="白名单" role="menuitem"><b>白名单</b><span>信任的 IP、网段与地址范围，不做攻击检测、不能封禁</span></button>
         <button data-tab="notify" data-label="告警推送" role="menuitem"><b>告警推送</b><span>钉钉 / 企业微信 / 飞书机器人</span></button>
@@ -524,8 +525,19 @@
   </section>
 
   <!-- 数据源 -->
+  <section id="tab-setup" class="tab">
+    <div class="toolbar"><span class="muted">交付、上线前逐项确认。结果根据当前配置与运行状态实时计算，处理后刷新即可看到变化。</span><span class="spacer"></span><button type="button" class="btn" id="setupRefresh">刷新</button></div>
+    <div class="panel"><h3>上线检查 <small id="setupSummary"></small></h3><div id="setupBody"></div></div>
+  </section>
+
   <section id="tab-sources" class="tab">
-    <div class="panel"><h3>日志数据源 <small id="procCount"></small></h3><div class="table-wrap"><table class="table" id="srcTable"></table></div></div>
+    <div class="panel"><h3>日志数据源 <small id="procCount"></small></h3>
+      <div class="toolbar"><span class="muted" id="srcUIHint">配置文件中的数据源在配置文件中修改；在页面添加的数据源立即生效，不需要重启</span><span class="spacer"></span>
+        <button type="button" class="btn primary need-admin" id="srcAdd" hidden>＋ 添加数据源</button></div>
+      <div class="table-wrap"><table class="table" id="srcTable"></table></div>
+      <div id="srcUIBox" hidden><h3 style="margin-top:14px">页面添加的数据源 <small>保存在状态目录，删除后立即停止读取</small></h3>
+        <div class="table-wrap"><table class="table" id="srcUITable"></table></div></div>
+    </div>
     <div class="panel" id="dqPanel" hidden><h3>数据质量 <small>各数据源的解析情况，以及 Web 日志记录了哪些字段、补上后能多发现什么</small></h3>
       <div class="table-wrap"><table class="table" id="dqTable"></table></div>
       <details class="dq-fmt"><summary>推荐的 nginx 日志格式（OpenResty、Tengine、1Panel、宝塔通用）</summary>
@@ -774,6 +786,29 @@ access_log /var/log/nginx/access.log netsa;</pre>
   </form>
 </div>
 
+<!-- 添加数据源 -->
+<div class="modal-mask" id="srcModal" hidden>
+  <form class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="srcTitle" id="srcForm" autocomplete="off" novalidate>
+    <div class="modal-head"><b id="srcTitle">添加数据源</b><button type="button" class="close" data-close="srcModal" aria-label="关闭">✕</button></div>
+    <div class="modal-body">
+      <label class="field"><span class="flabel">日志文件路径</span><input id="srcPath" spellcheck="false" maxlength="512" placeholder="如 /logs/host/auth.log；多个文件用 *，如 /logs/app/*.log"></label>
+      <div class="hint" id="srcRoots"></div>
+      <label class="field"><span class="flabel">名称</span><input id="srcName" maxlength="64" spellcheck="false" placeholder="留空使用文件名"></label>
+      <label class="field"><span class="flabel">日志类型</span><select id="srcType">
+        <option value="auto">自动识别</option><option value="nginx">Web 访问 / 错误日志（nginx、Apache、IIS、OpenResty）</option>
+        <option value="firewall">防火墙 / IDS / WAF</option><option value="auth">主机认证（SSH、Windows 登录、VPN）</option>
+        <option value="dns">DNS 查询</option><option value="edr">进程日志（Sysmon、auditd、EDR）</option><option value="zeek">Zeek 流量日志</option></select></label>
+      <label class="field"><span class="flabel">站点名</span><input id="srcHost" maxlength="253" spellcheck="false" placeholder="可选：日志中没有 $host 时填写，如 www.example.com"></label>
+      <label class="field src-check"><input type="checkbox" id="srcFrom"> 从头读取已有内容（默认只读新写入的日志）</label>
+      <details><summary>自定义日志格式（可选）</summary>
+        <textarea id="srcFormat" rows="3" spellcheck="false" maxlength="4096" placeholder="粘贴 nginx 的 log_format，如 '$remote_addr - $remote_user [$time_local] &quot;$request&quot; $status ...'"></textarea></details>
+      <div id="srcPreview" class="src-preview" hidden></div>
+      <div class="form-msg" id="srcMsg" role="status"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" id="srcTry">试读</button><span class="spacer"></span><button type="button" class="btn" data-close="srcModal">取消</button><button type="submit" class="btn primary" id="srcSave">添加</button></div>
+  </form>
+</div>
+
 <!-- 登记 / 编辑资产 -->
 <div class="modal-mask" id="assetModal" hidden>
   <form class="modal" role="dialog" aria-modal="true" aria-labelledby="assetTitle" id="assetForm" autocomplete="off" novalidate>
@@ -861,5 +896,6 @@ access_log /var/log/nginx/access.log netsa;</pre>
 <script src="app.js"></script>
 <script src="ops.js"></script>
 <script src="aiuse.js"></script>
+<script src="setup.js"></script>
 </body>
 </html>

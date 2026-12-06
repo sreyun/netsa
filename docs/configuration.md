@@ -24,6 +24,7 @@
 | `syslog.allowlist` / `senders` / `rate_limit` | 发送端白名单（`true` 时界面不能关闭）/ 配置文件登记的发送端（名称、分组、`allow` / `block`、断流阈值）/ 单发送端每秒日志上限 |
 | `sources[].discover` / `discover_root` | 自动接入网站日志：`auto` 或 `nginx`、`nginxui`、`1panel`、`bt`（宝塔）的列表，按 nginx 配置与面板目录找到每个站点的日志与站点名，每分钟重新查找，新建的站点自动接入，可以不写 `paths`；宿主机根目录的挂载位置（见[自动接入网站日志](#自动接入网站日志)） |
 | `sources[].paths` / `host` | 日志路径，支持通配符（每 10 秒重新匹配，新出现的文件从头读取）；可含一处 `{host}`，匹配到的部分作为站点名 / 日志中没有 `$host` 时的固定站点名 |
+| `source_roots` | “数据源”页面添加数据源时允许读取的目录；默认 `/logs`、`/var/log` 与配置文件中各数据源所在的目录。状态目录（账号、密钥、快照、审计、原始日志留存）始终不允许。页面添加的数据源保存在状态目录的 `sources-ui.json`，增删立即生效、不需要重启；Docker 部署时目录需先挂载进容器 |
 | `alert.source_silence` / `sources[].silence` | 数据源断流告警的默认阈值（默认 30m，`off` 关闭）/ 单个数据源的阈值；通配符、`{host}` 与自动接入匹配到的所有文件合并判断 |
 | `flow.netflow` / `sflow` / `sampling` / `exporters` / `allowlist` / `window` | 流量采集：NetFlow v5 / v9 与 IPFIX、sFlow v5 的 UDP 监听地址（为空不启用）/ 设备没有报告采样率时使用的采样率 / 按设备（地址或网段）登记名称与采样率 / 只接收登记的设备（UDP 源地址可伪造，建议开启）/ 合并窗口（默认 10s） |
 | `deception.paths` / `tokens` / `accounts` / `hosts` / `file` | 诱饵：诱饵路径（`*` 结尾为前缀）/ 写在诱饵内容中的线索 / 诱饵账号 / 蜜罐地址（IP、网段或 `地址:端口`）/ 页面登记的诱饵与命中记录文件（默认 `deception.json`）；与“事件处置 → 诱饵”中登记的合并生效 |

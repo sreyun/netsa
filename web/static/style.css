@@ -935,3 +935,23 @@ body.map-max-open { overflow: hidden; }
 .dq-fmt { margin-top: 10px; }
 .dq-fmt summary { cursor: pointer; color: var(--muted, #8c9bb5); }
 .dq-fmt pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; padding: 10px; margin: 8px 0; background: rgba(0, 0, 0, .25); border-radius: 6px; }
+
+/* 上线检查 */
+.setup-group { margin: 14px 0 6px; color: var(--muted); font-weight: 500; }
+.setup-list { list-style: none; margin: 0; padding: 0; }
+.setup-list li { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid rgba(80, 110, 170, .15); }
+.setup-list li > div { flex: 1; }
+.setup-list .muted { font-size: 12px; margin-top: 2px; }
+.setup-ico { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex: none; border: 1px solid currentColor; }
+.st-ok .setup-ico { color: var(--ok); }
+.st-todo .setup-ico { color: var(--muted); }
+.st-warn .setup-ico { color: #ff7a45; }
+.st-info .setup-ico { color: #69c0ff; }
+.nav-count { font-style: normal; font-size: 11px; padding: 0 6px; border-radius: 9px; background: #ff7a45; color: #fff; margin-left: 4px; }
+/* 添加数据源 */
+.modal.modal-wide { width: min(760px, 94vw); }
+.src-check { flex-direction: row; align-items: center; gap: 6px; }
+.src-preview { margin-top: 10px; padding: 10px; border-radius: 6px; background: rgba(0, 0, 0, .2); font-size: 13px; max-height: 280px; overflow: auto; }
+.src-preview .table { margin-top: 6px; }
+.src-failed { margin: 4px 0 0; padding-left: 16px; font-size: 12px; }
+#srcFormat { width: 100%; margin-top: 6px; font-family: var(--mono, monospace); font-size: 12px; }
