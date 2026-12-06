@@ -955,3 +955,6 @@ body.map-max-open { overflow: hidden; }
 .src-preview .table { margin-top: 6px; }
 .src-failed { margin: 4px 0 0; padding-left: 16px; font-size: 12px; }
 #srcFormat { width: 100%; margin-top: 6px; font-family: var(--mono, monospace); font-size: 12px; }
+
+.wl-help { margin: 0 0 10px; padding-left: 18px; line-height: 1.8; }
+.wl-help li { margin: 2px 0; }

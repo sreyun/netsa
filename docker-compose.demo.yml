@@ -1,49 +1,72 @@
-# 演示环境：docker compose -f docker-compose.demo.yml up -d --build
-# simulator 先生成 6 小时历史日志，再持续追加实时日志；netsa 实时分析并展示大屏。
-# 访问 http://localhost:8080 ，停止：docker compose -f docker-compose.demo.yml down -v
+# ============================================================================
+# netsa 演示环境：自带攻击日志模拟器，大屏实时滚动。只用于体验与演示，不要接入真实日志。
+#
+#   启动：  docker compose -f docker-compose.demo.yml up -d
+#   验证：  docker compose -f docker-compose.demo.yml ps          # netsa 显示 healthy
+#           浏览器打开 http://localhost:8080
+#   日志：  docker compose -f docker-compose.demo.yml logs -f netsa
+#   升级：  docker compose -f docker-compose.demo.yml pull && docker compose -f docker-compose.demo.yml up -d
+#   清除：  docker compose -f docker-compose.demo.yml down -v      # 删除容器与全部演示数据
+#
+# 账号：登录页显示只读演示账号 demo / Netsa@demo2026（configs/demo.yaml，只能查看）；
+#       管理员 admin 的密码由下面的 NETSA_ADMIN_PASSWORD 设置（本机体验默认 Netsa@demo2026）。
+#       对外公开的演示环境务必在 .env 中把它改成强密码，或删掉该行（随机生成，见 logs | grep 初始密码）。
+#
+# 默认使用华为云 SWR 上发布的镜像，不需要编译。从源码构建：
+#   docker build -t netsa:dev .
+#   NETSA_IMAGE=netsa:dev docker compose -f docker-compose.demo.yml up -d
+# ============================================================================
 name: netsa-demo
 
+x-netsa: &netsa
+  image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
+  restart: unless-stopped
+  # 容器加固：去掉全部 Linux 能力、禁止提权（程序以 uid 10001 运行，端口高于 1024，不需要任何能力）
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    TZ: Asia/Shanghai
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "3"
+
 services:
+  # 模拟器：先生成 6 小时历史日志（nginx、防火墙、SSH、DNS、进程、Zeek），再每 2 秒追加一批实时日志，
+  # 其中每 6 小时重放一次完整的入侵剧本（扫描 → 漏洞利用 → 命令执行 → 回连 → 横向 → 外传）
   simulator:
-    build:
-      context: .
-      args:
-        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
-    image: netsa:latest
-    restart: unless-stopped
+    <<: *netsa
     command: ["simulate", "-o", "/app/demo-logs", "-hours", "6", "-live", "-interval", "2s"]
     volumes:
       - demo-logs:/app/demo-logs
+    mem_limit: 256m
     healthcheck:
       disable: true
 
   netsa:
-    build:
-      context: .
-      args:
-        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
-    image: netsa:latest
-    restart: unless-stopped
+    <<: *netsa
     depends_on:
       - simulator
     command: ["serve", "-c", "/app/configs/demo.yaml"]
     environment:
       TZ: Asia/Shanghai
-      # 本机体验用的管理员密码（登录页显示的是只读演示账号 demo）。对外公开的演示环境请去掉或改掉：
-      # 不设置时管理员初始密码随机生成并输出到日志
       NETSA_ADMIN_PASSWORD: ${NETSA_ADMIN_PASSWORD:-Netsa@demo2026}
+    # 只在本机访问时可写 127.0.0.1:8080:8080；端口被占用时在 .env 中设置 NETSA_HTTP_PORT=8081
     ports:
-      - "8080:8080"
+      - "${NETSA_HTTP_PORT:-8080}:8080"
     volumes:
-      - demo-logs:/app/demo-logs:ro
+      - demo-logs:/app/demo-logs:ro   # 模拟日志（只读）
+      - demo-state:/app/state         # 原始日志留存与审计链（演示配置不保存快照，重启后统计重新开始）
+    mem_limit: 2g
+    stop_grace_period: 60s
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       start_period: 30s
       retries: 3
-    # 演示环境默认关闭登录校验以外的额外接口；如需性能剖析，在 configs/demo.yaml 中设置 server.pprof: true
-    # 监控指标：docker compose -f docker-compose.demo.yml exec netsa wget -qO- http://127.0.0.1:8080/metrics
 
 volumes:
   demo-logs:
+  demo-state:

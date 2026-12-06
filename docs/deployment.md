@@ -6,7 +6,7 @@
 
 | 镜像 | 用途 |
 |---|---|
-| `swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest` | netsa 主程序（默认）；也可使用版本号标签，如 `:1.19.0` |
+| `swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest` | netsa 主程序（默认）；也可使用版本号标签，如 `:1.19.1` |
 | `swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18` | 可选的告警归档数据库（PostgreSQL 18），只在启用归档时拉取 |
 
 ## 生产部署（Docker Compose）
@@ -37,8 +37,9 @@ docker compose logs -f netsa
 |---|---|---|
 | `NETSA_IMAGE` | `…/sreyun/netsa:latest` | netsa 镜像；生产环境建议固定版本号，内网可改为私有仓库地址 |
 | `PG_IMAGE` | `…/sreyun/pgvector:pg18` | 告警归档数据库镜像 |
-| `NETSA_HTTP_PORT` | `8080` | 宿主机上的 Web 端口（容器内固定 8080） |
-| `NETSA_SYSLOG_PORT` | `5514` | 宿主机上的 syslog 端口，UDP 与 TCP 同时映射 |
+| `NETSA_HTTP_PORT` | `8080` | 宿主机上的 Web 端口（容器内固定 8080）；在 HTTPS 反向代理之后建议 `127.0.0.1:8080` |
+| `NETSA_SYSLOG_PORT` | `5514` | 宿主机上的 syslog 端口，UDP 与 TCP 同时映射。Docker 发布的端口绕过 ufw / firewalld：对外可达时开启发送端白名单，只收本机日志时写 `127.0.0.1:5514` |
+| `PG_MEM_LIMIT` | `2g` | 自带 PostgreSQL 的内存上限 |
 | `NETSA_ADMIN_PASSWORD` | 随机生成 | 首次启动时管理员 `admin` 的初始密码 |
 | `POSTGRES_PASSWORD` | — | 自带 PostgreSQL 的密码（启用归档时必填） |
 | `NETSA_ARCHIVE_DSN` | — | 告警归档连接串，设置后启用归档 |
@@ -84,14 +85,14 @@ docker compose up -d
 
 ```bash
 # 联网机器：按服务器架构拉取（arm64 服务器用 --platform linux/arm64），不启用归档可不拉取 pgvector
-docker pull --platform linux/amd64 swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.19.0
+docker pull --platform linux/amd64 swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.19.1
 docker pull --platform linux/amd64 swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18
-docker save -o netsa-images.tar swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.19.0 \
+docker save -o netsa-images.tar swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.19.1 \
   swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18
 
 # 服务器：导入后直接启动（不要执行 docker compose pull），.env 中写入相同的镜像标签
 docker load -i netsa-images.tar
-echo 'NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.19.0' >> .env
+echo 'NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.19.1' >> .env
 docker compose up -d
 ```
 
@@ -163,12 +164,12 @@ docker compose start netsa
 
 ```bash
 # 模拟器持续生成攻击日志，netsa 实时分析，浏览器打开 http://localhost:8080（账号 admin / Netsa@demo2026）
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 # 停止并清除演示数据
 docker compose -f docker-compose.demo.yml down -v
 ```
 
-演示环境从源码构建镜像（默认使用 `goproxy.cn` 下载 Go 依赖）。登录页显示只读演示账号 `demo`（`server.demo_user`），可一键填入，访客只能查看；管理员 `admin` 的密码由 `docker-compose.demo.yml` 中的 `NETSA_ADMIN_PASSWORD` 设置（本机体验默认 `Netsa@demo2026`）。**对外公开的演示环境请去掉或改掉这个变量**：不设置时管理员初始密码随机生成，见 `docker compose logs netsa | grep 初始密码`。
+演示环境默认使用发布的镜像；从源码构建时先 `docker build -t netsa:dev .`，再 `NETSA_IMAGE=netsa:dev docker compose -f docker-compose.demo.yml up -d`。登录页显示只读演示账号 `demo`（`server.demo_user`），可一键填入，访客只能查看；管理员 `admin` 的密码由 `docker-compose.demo.yml` 中的 `NETSA_ADMIN_PASSWORD` 设置（本机体验默认 `Netsa@demo2026`）。**对外公开的演示环境请去掉或改掉这个变量**：不设置时管理员初始密码随机生成，见 `docker compose logs netsa | grep 初始密码`。
 
 模拟日志包括 nginx 访问日志、UFW 与 FortiGate 防火墙日志、Linux 认证日志、DNS 日志与服务器进程日志（Elastic Agent / ECS 格式），其中有一段完整的入侵剧本：扫描官网与服务器 → 多种漏洞利用 → 命令注入成功、服务器上 PHP-FPM 执行注入的命令 → 反弹 Shell、外连载荷地址、写入 cron → 扫描内网 → 遍历用户接口、外传数据，可在“威胁分析 → 资产攻击链路”中查看；演示配置还登记了诱饵路径 `/backup.zip`、`/old/*`。
 

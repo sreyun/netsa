@@ -25,7 +25,7 @@ var routePolicy = map[string]string{
 	"GET /api/ip/{ip}": auth.RoleViewer, "GET /api/ip/{ip}/rdap": auth.RoleViewer, "GET /api/alerts": auth.RoleViewer, "GET /api/alerts/summary": auth.RoleViewer,
 	"GET /api/map": auth.RoleViewer, "GET /api/surface": auth.RoleViewer, "GET /api/assessment": auth.RoleViewer, "GET /api/sources": auth.RoleViewer,
 	"GET /api/sources/ui": auth.RoleViewer, "POST /api/sources/ui": auth.RoleAdmin, "DELETE /api/sources/ui/{name}": auth.RoleAdmin, "POST /api/sources/preview": auth.RoleAdmin,
-	"GET /api/setup": auth.RoleViewer, "GET /api/rules/quality": auth.RoleViewer,
+	"GET /api/setup": auth.RoleAdmin, "GET /api/rules/quality": auth.RoleViewer,
 	"GET /api/rules": auth.RoleViewer, "GET /api/rules/stats": auth.RoleViewer, "GET /api/rules/managed": auth.RoleViewer, "GET /api/exposure": auth.RoleViewer,
 	"GET /api/stream": auth.RoleViewer, "GET /api/export/blocklist": auth.RoleViewer, "GET /api/report": auth.RoleViewer, "GET /api/archive/status": auth.RoleViewer,
 	"GET /api/archive/alerts": auth.RoleViewer, "GET /api/archive/stats": auth.RoleViewer, "GET /api/archive/export": auth.RoleViewer, "GET /api/incidents": auth.RoleViewer,

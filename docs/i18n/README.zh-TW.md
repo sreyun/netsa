@@ -42,7 +42,7 @@
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 瀏覽器開啟 <http://localhost:8080>，帳號 `admin`，密碼 `Netsa@demo2026`。模擬器會持續產生攻擊日誌，大螢幕即時更新。

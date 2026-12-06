@@ -42,7 +42,7 @@ Web、ファイアウォール / IDS、ネットワークフロー、ホスト�
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 ブラウザーで <http://localhost:8080> を開き、ユーザー `admin`、パスワード `Netsa@demo2026` でログインします。シミュレーターが攻撃ログを生成し続け、ダッシュボードがリアルタイムに更新されます。

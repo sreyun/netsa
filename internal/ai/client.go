@@ -514,13 +514,19 @@ func (c *Client) Test(ctx context.Context, u Update) (TestResult, error) {
 }
 
 // Models 读取表单对应接口提供的模型列表，用于在界面上选择模型名称。
+// InputError 表示请求中的配置填写有误（接口据此返回 400 而不是 502）。
+type InputError struct{ Err error }
+
+func (e *InputError) Error() string { return e.Err.Error() }
+func (e *InputError) Unwrap() error { return e.Err }
+
 func (c *Client) Models(ctx context.Context, u Update) ([]string, error) {
 	u.Enabled = false // 只需要地址，模型名称还没有选
 	c.mu.Lock()
 	s, key, err := c.candidateLocked(u)
 	c.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, &InputError{err} // 填写有误（地址格式等），不是模型服务的问题
 	}
 	return c.listModels(ctx, s, key)
 }

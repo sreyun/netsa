@@ -42,7 +42,7 @@ Web, 방화벽 / IDS, 네트워크 플로, 호스트 인증과 프로세스, DNS
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 브라우저에서 <http://localhost:8080>을 열고 계정 `admin`, 비밀번호 `Netsa@demo2026`으로 로그인합니다. 시뮬레이터가 공격 로그를 계속 생성하고 대시보드가 실시간으로 갱신됩니다.

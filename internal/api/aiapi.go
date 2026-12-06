@@ -560,7 +560,11 @@ func (s *Server) aiModels(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	list, err := s.AI.Models(ctx, u)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		code := http.StatusBadGateway
+		if ie := (*ai.InputError)(nil); errors.As(err, &ie) {
+			code = http.StatusBadRequest
+		}
+		writeError(w, code, err.Error())
 		return
 	}
 	writeJSON(w, map[string]any{"models": list})

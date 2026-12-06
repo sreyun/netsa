@@ -42,7 +42,7 @@
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 Откройте <http://localhost:8080> и войдите как `admin` с паролем `Netsa@demo2026`. Симулятор непрерывно генерирует журналы атак, а панель обновляется в реальном времени.

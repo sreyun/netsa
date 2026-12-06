@@ -496,6 +496,9 @@ func (m *Manager) StartSource(ctx context.Context, sc config.SourceConfig) error
 	seen := &fileSet{}
 	scans := 0
 	scan := func(first bool) {
+		if ctx.Err() != nil { // 数据源已停止（页面删除）：不再登记新文件，否则会在状态页留下不再读取的条目
+			return
+		}
 		if len(kinds) > 0 && scans%discoverEvery == 0 {
 			rediscover()
 		}
@@ -533,6 +536,9 @@ func (m *Manager) StartSource(ctx context.Context, sc config.SourceConfig) error
 			}
 		}
 		for _, path := range order {
+			if ctx.Err() != nil {
+				return
+			}
 			pp, multi := cands[path].pat, cands[path].multi
 			smu.Lock()
 			skip := started[path]
@@ -566,6 +572,10 @@ func (m *Manager) StartSource(ctx context.Context, sc config.SourceConfig) error
 				continue
 			}
 			s.group, s.silence, s.auto = sc.Name, silence, pp.auto
+			if ctx.Err() != nil { // 登记期间数据源被停止
+				m.remove(s)
+				return
+			}
 			if !first {
 				site := ""
 				if host != "" {

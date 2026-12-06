@@ -34,6 +34,7 @@ func (s *Server) sourcePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.SourcesUI.Preview(f)
+	s.audit(r, "试读日志", f.Path, err) // 试读会返回无法解析的原始行：记入审计
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -43,7 +43,7 @@
     <div class="nav-group" data-group="admin" data-label="系统配置">
       <button type="button" class="nav-g" aria-haspopup="true">系统配置<span class="caret" aria-hidden="true">▾</span></button>
       <div class="nav-menu nav-menu-end" role="menu">
-        <button data-tab="setup" data-label="上线检查" role="menuitem"><b>上线检查 <i class="nav-count" id="setupCount" hidden></i></b><span>账号安全、数据接入、告警推送与数据保存的待办</span></button>
+        <button data-tab="setup" data-label="上线检查" role="menuitem" class="need-admin" hidden><b>上线检查 <i class="nav-count" id="setupCount" hidden></i></b><span>账号安全、数据接入、告警推送与数据保存的待办</span></button>
         <button data-tab="sources" data-label="数据源" role="menuitem"><b>数据源</b><span>日志接入、Syslog 发送端与断流</span></button>
         <button data-tab="whitelist" data-label="白名单" role="menuitem"><b>白名单</b><span>信任的 IP、网段与地址范围，不做攻击检测、不能封禁</span></button>
         <button data-tab="notify" data-label="告警推送" role="menuitem"><b>告警推送</b><span>钉钉 / 企业微信 / 飞书机器人</span></button>
@@ -473,12 +473,12 @@
 
   <!-- 白名单 -->
   <section id="tab-whitelist" class="tab">
-    <div class="toolbar"><span class="muted">信任的来源（自有监控、内部漏洞扫描器、合作方接口等）加入白名单后只统计流量、不做攻击检测，也不能被封禁。临时的渗透测试、漏洞扫描请用“事件处置 → 授权扫描登记”（到期自动恢复检测）。</span></div>
     <div class="panel"><h3>全局白名单 <small id="wlCount"></small></h3>
-      <div class="nt-help">名单内的来源（单个 IP、网段、地址范围，IPv4 与 IPv6，内网与公网均可）只统计流量、不做攻击检测：不告警、不计入攻击统计与威胁评分、不参与自学习，也不能被封禁；
-        内网主机出站连接的公网目的地址在名单中时同样不检测。攻击白名单中服务器的流量照常检测，内网主机的 DNS 查询与失陷迹象也照常检测。添加后立即生效，已有的告警记录保留。
-        写法：<code>203.0.113.10</code>、<code>10.0.0.0/8</code>、<code>2001:db8::/32</code>、<code>192.168.1.10-192.168.1.50</code>（可简写为 <code>192.168.1.10-50</code>）、<code>172.16.*.*</code>。
-        配置文件 <code>detect.whitelist</code> 中的条目只读，修改配置文件后重启生效。</div>
+      <ul class="nt-help wl-help">
+        <li><b>用途</b>：自有监控、内部漏洞扫描器、合作方接口等长期信任的来源。名单内的来源只统计流量，不告警、不计入威胁评分与自学习，也不能被封禁；添加后立即生效，已有告警保留。</li>
+        <li><b>照常检测</b>：攻击名单内服务器的流量、内网主机的 DNS 查询与失陷迹象。临时的渗透测试请用“事件处置 → 授权扫描登记”（到期自动恢复检测）。</li>
+        <li><b>写法</b>：<code>203.0.113.10</code>、<code>10.0.0.0/8</code>、<code>2001:db8::/32</code>、<code>192.168.1.10-50</code>、<code>172.16.*.*</code>；配置文件 <code>detect.whitelist</code> 中的条目只读。</li>
+      </ul>
       <form class="asn-form need-admin" id="wlForm" autocomplete="off" novalidate>
         <input id="wlValue" placeholder="IP、网段或地址范围，如 203.0.113.10、10.0.0.0/8、2001:db8::/32、192.168.1.10-50" aria-label="IP、网段或地址范围">
         <input id="wlNote" placeholder="说明：来源用途，如 内部漏洞扫描器、合作方监控" aria-label="说明">

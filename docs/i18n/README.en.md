@@ -55,7 +55,7 @@ No Elasticsearch, Kafka or database required. Works fully offline. Up and runnin
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 Open <http://localhost:8080> and sign in as `admin` with password `Netsa@demo2026`. The simulator keeps generating attack logs and the dashboard updates live.

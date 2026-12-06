@@ -42,7 +42,7 @@ Eine einzige Binärdatei, sofort einsatzbereit, auch in isolierten Netzen.
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 Öffne <http://localhost:8080> und melde dich als `admin` mit dem Passwort `Netsa@demo2026` an. Der Simulator erzeugt fortlaufend Angriffslogs, und das Dashboard aktualisiert sich in Echtzeit.

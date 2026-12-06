@@ -70,7 +70,8 @@ func requiredRole(r *http.Request) string {
 		return auth.RoleAnalyst
 	}
 	// 锁定 / 解锁自学习校准会改变检测等级：只允许管理员；外部模型配置决定事件内容发往哪里（查看也只允许管理员）
-	if strings.HasPrefix(p, "/api/auth/users") || p == "/api/auth/audit" || strings.HasPrefix(p, "/api/audit") || strings.HasPrefix(p, "/api/auth/tokens") ||
+	// 上线检查列出账号安全状态（哪些管理员仍在用初始密码、是否启用双因素）与部署细节：只给管理员
+	if p == "/api/setup" || strings.HasPrefix(p, "/api/auth/users") || p == "/api/auth/audit" || strings.HasPrefix(p, "/api/audit") || strings.HasPrefix(p, "/api/auth/tokens") ||
 		strings.HasPrefix(p, "/api/compliance") || strings.HasPrefix(p, "/api/learn/rules") || p == "/api/learn/policy" || strings.HasPrefix(p, "/api/ai/") {
 		return auth.RoleAdmin
 	}

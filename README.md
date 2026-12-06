@@ -17,7 +17,7 @@
 
 **简体中文** · [English](docs/i18n/README.en.md) · [繁體中文](docs/i18n/README.zh-TW.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Русский](docs/i18n/README.ru.md)
 
-[快速开始](#快速开始) · [界面预览](#界面预览) · [为什么选择-netsa](#为什么选择-netsa) · [核心能力](#核心能力) · [工作原理](#工作原理) · [支持的日志](#支持的日志) · [常见问题](#常见问题) · [文档](#文档)
+[快速开始](#快速开始) · [排障](#排障) · [界面预览](#界面预览) · [为什么选择-netsa](#为什么选择-netsa) · [核心能力](#核心能力) · [工作原理](#工作原理) · [支持的日志](#支持的日志) · [常见问题](#常见问题) · [文档](#文档)
 
 [在线演示](https://netsa.demo.sreyun.com) · [产品主页](https://www.sreyun.com/product/netsa.html) · 由 [思锐云 SREYUN](https://www.sreyun.com) 出品
 
@@ -35,35 +35,82 @@
 
 ## 快速开始
 
-**一条命令体验**（自带攻击日志模拟器，大屏实时滚动）：
+### 一、体验演示（约 3 分钟）
+
+自带攻击日志模拟器，大屏实时滚动，不需要准备任何日志：
 
 ```bash
 git clone https://github.com/sreyun/netsa.git && cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
-打开 <http://localhost:8080>，账号 `admin`，密码 `Netsa@demo2026`；登录页显示的 `demo` 是只读演示账号。
+打开 <http://localhost:8080>：管理员 `admin` / `Netsa@demo2026`；登录页显示的 `demo` 是只读演示账号。不再使用时执行 `docker compose -f docker-compose.demo.yml down -v` 清除。也可以先看[在线演示](https://netsa.demo.sreyun.com)。
 
-**生产部署**：
+### 二、生产部署
+
+**环境要求**：Linux（amd64 / arm64），Docker 20.10+ 与 Docker Compose v2；内存 2 GB 起（默认上限 4 GB，见下表），磁盘按原始日志留存量预留（默认最多 50 GB）。
+
+**1. 安装**：服务器上只需要三个文件，不需要源码：
 
 ```bash
-git clone https://github.com/sreyun/netsa.git && cd netsa
+mkdir -p /opt/netsa/configs && cd /opt/netsa
+base=https://raw.githubusercontent.com/sreyun/netsa/master
+curl -fsSLO $base/docker-compose.yml
+curl -fsSL  $base/.env.example -o .env
+curl -fsSL  $base/configs/docker.yaml -o configs/docker.yaml
+```
+
+**2. 配置**：
+
+| 在哪里改 | 改什么 |
+|---|---|
+| `.env` | 镜像版本（`NETSA_IMAGE`，生产建议固定版本）、宿主机端口（`NETSA_HTTP_PORT` / `NETSA_SYSLOG_PORT`；在 HTTPS 反向代理之后建议 `127.0.0.1:8080`）、内存上限、告警归档数据库 |
+| `configs/docker.yaml` | 日志数据源（默认读取宿主机 `/var/log/nginx` 与 `/var/log`，1Panel / 宝塔可自动接入全部网站日志）、内网网段、威胁情报、原始日志留存、告警推送地址 `alert.base_url` |
+| 页面（启动后） | 添加数据源（先试读再添加）、告警机器人、白名单、资产台账、账号与双因素认证、外部大模型 |
+
+**3. 启动**：
+
+```bash
 docker compose pull && docker compose up -d
 ```
 
-- 访问 `http://<服务器IP>:8080`，初始密码在日志中：`docker compose logs netsa | grep 初始密码`，首次登录后须修改；
-- 默认读取宿主机 `/var/log/nginx` 与 `/var/log`；网络设备的 syslog 发送到 `<服务器IP>:5514`（UDP / TCP）；
-- 固定版本、修改端口或启用告警归档：`cp .env.example .env` 后按注释修改；Windows PowerShell 5.1 请逐行执行命令，用 `Select-String` 代替 `grep`。
+**4. 验证**：
 
-升级回滚、内网离线部署和常见问题见[部署指南](docs/deployment.md)。
+```bash
+docker compose ps                              # netsa 显示 healthy
+curl -s http://127.0.0.1:8080/healthz          # {"status":"ok",...}，processed 为已处理的日志条数
+docker compose logs netsa | grep 初始密码       # 管理员 admin 的初始密码，首次登录后须修改
+```
 
-**不部署，直接分析已有日志**：
+登录后打开“系统配置 → 上线检查”，逐项处理初始密码、双因素认证、HTTPS、数据接入、告警推送与备份；“数据源 → 数据质量”会指出解析失败与缺少的日志字段。
+
+**5. 升级与回滚**：修改 `.env` 中 `NETSA_IMAGE` 的版本号后 `docker compose pull && docker compose up -d`；回滚改回原版本号即可。升级前备份、内网离线安装、从源码构建见[部署指南](docs/deployment.md)。
+
+### 三、不部署，直接分析已有日志
 
 ```bash
 go build -o bin/netsa ./cmd/netsa
 ./bin/netsa analyze /var/log/nginx/access.log* /var/log/ufw.log -o report.json
 ./bin/netsa analyze -listen :8080 access.log    # 分析后打开大屏
 ```
+
+### 排障
+
+| 现象 | 原因与处理 |
+|---|---|
+| 容器反复重启、`docker compose ps` 显示 unhealthy | `docker compose logs --tail 50 netsa` 查看原因，最常见的是 `configs/docker.yaml` 写法有误（日志会指出具体的配置项） |
+| 启动时报挂载错误（`not a directory` / `Are you trying to mount a directory onto a file`） | 启动前没有下载 `configs/docker.yaml`，Docker 创建了同名空目录：删掉该目录，按上面的“安装”下载后重新启动 |
+| `port is already allocated` | 端口被占用：在 `.env` 中设置 `NETSA_HTTP_PORT=8081`（或 `NETSA_SYSLOG_PORT`），重新 `docker compose up -d` |
+| 大屏没有数据 | 打开“数据源”页面看各数据源的状态与失败样例：路径是否挂载进了容器、文件是否可读（容器以 uid 10001 运行并加入 adm 组）；默认只读新写入的日志 |
+| 时间差 8 小时 | 日志按 UTC 记录：`time_correction: auto` 会自动校正并在数据源页面注明，也可把日志产生方的时区改为与 `timezone` 一致 |
+| 攻击来源都是 CDN / 代理的地址 | 把代理网段加入 `real_ip.trusted_proxies`（Cloudflare 可用 `trusted_presets: [cloudflare]`），“数据源 → 反向代理识别”会提示疑似未配置的节点 |
+| 收不到 syslog | 检查云安全组、宿主机防火墙是否放行 5514，发送端是否被白名单拒绝（数据源页面“Syslog 发送端”） |
+| 告警机器人收不到消息 | 在“告警推送”页面点“测试”看返回的错误；钉钉 / 飞书的“加签”密钥、关键词、IP 白名单需与机器人设置一致 |
+| 忘记管理员密码 | `docker compose exec netsa /app/netsa passwd -c /app/configs/docker.yaml -u admin` |
+| 内存不足被 OOM | 在 `.env` 中调大 `NETSA_MEM_LIMIT`，同时把 `NETSA_GOMEMLIMIT` 设为它的 85% 左右，或调小 `storage.max_ips` |
+| 拉取镜像失败 | 服务器无法访问华为云 SWR 时，按[部署指南](docs/deployment.md)的内网离线步骤导入镜像 |
+
+更多问题见[部署指南](docs/deployment.md)与[安全运营](docs/operations.md)。
 
 ## 界面预览
 

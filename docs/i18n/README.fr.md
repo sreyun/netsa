@@ -42,7 +42,7 @@ Un seul binaire, prêt à l'emploi, y compris sur des réseaux isolés.
 ```bash
 git clone https://github.com/sreyun/netsa.git
 cd netsa
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.demo.yml up -d
 ```
 
 Ouvrez <http://localhost:8080> et connectez-vous en tant qu'`admin` avec le mot de passe `Netsa@demo2026`. Le simulateur génère des journaux d'attaque en continu et le tableau de bord se met à jour en temps réel.
