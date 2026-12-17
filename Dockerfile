@@ -12,7 +12,10 @@ FROM ${BASE_REGISTRY}/library/golang:1.27-alpine AS build
 ARG GOPROXY=https://goproxy.cn,direct
 # 版本号由 CI 传入（tag 名，去掉前缀 v）；不传时使用源码中的默认值
 ARG VERSION=""
-ENV GOPROXY=${GOPROXY} CGO_ENABLED=0 GOTOOLCHAIN=local
+# 编译用的 Go 工具链固定到含最新安全修复的补丁版本：基础镜像（及各地镜像站）更新常比 Go 发布晚几天，
+# 镜像里的 Go 更旧时由 go 命令经 GOPROXY 下载指定版本，二进制不带已修复的标准库漏洞。Go 发布新的安全补丁时同步修改
+ARG GO_TOOLCHAIN=go1.27.5
+ENV GOPROXY=${GOPROXY} CGO_ENABLED=0 GOTOOLCHAIN=${GO_TOOLCHAIN}
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -20,7 +23,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY web ./web
 # 只在传了 VERSION 时注入，保证本地 / compose 构建的行为与之前一致
-RUN ver="${VERSION#v}" && \
+RUN go version && ver="${VERSION#v}" && \
     go build -trimpath -ldflags "-s -w ${ver:+-X main.version=${ver}}" -o /out/netsa ./cmd/netsa
 
 # ---------- 运行阶段 ----------

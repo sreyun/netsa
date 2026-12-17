@@ -4,6 +4,11 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.22.1
+
+- **安全**：用 Go 1.27.5 编译。Go 1.27.4 的标准库有新公布的漏洞（net/http 与 HTTP/2、mime/multipart 等，GO-2026-7039 / 7049 / 7051 / 7052），1.22.0 的镜像因基础镜像尚未更新仍用 1.27.4 编译。Dockerfile 现在固定编译用的 Go 工具链版本（`GO_TOOLCHAIN`），基础镜像较旧时自动下载指定版本；GitHub CI 安装 Go 时总是取最新补丁。
+- 界面与功能与 1.22.0 相同。
+
 ## 1.22.0
 
 界面改版，规范见 `docs/ui-guidelines.md`。
