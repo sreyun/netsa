@@ -27,7 +27,7 @@
 | `source_roots` | “数据源”页面添加数据源时允许读取的目录；默认 `/logs`、`/var/log` 与配置文件中各数据源所在的目录。状态目录（账号、密钥、快照、审计、原始日志留存）始终不允许。页面添加的数据源保存在状态目录的 `sources-ui.json`，增删立即生效、不需要重启；Docker 部署时目录需先挂载进容器 |
 | `alert.source_silence` / `sources[].silence` | 数据源断流告警的默认阈值（默认 30m，`off` 关闭）/ 单个数据源的阈值；通配符、`{host}` 与自动接入匹配到的所有文件合并判断 |
 | `flow.netflow` / `sflow` / `sampling` / `exporters` / `allowlist` / `window` | 流量采集：NetFlow v5 / v9 与 IPFIX、sFlow v5 的 UDP 监听地址（为空不启用）/ 设备没有报告采样率时使用的采样率 / 按设备（地址或网段）登记名称与采样率 / 只接收登记的设备（UDP 源地址可伪造，建议开启）/ 合并窗口（默认 10s） |
-| `deception.paths` / `tokens` / `accounts` / `hosts` / `file` | 诱饵：诱饵路径（`*` 结尾为前缀）/ 写在诱饵内容中的线索 / 诱饵账号 / 蜜罐地址（IP、网段或 `地址:端口`）/ 页面登记的诱饵与命中记录文件（默认 `deception.json`）；与“事件处置 → 诱饵”中登记的合并生效 |
+| `deception.paths` / `tokens` / `accounts` / `hosts` / `file` | 诱饵：诱饵路径（`*` 结尾为前缀）/ 写在诱饵内容中的线索 / 诱饵账号 / 蜜罐地址（IP、网段或 `地址:端口`）/ 页面登记的诱饵与命中记录文件（默认 `deception.json`）；与“事件响应 → 检测调优 → 诱饵”中登记的合并生效 |
 | `ai_usage.enabled` / `policies` / `services` / `disable` / `retention_days` / `max_records` / `file` | [AI 使用统计](ai-usage.md)：开关（默认开启）/ 服务的使用策略（服务编号 → `allow` / `restrict` / `deny`）/ 新增服务或按 `id` 覆盖内置服务 / 停用的内置服务 / 按天统计的保留天数（默认 62）/ 记录数上限（默认 300000，约 40 MB）/ 状态文件（默认 `aiuse.json.gz`）；与“风险管理 → AI 使用 → 服务目录”中的设定合并生效，页面设定的策略优先 |
 | `rawlog.*` | 原始日志留存：`enabled`、`dir`、`retention_days`（默认 180）、`max_size_gb`、`attacks_only` |
 | `audit.dir` / `retention_days` | 防篡改审计链的目录与留存天数（默认 180） |
@@ -38,7 +38,7 @@
 | `detect.thresholds` | 行为检测阈值：CC、目录扫描、暴力破解、端口扫描、主机探测、洪泛，以及分布式暴力破解（`dist_window`、`dist_brute_*`）、分布式 CC（`dist_cc_*`）、多源 DDoS（`ddos_events`、`ddos_sources`）、数据外传（`exfil_window`、`exfil_bytes`）、单来源下载量突增（`download_window`、`download_bytes`）、带宽型 DDoS（`ddos_bps`、`ddos_pps`）、接口遍历（`enum_*`）、周期性外连（`beacon_conns`）、主机认证（`auth_failures`、`auth_users`）、DNS（`dns_nxdomain`、`dns_subdomains`） |
 | `alert.webhooks` | 配置文件方式的告警机器人：`type`、`url`、`secret`（加签）、`levels`（多选 medium / high / critical）、`mode`（`incident` 按事件，钉钉 / 企业微信 / 飞书的默认值；`alert` 每条告警，通用 Webhook 的默认值） |
 | `server.web_dir` / `serve -web` | 从磁盘目录加载前端页面，用于定制界面 |
-| `detect.whitelist` | 全局白名单：IP、网段、地址范围或 IPv4 通配，IPv4 / IPv6、内网与公网均可；名单内的来源只统计流量、不检测、不能封禁。与“系统配置 → 白名单”中登记的合并生效（见[全局白名单](#全局白名单)） |
+| `detect.whitelist` | 全局白名单：IP、网段、地址范围或 IPv4 通配，IPv4 / IPv6、内网与公网均可；名单内的来源只统计流量、不检测、不能封禁。与“平台配置 → 白名单”中登记的合并生效（见[全局白名单](#全局白名单)） |
 | `detect.rules_file` | 自定义规则；与内置规则 ID 相同时覆盖内置规则，`disable` 可禁用内置规则，`methods` 可限定 HTTP 方法 |
 | `real_ip.trusted_proxies` / `trusted_presets` | 可信代理网段；`trusted_presets: [cloudflare]` 使用内置的 Cloudflare 回源网段 |
 | `real_ip.auto_learn` | 反向代理自动识别（默认开启）：内网 / 本机地址持续携带 X-Forwarded-For 且客户端分散时自动按可信代理还原；公网节点只提示 |
@@ -108,7 +108,7 @@ sources:
 名单内的来源只统计流量、不做攻击检测：不告警、不计入攻击统计与威胁评分、不参与自学习，也不能被联动封禁。
 
 - **写法**：单个 IP（`203.0.113.10`、`2001:db8::1`）、网段（`10.0.0.0/8`、`2001:db8::/32`）、地址范围（`192.168.1.10-192.168.1.50`，IPv4 可简写为 `192.168.1.10-50`）、IPv4 通配（`172.16.*.*`）。内网与公网地址均可；IPv4 映射的 IPv6 地址（`::ffff:1.2.3.4`）按 IPv4 匹配。范围最大 IPv4 `/8`、IPv6 `/7`，避免误把大量来源排除在检测之外。
-- **两个来源**：配置文件 `detect.whitelist`（启动时校验写法，修改后重启生效，页面上只读）；“系统配置 → 白名单”中由管理员登记（必须填写说明，立即生效，不需要重启，保存在状态目录的 `whitelist.json`，登记与删除写入操作审计）。页面上可以查询某个 IP 是否在名单中、命中的是哪一条，每条显示放行的日志数与最近命中时间；管理员也可以在攻击源的溯源详情中点击“加入白名单”，预填地址后填写说明提交。
+- **两个来源**：配置文件 `detect.whitelist`（启动时校验写法，修改后重启生效，页面上只读）；“平台配置 → 白名单”中由管理员登记（必须填写说明，立即生效，不需要重启，保存在状态目录的 `whitelist.json`，登记与删除写入操作审计）。页面上可以查询某个 IP 是否在名单中、命中的是哪一条，每条显示放行的日志数与最近命中时间；管理员也可以在攻击源的溯源详情中点击“加入白名单”，预填地址后填写说明提交。
 - **范围**：判断的是日志的来源地址（反向代理之后按还原的真实地址）；内网主机出站连接的公网目的地址在名单中时（信任的外部服务，如被情报误标的 CDN、合作方接口）同样不检测。攻击白名单中服务器的流量照常检测（白名单信任的是来源，不是被访问的目标），内网主机的 DNS 查询与主机失陷迹象也照常检测。
 - 加入白名单后，名单内地址生效中的联动封禁自动解除、待审批的申请驳回；已有的告警与攻击源记录保留。
 

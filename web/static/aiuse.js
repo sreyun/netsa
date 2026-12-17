@@ -131,19 +131,19 @@ document.addEventListener('click', async (e) => {
   const sv = e.target.closest('[data-au-svc]');
   if (sv) { au.service = au.service === sv.dataset.auSvc ? '' : sv.dataset.auSvc; renderAUTables(); return; }
   const ip = e.target.closest('[data-au-ip]');
-  if (ip) { openAUSubject(ip.dataset.auIp).catch((err) => alert(err.message)); return; }
+  if (ip) { openAUSubject(ip.dataset.auIp).catch((err) => ui.toast(err.message, 'err')); return; }
   const dp = e.target.closest('[data-au-dept]');
   if (dp) { $('#auSearch').value = dp.dataset.auDept; renderAUTables(); return; }
   const ig = e.target.closest('[data-au-ignore]');
   if (ig) {
-    try { await api('/api/aiuse/candidates/' + encodeURIComponent(ig.dataset.auIgnore) + '/ignore', 'POST'); loadAIUse().catch(console.error); } catch (err) { alert(err.message); }
+    try { await api('/api/aiuse/candidates/' + encodeURIComponent(ig.dataset.auIgnore) + '/ignore', 'POST'); loadAIUse().catch(console.error); } catch (err) { ui.toast(err.message, 'err'); }
     return;
   }
   const add = e.target.closest('[data-au-add]');
   if (add) { openAUServiceForm(add.dataset.auAdd); return; }
   const del = e.target.closest('[data-au-del]');
   if (del) {
-    if (!confirm('删除该服务及其使用记录？')) return;
+    if (!(await ui.confirm('删除该服务及其使用记录？', { danger: true, ok: '删除' }))) return;
     try { await api('/api/aiuse/services/' + encodeURIComponent(del.dataset.auDel), 'DELETE'); await loadAUCatalog(); loadAIUse().catch(console.error); } catch (err) { setMsg('#auCatMsg', err.message); }
   }
 });
@@ -167,7 +167,7 @@ async function openAUSubject(ip) {
 // ---------------- 服务目录 ----------------
 $('#auCatalog').addEventListener('click', async () => {
   setMsg('#auCatMsg', '');
-  try { await loadAUCatalog(); openModal('auCatModal'); } catch (err) { alert(err.message); }
+  try { await loadAUCatalog(); openModal('auCatModal'); } catch (err) { ui.toast(err.message, 'err'); }
 });
 $('#auCatSearch').addEventListener('input', () => renderAUCatalog());
 async function loadAUCatalog() {
@@ -228,7 +228,7 @@ $('#auSvcForm').addEventListener('submit', async (e) => {
     if (!$('#auCatModal').hidden) await loadAUCatalog();
     loadAIUse().catch(console.error);
     setMsg('#auCatMsg', `已登记 ${s.name}，之后的访问计入统计`, true);
-    if ($('#auCatModal').hidden) alert(`已登记 ${s.name}，之后的访问计入统计`);
+    if ($('#auCatModal').hidden) ui.toast(`已登记 ${s.name}，之后的访问计入统计`);
   } catch (err) { setMsg('#auSvcMsg', err.message); }
 });
 

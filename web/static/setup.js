@@ -103,8 +103,8 @@ $('#srcForm').addEventListener('submit', (e) => {
 });
 $('#srcUITable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-src-del]');
-  if (!b || !confirm(`确定删除数据源「${b.dataset.srcDel}」？删除后立即停止读取，已分析的数据保留。`)) return;
-  try { await api('/api/sources/ui/' + encodeURIComponent(b.dataset.srcDel), 'DELETE'); } catch (err) { alert(err.message); return; }
+  if (!b || !(await ui.confirm(`确定删除数据源「${b.dataset.srcDel}」？删除后立即停止读取，已分析的数据保留。`, { danger: true, ok: '删除' }))) return;
+  try { await api('/api/sources/ui/' + encodeURIComponent(b.dataset.srcDel), 'DELETE'); } catch (err) { ui.toast(err.message, 'err'); return; }
   loaders.sources();
 });
 function toastMsg(text) {
@@ -195,12 +195,12 @@ $('#shSearch').addEventListener('input', renderShield);
 $('#shTable').addEventListener('change', async (e) => {
   const s = e.target.closest('[data-sh]');
   if (!s) return;
-  if (s.value === 'block' && !confirm('切换为拦截后，命中这条规则的请求会直接返回 403。确定？')) { renderShield(); return; }
+  if (s.value === 'block' && !(await ui.confirm('切换为拦截后，命中这条规则的请求会直接返回 403。确定？'))) { renderShield(); return; }
   try { await api('/api/shield/rules/' + encodeURIComponent(s.dataset.sh), 'PUT', { mode: s.value }); setMsg('#shMsg', '已保存，执行代理下次同步时生效', true); } catch (err) { setMsg('#shMsg', err.message); }
   loadShield().catch(console.error);
 });
 segInit('#shDefault', async (b) => {
-  if (b.dataset.m === 'block' && !confirm('默认模式改为拦截后，所有没有单独设置的规则都会直接拦截命中的请求。建议先逐条切换。确定？')) { loadShield().catch(console.error); return; }
+  if (b.dataset.m === 'block' && !(await ui.confirm('默认模式改为拦截后，所有没有单独设置的规则都会直接拦截命中的请求。建议先逐条切换。确定？'))) { loadShield().catch(console.error); return; }
   try { await api('/api/shield', 'PUT', { mode: b.dataset.m }); setMsg('#shMsg', '已保存', true); } catch (err) { setMsg('#shMsg', err.message); }
   loadShield().catch(console.error);
 });

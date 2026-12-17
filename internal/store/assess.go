@@ -577,7 +577,7 @@ func (d *assessData) visibility(v Visibility) *Dimension {
 		{"日志留存不少于 6 个月（原始日志或告警归档）", v.RawLogDays >= 180 || v.RawLogDays == -1 || v.Archive, 10, "开启 rawlog（retention_days ≥ 180）或配置 archive.dsn 长期归档告警，满足《网络安全法》日志留存不少于六个月的要求"},
 		{"已登记资产台账", v.Assets > 0, 5, "在“资产与漏洞”页导入 CMDB 资产（负责人、重要性）与漏洞扫描结果，告警按资产重要性定级并关联漏洞"},
 		{"平台访问已加固（登录 + HTTPS 或来源限制）", v.AuthEnabled && (v.HTTPS || v.AllowNetworks), 10, "开启 HTTPS（server.tls_cert）或用 server.allow_networks 限制管理访问来源，并开启 server.require_2fa"},
-		{"已部署诱饵", v.Decoys > 0, 3, "在“事件处置 → 诱饵”中登记诱饵路径、诱饵账号或蜜罐地址：命中即高置信攻击者，并关联其轮换的出口地址"},
+		{"已部署诱饵", v.Decoys > 0, 3, "在“事件响应 → 检测调优 → 诱饵”中登记诱饵路径、诱饵账号或蜜罐地址：命中即高置信攻击者，并关联其轮换的出口地址"},
 	}
 	dim := &Dimension{Key: "visibility", Name: "日志与检测覆盖", Weight: 10, Checks: checks}
 	ok := 0

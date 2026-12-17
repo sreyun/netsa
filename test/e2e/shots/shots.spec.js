@@ -5,7 +5,7 @@ const fs = require('fs');
 
 const OUT = process.env.SHOTS_DIR || path.resolve(__dirname, '../../../e2e-artifacts/shots');
 const TABS = ['overview', 'attackers', 'campaigns', 'chains', 'alerts', 'rawlog', 'surface', 'incidents', 'assess', 'assets', 'aiuse',
-  'reports', 'setup', 'protect', 'sources', 'whitelist', 'notify', 'learn', 'system'];
+  'reports', 'setup', 'protect', 'tuning', 'sources', 'whitelist', 'notify', 'learn', 'system'];
 const MOBILE = ['overview', 'alerts', 'incidents'];
 
 async function login(page) {
@@ -48,6 +48,20 @@ test('页面截图', async ({ browser }) => {
     await page.waitForTimeout(2500);
     await shoot(page, path.join(OUT, 'desktop'), '90-ip-detail');
   }
+  // 组件：应用内对话框与提示、收起的导航
+  await page.evaluate(() => { location.hash = '#tab=incidents'; });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { ui.toast('已提交封禁申请 #12，等待管理员审批'); ui.toast('网络错误：连接被拒绝', 'err'); });
+  await page.evaluate(() => { ui.form({ title: '申请封禁 203.0.113.9', ok: '提交申请', message: '提交后由管理员审批，批准后同步到执行代理与防火墙，到期自动解除。',
+    fields: [{ name: 'reason', label: '封禁原因（审批人会看到）', type: 'textarea', value: '事件 #12 WebShell 后门（有证据证明成功）', required: true },
+      { name: 'hours', label: '封禁时长（小时）', type: 'number', value: '24', required: true }] }); });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(OUT, 'desktop', '91-dialog.png') });
+  await page.keyboard.press('Escape');
+  await page.click('#sideCollapse');
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(OUT, 'desktop', '92-nav-mini.png') });
+  await page.click('#sideCollapse');
   await ctx.close();
 
   const m = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
@@ -59,6 +73,9 @@ test('页面截图', async ({ browser }) => {
     await mp.waitForTimeout(3000);
     await shoot(mp, path.join(OUT, 'mobile'), t);
   }
+  await mp.click('#navToggle');
+  await mp.waitForTimeout(500);
+  await shoot(mp, path.join(OUT, 'mobile'), 'nav-drawer');
   await m.close();
   fs.writeFileSync(path.join(OUT, 'errors.txt'), errors.join('\n'));
 });

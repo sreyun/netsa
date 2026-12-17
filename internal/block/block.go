@@ -43,7 +43,7 @@ const (
 
 // 错误。
 var (
-	ErrDisabled = errors.New("联动封禁未启用（在“系统配置 → 联动防护”中启用）")
+	ErrDisabled = errors.New("联动封禁未启用（在“事件响应 → 联动防护”中启用）")
 	ErrNotFound = errors.New("封禁记录不存在")
 	ErrState    = errors.New("当前状态不能执行该操作")
 	ErrSelf     = errors.New("不能批准自己提交的申请，请由另一位管理员审批")
