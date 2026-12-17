@@ -156,8 +156,28 @@ const ui = (() => {
     });
   }
 
+  // ---- 分页器：box 为容器，state = { page }（从 0 开始），total 为条数，size 为每页条数；翻页时调用 onPage
+  function pager(box, state, total, size, onPage) {
+    const pages = Math.max(1, Math.ceil(total / size));
+    if (state.page >= pages) state.page = pages - 1;
+    if (state.page < 0) state.page = 0;
+    box.replaceChildren();
+    if (pages <= 1) return { from: 0, to: total };
+    const btn = (text, d, off) => {
+      const b = el('button', 'btn sm', text);
+      b.type = 'button';
+      b.disabled = off;
+      b.addEventListener('click', () => { state.page += d; onPage(); });
+      return b;
+    };
+    box.append(el('span', 'muted', `共 ${total} 条`), btn('上一页', -1, state.page <= 0),
+      el('span', 'muted', `${state.page + 1} / ${pages}`), btn('下一页', 1, state.page >= pages - 1));
+    return { from: state.page * size, to: Math.min(total, (state.page + 1) * size) };
+  }
+
   return {
     toast,
+    pager,
     // 提示：需要用户读完的说明（如只显示一次的令牌）
     alert: (message, opt = {}) => dialog({ title: opt.title || '提示', message, cancel: null, ok: opt.ok || '知道了' }).then(() => {}),
     // 确认：返回 true / false。危险操作 danger: true，确认按钮写动作本身

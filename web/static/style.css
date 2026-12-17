@@ -1104,3 +1104,30 @@ html:fullscreen .sidebar, html:fullscreen .nav-toggle { display: none; }
 .sec-nav button:hover { color: var(--text); background: var(--hover-bg2); }
 .panel[id^="sec-"] { scroll-margin-top: calc(var(--top-h) + 52px); }
 @media (max-width: 1100px) { .sec-nav { margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3)) var(--sp-3); padding: 8px var(--sp-3); flex-wrap: nowrap; overflow-x: auto; } .sec-nav button { flex: none; } }
+
+/* 外壳修正：菜单按钮只在抽屉模式显示（.icon-btn 的 display 写在后面，这里提高优先级） */
+.icon-btn.nav-toggle { display: none; }
+@media (max-width: 1100px) { .icon-btn.nav-toggle { display: inline-flex; } }
+.tabs button { height: 32px; }
+.nav-group + .nav-group { margin-top: 6px; }
+.nav-gt { padding: 6px 10px 2px; }
+/* 态势总览：内容区让出侧栏后，中等宽度改为三行布局，右侧排行不再被挤窄 */
+@media (min-width: 1101px) and (max-width: 1760px) {
+  .grid-overview {
+    grid-template-areas:
+      "map map map map map feed feed feed"
+      "stack stack stack trend trend trend trend trend"
+      "phase phase phase phase top top top top";
+  }
+}
+
+/* 表格内的操作按钮统一为小号，行高不被按钮撑开 */
+.table td .btn { height: var(--ctl-h-sm); padding: 0 10px; font-size: var(--fs-xs); }
+.table td .btn + .btn { margin-left: 4px; }
+.table td select { height: var(--ctl-h-sm); font-size: var(--fs-xs); }
+/* 告警列表：攻击类型与目标给出最小宽度，避免折成多行把每行撑高；证据最多两行 */
+#alTable td:nth-child(3) { min-width: 150px; }
+#alTable td:nth-child(5) { min-width: 240px; max-width: 360px; }
+#alTable .ev-clamp { -webkit-line-clamp: 2; line-clamp: 2; }
+#alTable td.evidence { min-width: 220px; }
+.chip.more { background: transparent; border-style: dashed; color: var(--muted); cursor: help; }

@@ -1133,6 +1133,12 @@ document.addEventListener('visibilitychange', syncStream);
 // ---------------- 攻击溯源 ----------------
 let atkOffset = 0;
 const ATK_PAGE = 50;
+// 单元格内的标签最多显示 3 个，其余折叠为“+N”（悬停显示全部），表格行不被标签撑高
+function chipList(items, max = 3) {
+  const list = items || [];
+  const shown = list.slice(0, max).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
+  return shown + (list.length > max ? `<span class="chip more" title="${esc(list.slice(max).join('、'))}">+${list.length - max}</span>` : '');
+}
 async function loadAttackers() {
   const q = new URLSearchParams({ ...drillParams('attackers'), q: $('#atkSearch').value, level: $('#atkLevel').value, sort: $('#atkSort').value, limit: ATK_PAGE, offset: atkOffset });
   const r = await api('/api/attackers?' + q);
@@ -1144,8 +1150,8 @@ async function loadAttackers() {
     <td class="nowrap">${a.asn ? 'AS' + a.asn : '-'}</td>
     <td class="nowrap">${esc(a.net_type || '-')}</td>
     <td class="nowrap">${esc(CONF[a.confidence] || '-')}</td>
-    <td><div class="cell-chips wide">${(a.categories || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div></td>
-    <td><div class="cell-chips">${(a.phases || []).map((p) => `<span class="chip">${esc(PHASE[p] || p)}</span>`).join('')}</div></td>
+    <td><div class="cell-chips wide">${chipList(a.categories)}</div></td>
+    <td><div class="cell-chips">${chipList((a.phases || []).map((p) => PHASE[p] || p))}</div></td>
     <td class="num">${num(a.attacks)}${a.successes ? `<div class="res-success" style="font-size:12px">${a.successes} 次疑似成功</div>` : ''}</td>
     <td class="nowrap muted">${esc(fmtShort(a.last_seen))}</td></tr>`).join('');
   $('#atkTable').innerHTML = `<thead><tr><th>来源 IP</th><th>威胁评分</th><th>等级</th><th>归属地 / 运营商</th><th>ASN</th><th>网络类型</th><th>定位置信度</th><th>攻击类型</th><th>攻击阶段</th><th class="num">攻击次数</th><th>最近活动</th></tr></thead><tbody>${rows || empty(11)}</tbody>`;
@@ -1184,15 +1190,12 @@ async function loadAlerts() {
   renderAlertRows();
 }
 // 告警列表每页 50 条（一次渲染几百行会很长、也会卡顿），分页在前端完成
-const AL_PAGE = 50;
-let alPage = 0;
+const alPg = { page: 0 };
 function renderAlertRows() {
   const list = alertRows;
-  const pages = Math.max(1, Math.ceil(list.length / AL_PAGE));
-  if (alPage >= pages) alPage = pages - 1;
-  const from = alPage * AL_PAGE;
+  const { from, to } = ui.pager($('#alPager'), alPg, list.length, 50, () => { renderAlertRows(); $('#alTable').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   const ops = canOperate();
-  const rows = list.slice(from, from + AL_PAGE).map((a, j) => { const i = from + j; return `<tr>
+  const rows = list.slice(from, to).map((a, j) => { const i = from + j; return `<tr>
     <td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)}</td>
     <td><b>${esc(a.name)}</b><div class="muted">${esc(a.category)} · ${esc(PHASE[a.phase] || a.phase)}</div></td>
     <td>${ipLink(a.src_ip)}<div class="muted">${esc(a.location || '')}</div></td>
@@ -1203,16 +1206,7 @@ function renderAlertRows() {
       ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`; }).join('');
   const none = drillState.alerts && meta.archive ? '内存中没有符合条件的告警（只保留最近的告警），可点击上方“在归档库中查询”查看更早的告警' : '暂无符合条件的告警';
   $('#alTable').innerHTML = `<thead><tr><th>时间</th><th>等级</th><th>攻击类型</th><th>来源</th><th>目标</th><th>结果研判</th><th>证据 / 载荷</th><th>处置</th></tr></thead><tbody>${rows || empty(8, none)}</tbody>`;
-  $('#alPager').innerHTML = pages > 1 ? `<span class="muted">共 ${num(list.length)} 条</span><button type="button" class="btn sm" data-pg="-1" ${alPage <= 0 ? 'disabled' : ''}>上一页</button>`
-    + `<span class="muted">${alPage + 1} / ${pages}</span><button type="button" class="btn sm" data-pg="1" ${alPage >= pages - 1 ? 'disabled' : ''}>下一页</button>` : '';
 }
-$('#alPager').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-pg]');
-  if (!b) return;
-  alPage += +b.dataset.pg;
-  renderAlertRows();
-  $('#alTable').scrollIntoView({ block: 'start', behavior: 'smooth' });
-});
 let alertRows = [];
 let alertSig = '';
 // 目标资产与关联漏洞（登记了资产台账时显示）
@@ -1233,8 +1227,8 @@ $('#alTable').addEventListener('click', (e) => {
   else if (b.dataset.al === 'raw') openRawlogAround(a.src_ip, a.time);
 });
 let alDebounce;
-$('#alSearch').addEventListener('input', () => { clearTimeout(alDebounce); alDebounce = setTimeout(() => { alPage = 0; loadAlerts(); }, 300); });
-['#alSev', '#alCat', '#alResult', '#alKind'].forEach((s) => $(s).addEventListener('change', () => { alPage = 0; loadAlerts(); }));
+$('#alSearch').addEventListener('input', () => { clearTimeout(alDebounce); alDebounce = setTimeout(() => { alPg.page = 0; loadAlerts(); }, 300); });
+['#alSev', '#alCat', '#alResult', '#alKind'].forEach((s) => $(s).addEventListener('change', () => { alPg.page = 0; loadAlerts(); }));
 
 // ---------------- 历史告警（PostgreSQL 归档，可选） ----------------
 let alMode = 'live';
