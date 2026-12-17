@@ -35,7 +35,7 @@ func TestDisabled(t *testing.T) {
 		if _, err := x.Request("203.0.113.1", "x", 0, 0, "a"); !errors.Is(err, ErrDisabled) {
 			t.Fatal(err)
 		}
-		if x.Active() != nil || x.List(1) != nil || x.Tick() != 0 || x.Blocked("203.0.113.1") {
+		if len(x.Active()) != 0 || len(x.List(1)) != 0 || x.Tick() != 0 || x.Blocked("203.0.113.1") {
 			t.Fatal("未启用时方法应安全")
 		}
 	}
