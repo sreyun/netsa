@@ -152,7 +152,7 @@ let shData = null;
 let shStats = {};
 async function loadShield() {
   const panel = $('#shPanel');
-  panel.hidden = !(meta.block && canOperate());
+  panel.hidden = !canOperate();
   if (panel.hidden) return;
   const [r, q] = await Promise.all([api('/api/shield'), api('/api/rules/quality').catch(() => ({ rules: [] }))]);
   shData = r;
@@ -204,5 +204,4 @@ segInit('#shDefault', async (b) => {
   try { await api('/api/shield', 'PUT', { mode: b.dataset.m }); setMsg('#shMsg', '已保存', true); } catch (err) { setMsg('#shMsg', err.message); }
   loadShield().catch(console.error);
 });
-const _incLoaderSh = loaders.incidents;
-loaders.incidents = () => { const p = _incLoaderSh?.(); loadShield().catch(console.error); return p; };
+loaders.protect = () => Promise.all([loadBlockPanel(), loadShield()]).catch(console.error);

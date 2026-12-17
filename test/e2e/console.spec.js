@@ -75,7 +75,7 @@ async function checkNoInjection(page, where, issues) {
   expect.soft(issues, `${where}: 页面错误`).toEqual([]);
 }
 
-const TABS = ['overview', 'attackers', 'alerts', 'rawlog', 'surface', 'incidents', 'assess', 'assets', 'aiuse', 'reports', 'learn', 'notify', 'system', 'sources'];
+const TABS = ['overview', 'attackers', 'alerts', 'rawlog', 'surface', 'incidents', 'assess', 'assets', 'aiuse', 'reports', 'learn', 'notify', 'system', 'sources', 'protect', 'setup'];
 
 async function openTab(page, tab) {
   await page.evaluate((t) => { location.hash = `#tab=${t}`; }, tab);
@@ -186,8 +186,12 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   const rec = await page.request.post('/api/block', { data: { ip: '203.0.113.51', reason: 'E2E 封禁 <b>原因</b>', ttl_hours: 1 } });
   expect(rec.ok()).toBeTruthy();
   const { id } = await rec.json();
-  await openTab(page, 'incidents');
+  await openTab(page, 'protect');
   await expect(page.locator('#blockPanel')).toBeVisible();
+  await expect(page.locator('#protOff')).toBeHidden();
+  await expect(page.locator('#blkAuto')).toContainText('自动封禁');
+  await expect(page.locator('#shPanel')).toBeVisible();
+  await expect(page.locator('#shTable tbody tr').first()).toBeVisible();
   // 原因按纯文本显示
   await expect(page.locator('#blockTable')).toContainText('<b>原因</b>');
   await expect(page.locator('#blockTable b')).toHaveCount(0);

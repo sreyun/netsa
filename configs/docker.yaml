@@ -217,6 +217,15 @@ exposure:
   # 精确映射（可选）：公网 IP:端口 → 内网 IP:端口，写法见 configs/config.yaml 中 exposure 段的示例
   services: []
 
+# 联动防护（页面“系统配置 → 联动防护”）：审批或自动封禁攻击来源，名单由执行代理 netsa guard 同步到服务器的
+# nftables / nginx，或由防火墙拉取 /api/block/edl。启用后默认只有人工审批，自动封禁在页面上从“观察”开始。
+# 说明见 docs/integrations.md「联动封禁」。
+block:
+  enabled: false
+  protect: []            # 永不封禁的地址或网段：业务出口、合作方、监控
+  auto:
+    mode: "off"          # off / observe（只记录）/ enforce（执行）；页面中的设置优先
+
 # 防篡改审计链（/app/state/audit）
 audit:
   retention_days: 180

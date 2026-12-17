@@ -1480,8 +1480,9 @@ const BLOCK_STATUS = { pending: '待审批', active: '生效中', rejected: '已
 const AUTO_MODE = { off: '关闭', observe: '观察（只记录）', enforce: '执行' };
 async function loadBlockPanel() {
   const panel = $('#blockPanel');
+  $('#protOff').hidden = !!meta.block;
   panel.hidden = !(meta.block && canOperate());
-  if (panel.hidden) return;
+  if (panel.hidden) { loadGuardAgents().catch(() => {}); return; }
   const r = await api('/api/block');
   $('#blockInfo').textContent = `待审批 ${num(r.pending)} · 生效中 ${num(r.active)}${r.leaking ? ` · ${num(r.leaking)} 条仍有访问` : ''}${r.webhook_failed ? ` · Webhook 失败 ${num(r.webhook_failed)} 次` : ''}`;
   renderAutoBlock(r);
@@ -1694,6 +1695,5 @@ $('#ruleSigma').addEventListener('click', async () => {
 
 loaders.incidents = () => {
   if (hashParams.get('overdue') === '1') { hashParams.delete('overdue'); $('#incOverdue').checked = true; segSet('#incStatus', 's', 'active'); }
-  loadBlockPanel().catch(console.error);
   return _incLoader();
 };
