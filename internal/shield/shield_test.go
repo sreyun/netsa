@@ -106,7 +106,7 @@ func TestSuricataRules(t *testing.T) {
 			t.Fatalf("SID 重复: %s", sid)
 		}
 		sids[sid] = true
-		if strings.Count(line, `"`)%2 != 0 {
+		if (strings.Count(line, `"`)-strings.Count(line, `\"`))%2 != 0 {
 			t.Fatalf("引号不配对: %s", line)
 		}
 	}

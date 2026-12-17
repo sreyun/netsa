@@ -152,6 +152,9 @@ var procRules = []procRule{
 			`delete\s+shadows\s+/all|get-wmiobject\s+win32_shadowcopy.*delete`),
 }
 
+// CatWebFile 是网站目录中的脚本文件变更（执行代理的文件监控）。
+const CatWebFile = "网站文件变更"
+
 // maxCmdLine 是参与匹配的命令行长度上限。
 const maxCmdLine = 8192
 
@@ -193,7 +196,8 @@ func inspectProcess(ev *model.Event) []model.Hit {
 			return []model.Hit{hit("fim-webshell", "网站目录出现带 WebShell 特征的脚本", CatWebShell, model.SevCritical, model.PhasePersistence, "T1505.003",
 				fmt.Sprintf("%s 脚本 %s（特征：%s）", change, Printable(p.Target, 200), Printable(cmdLine, 160)))}
 		}
-		h := hit("fim-script", "网站目录出现新的脚本文件", CatWebShell, model.SevHigh, model.PhasePersistence, "T1505.003",
+		// 没有特征的新脚本、被修改的脚本：正常发布也会产生，用单独的分类（不套用 WebShell 的等级底线）
+		h := hit("fim-script", "网站目录出现新的脚本文件", CatWebFile, model.SevHigh, model.PhasePersistence, "T1505.003",
 			fmt.Sprintf("%s 脚本 %s（没有发现已知特征，请核对是否为正常发布）", change, Printable(p.Target, 200)))
 		h.Proven = false // 正常发布、升级同样会产生新脚本：需要人工核对
 		if p.Access == "modified" {
