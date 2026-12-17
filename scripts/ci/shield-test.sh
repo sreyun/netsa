@@ -23,8 +23,9 @@ http {
     server {
         listen 127.0.0.1:$PORT;
         location / {
+            # 不能用 return：它在 rewrite 阶段就返回，请求到不了 access 阶段（与 proxy_pass 的真实部署不同）
             access_by_lua_block { require("netsa_shield").access() }
-            return 200 "ok\n";
+            content_by_lua_block { ngx.say("ok") }
         }
     }
 }
