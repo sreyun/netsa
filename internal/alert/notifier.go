@@ -131,7 +131,7 @@ type Notifier struct {
 	mu      sync.Mutex
 	workers map[string]*worker
 	order   []string
-	path    string // 界面添加的机器人的保存位置，为空表示只保存在内存中
+	path    string                 // 界面添加的机器人的保存位置，为空表示只保存在内存中
 	baseURL atomic.Pointer[string] // 页面修改后整体替换
 	dedup   atomic.Int64
 	client  *http.Client

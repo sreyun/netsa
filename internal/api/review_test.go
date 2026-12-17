@@ -46,7 +46,7 @@ func TestReviewHardening(t *testing.T) {
 
 	// 发送报告邮件：没有配置邮件服务器是配置问题（400），不是发信失败（502）
 	rec := aiuseCall(h, http.MethodPost, "/api/reports/email", `{"period":"week","range":"recent"}`)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "未配置邮件服务器") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "未配置发信服务器") {
 		t.Fatalf("未配置邮件服务器：%d %s", rec.Code, rec.Body.String())
 	}
 	s.Cfg.Report.SMTP.Host, s.Cfg.Report.SMTP.From = "127.0.0.1", "netsa@example.com"
