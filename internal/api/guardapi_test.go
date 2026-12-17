@@ -71,3 +71,17 @@ func TestGuardAndAutoBlockAPI(t *testing.T) {
 		t.Fatalf("重复删除: %d", rec.Code)
 	}
 }
+
+// 文件变化上报：转为主机事件送入检测流水线；缺少内容时返回 400。
+func TestGuardEvents(t *testing.T) {
+	s, _ := testServer(t, "", "")
+	h := s.Handler()
+	if rec := do(h, http.MethodPost, "/api/guard/events", `{"name":"web-1","events":[]}`, nil); rec.Code != 400 {
+		t.Fatalf("空上报: %d", rec.Code)
+	}
+	go func() { <-s.Ingest.Out }()
+	rec := do(h, http.MethodPost, "/api/guard/events", `{"name":"web-1","events":[{"path":"/var/www/upload/x.php","change":"created","size":30,"sha256":"ab","markers":["执行请求参数"]}]}`, nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"accepted":1`) {
+		t.Fatalf("上报: %d %s", rec.Code, rec.Body.String())
+	}
+}

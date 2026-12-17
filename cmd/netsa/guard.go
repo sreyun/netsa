@@ -37,6 +37,9 @@ func cmdGuard(args []string) error {
 	exportDir := fs.String("export-shield", "", "不连接平台，把内置的虚拟补丁直接导出到该目录后退出（离线环境或测试）")
 	exportMode := fs.String("shield-mode", "observe", "导出时的默认模式：observe（只记录）/ block（拦截）")
 	exportIPs := fs.String("shield-ips", "", "导出时附带的封禁地址，逗号分隔")
+	watch := fs.String("watch", "", "网站目录文件监控：逗号分隔的网站根目录，新出现或被修改的脚本文件上报平台（令牌需要运营分析员以上权限）")
+	watchExt := fs.String("watch-ext", strings.Join(guard.DefaultScriptExt, ","), "文件监控的扩展名，逗号分隔")
+	watchEvery := fs.Duration("watch-interval", time.Minute, "文件监控的扫描间隔")
 	fs.Parse(args)
 
 	if *exportDir != "" {
@@ -57,7 +60,7 @@ func cmdGuard(args []string) error {
 	var list []guard.Backend
 	for _, b := range strings.Split(*backends, ",") {
 		switch strings.TrimSpace(b) {
-		case "":
+		case "", "none":
 		case "nft", "nftables":
 			list = append(list, &guard.NFT{})
 		case "ipset", "iptables":
@@ -71,6 +74,30 @@ func cmdGuard(args []string) error {
 		default:
 			return fmt.Errorf("未知的执行方式 %q（可选 nft、ipset、nginx、shield、file）", b)
 		}
+	}
+	var fim *guard.FIM
+	if *watch != "" {
+		var dirs, exts []string
+		for _, d := range strings.Split(*watch, ",") {
+			if d = strings.TrimSpace(d); d != "" {
+				dirs = append(dirs, d)
+			}
+		}
+		for _, e := range strings.Split(*watchExt, ",") {
+			if e = strings.TrimSpace(e); e != "" {
+				if !strings.HasPrefix(e, ".") {
+					e = "." + e
+				}
+				exts = append(exts, e)
+			}
+		}
+		var err error
+		if fim, err = guard.NewFIM(guard.FIMOptions{Dirs: dirs, Ext: exts, Interval: *watchEvery, State: strings.TrimSuffix(*state, ".json") + "-fim.json"}); err != nil {
+			return err
+		}
+	}
+	if len(list) == 0 && fim == nil {
+		return errors.New("至少指定一种执行方式（-backend nft、ipset、nginx、shield 或 file），或用 -watch 开启网站目录文件监控")
 	}
 	agent, err := guard.NewAgent(guard.AgentOptions{Server: *server, Token: token, Name: *name, Version: version, Backends: list, Interval: *interval, State: *state})
 	if err != nil {
@@ -86,6 +113,10 @@ func cmdGuard(args []string) error {
 		return nil
 	}
 	log.Printf("[guard] 执行代理已启动：平台 %s，执行方式 %s，每 %s 同步一次", *server, *backends, *interval)
+	if fim != nil {
+		log.Printf("[guard] 网站目录文件监控：%s，每 %s 扫描一次", *watch, *watchEvery)
+		go agent.RunFIM(ctx, fim)
+	}
 	agent.Run(ctx)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		log.Printf("[guard] 已停止（名单保留在本机，删除 nftables 规则请执行 netsa guard -remove）")

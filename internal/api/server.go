@@ -238,6 +238,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/guard/sync", s.guardSync)
 	mux.HandleFunc("GET /api/guard/agents", s.guardAgents)
 	mux.HandleFunc("DELETE /api/guard/agents/{name}", s.guardAgentDelete)
+	mux.HandleFunc("POST /api/guard/events", s.guardEvents)
 	mux.HandleFunc("GET /api/shield", s.shieldRules)
 	mux.HandleFunc("PUT /api/shield", s.shieldDefault)
 	mux.HandleFunc("PUT /api/shield/rules/{id}", s.shieldRuleMode)

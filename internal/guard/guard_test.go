@@ -178,7 +178,7 @@ func TestAgent(t *testing.T) {
 		t.Fatalf("重启后的名单: %q", b)
 	}
 
-	for _, bad := range []AgentOptions{{Server: "ftp://x", Token: "t", Backends: opt.Backends}, {Server: ts.URL, Backends: opt.Backends}, {Server: ts.URL, Token: "t"},
+	for _, bad := range []AgentOptions{{Server: "ftp://x", Token: "t", Backends: opt.Backends}, {Server: ts.URL, Backends: opt.Backends},
 		{Server: ts.URL, Token: "t", Backends: opt.Backends, Name: "bad name"}} {
 		if _, err := NewAgent(bad); err == nil {
 			t.Fatalf("应拒绝: %+v", bad)
@@ -246,5 +246,55 @@ func TestShieldBackend(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "netsa-shield.json")); !strings.Contains(string(b), `"v2"`) {
 		t.Fatalf("配置应更新: %s", b)
+	}
+}
+
+// 网站目录文件监控：第一次扫描只建立基线；之后新出现、被修改的脚本上报，带 WebShell 特征的附上特征；
+// 非脚本文件与内容没变的文件不上报；重启后与保存的基线比较。
+func TestFIM(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(t.TempDir(), "fim.json")
+	os.WriteFile(filepath.Join(dir, "index.php"), []byte("<?php echo 'hi';"), 0o644)
+	f, err := NewFIM(FIMOptions{Dirs: []string{dir}, State: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if ev := f.Scan(now); len(ev) != 0 {
+		t.Fatalf("第一次扫描只建立基线: %+v", ev)
+	}
+	os.MkdirAll(filepath.Join(dir, "upload"), 0o755)
+	os.WriteFile(filepath.Join(dir, "upload", "x.php"), []byte(`<?php @eval($_POST['a']);`), 0o644)
+	os.WriteFile(filepath.Join(dir, "upload", "a.jpg"), []byte("img"), 0o644)
+	os.WriteFile(filepath.Join(dir, "index.php"), []byte("<?php echo 'hello world';"), 0o644)
+	ev := f.Scan(now)
+	if len(ev) != 2 {
+		t.Fatalf("应上报 2 个变化: %+v", ev)
+	}
+	byName := map[string]FileEvent{}
+	for _, e := range ev {
+		byName[filepath.Base(e.Path)] = e
+	}
+	if e := byName["x.php"]; e.Change != "created" || len(e.Markers) == 0 || e.SHA256 == "" {
+		t.Fatalf("新脚本: %+v", e)
+	}
+	if e := byName["index.php"]; e.Change != "modified" || len(e.Markers) != 0 {
+		t.Fatalf("被修改的脚本: %+v", e)
+	}
+	if ev := f.Scan(now); len(ev) != 0 {
+		t.Fatalf("没有变化时不上报: %+v", ev)
+	}
+	// 重启后与保存的基线比较
+	os.WriteFile(filepath.Join(dir, "new.jsp"), []byte(`<% Runtime.getRuntime().exec(request.getParameter("c")); %>`), 0o644)
+	f2, _ := NewFIM(FIMOptions{Dirs: []string{dir}, State: state})
+	ev = f2.Scan(now)
+	if len(ev) != 1 || filepath.Base(ev[0].Path) != "new.jsp" || len(ev[0].Markers) == 0 {
+		t.Fatalf("重启后的变化: %+v", ev)
+	}
+	if _, err := NewFIM(FIMOptions{Dirs: []string{filepath.Join(dir, "none")}}); err == nil {
+		t.Fatal("不存在的目录应报错")
+	}
+	if m := Markers([]byte(`<?php echo "normal page"; $x = $_GET['id'];`)); len(m) != 0 {
+		t.Fatalf("正常脚本不应命中特征: %v", m)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"netsa/internal/block"
 	"netsa/internal/detect"
 	"netsa/internal/guard"
+	"netsa/internal/model"
 )
 
 // guardSync 是执行代理（netsa guard）拉取封禁名单的接口：返回生效中的地址与到期时间，同时记录代理上报的状态。
@@ -176,4 +177,53 @@ func (s *Server) shieldPayload(items []guard.Entry) []byte {
 	}
 	b, _ := json.Marshal(s.Shield.Build(s.engine().VirtualPatches(), ips))
 	return b
+}
+
+// guardEvents 接收执行代理上报的网站目录文件变化（运营分析员以上权限的令牌），转为主机事件交给检测流水线：
+// 带 WebShell 特征的为严重，其余新脚本为高危（需要核对是否为正常发布）。
+func (s *Server) guardEvents(w http.ResponseWriter, r *http.Request) {
+	var req guard.EventsRequest
+	if !decodeFormMax(w, r, &req, 2<<20) {
+		return
+	}
+	if req.Name == "" || len(req.Events) == 0 {
+		writeError(w, http.StatusBadRequest, "缺少代理名称或文件变化")
+		return
+	}
+	if len(req.Events) > 1000 {
+		req.Events = req.Events[:1000]
+	}
+	addr := s.clientIP(r)
+	batch := make([]*model.Event, 0, len(req.Events))
+	for _, e := range req.Events {
+		t := e.Time
+		if t.IsZero() || t.After(time.Now().Add(time.Hour)) {
+			t = time.Now()
+		}
+		markers := make([]string, 0, len(e.Markers))
+		for _, m := range e.Markers {
+			if len(markers) < 8 {
+				markers = append(markers, guardClean(m, 60))
+			}
+		}
+		batch = append(batch, &model.Event{Time: t, Kind: model.KindProcess, Source: "guard:" + guardClean(req.Name, 64), Format: "netsa-guard",
+			SrcIP: addr, Host: guardClean(req.Name, 64), SubjectHost: true,
+			Proc: &model.ProcInfo{Op: "fim", Target: guardClean(e.Path, 400), Access: guardClean(e.Change, 20), CommandLine: strings.Join(markers, "、"),
+				Rule: guardClean(e.SHA256, 64)}})
+	}
+	select {
+	case s.Ingest.Out <- batch:
+	case <-time.After(5 * time.Second):
+		writeError(w, http.StatusServiceUnavailable, "检测流水线繁忙，请稍后重试")
+		return
+	}
+	writeJSON(w, map[string]any{"accepted": len(batch)})
+}
+
+func guardClean(s string, n int) string {
+	s = model.Printable(s, 0)
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n])
+	}
+	return s
 }

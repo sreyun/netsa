@@ -508,7 +508,8 @@ func (a *app) onAlert(al *model.Alert) {
 // autoBlockTrigger 判断告警是否满足自动封禁的触发条件（是否执行由 block.auto 的模式与触发条件决定）。
 // 只针对外部来源的高置信度攻击；内网、白名单、保护名单中的地址由 block 自己拒绝。
 func autoBlockTrigger(al *model.Alert) (trigger, reason string) {
-	if al == nil || al.Retracted != "" || al.SrcIP == "" {
+	// 主机进程类告警（Sysmon、auditd、文件监控）的来源地址是被保护的服务器自己，不能封禁
+	if al == nil || al.Retracted != "" || al.SrcIP == "" || al.Kind == model.KindProcess {
 		return "", ""
 	}
 	what := al.Name

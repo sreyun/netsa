@@ -183,6 +183,23 @@ func inspectProcess(ev *model.Event) []model.Hit {
 	}
 	var hits []model.Hit
 	switch p.Op {
+	case "fim":
+		// 执行代理（netsa guard -watch）发现网站目录中新出现或被修改的脚本文件；CommandLine 为命中的 WebShell 特征
+		change := "新出现"
+		if p.Access == "modified" {
+			change = "被修改"
+		}
+		if cmdLine != "" {
+			return []model.Hit{hit("fim-webshell", "网站目录出现带 WebShell 特征的脚本", CatWebShell, model.SevCritical, model.PhasePersistence, "T1505.003",
+				fmt.Sprintf("%s 脚本 %s（特征：%s）", change, Printable(p.Target, 200), Printable(cmdLine, 160)))}
+		}
+		h := hit("fim-script", "网站目录出现新的脚本文件", CatWebShell, model.SevHigh, model.PhasePersistence, "T1505.003",
+			fmt.Sprintf("%s 脚本 %s（没有发现已知特征，请核对是否为正常发布）", change, Printable(p.Target, 200)))
+		h.Proven = false // 正常发布、升级同样会产生新脚本：需要人工核对
+		if p.Access == "modified" {
+			h.Name, h.Severity = "网站目录中的脚本被修改", model.SevMedium
+		}
+		return []model.Hit{h}
 	case "access":
 		if procName(p.Target) == "lsass" && lsassRead[p.Access] && !lsassSafe[img] {
 			hits = append(hits, hit("proc-lsass-access", "读取 lsass 进程内存（凭证窃取）", CatCredTheft, model.SevCritical, model.PhaseExploit, "T1003.001",

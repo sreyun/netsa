@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,6 +37,7 @@ type Agent struct {
 	version string  // 已下发的名单版本
 	applied int
 	lastErr string
+	fimErr  atomic.Pointer[string] // 文件监控（另一个协程）最近一次上报失败的原因
 }
 
 // NewAgent 创建执行代理并读取上次保存的名单。
@@ -46,9 +48,6 @@ func NewAgent(opt AgentOptions) (*Agent, error) {
 	}
 	if opt.Token == "" {
 		return nil, errors.New("缺少 API 令牌：在平台“系统管理 → API 令牌”中创建一个只读令牌")
-	}
-	if len(opt.Backends) == 0 {
-		return nil, errors.New("至少指定一种执行方式（-backend nft、ipset、nginx 或 file）")
 	}
 	if opt.Name == "" {
 		opt.Name, _ = os.Hostname()
@@ -107,8 +106,12 @@ func (a *Agent) Fetch(ctx context.Context) (*SyncResponse, error) {
 	if a.shield() != nil {
 		q.Set("shield", "1")
 	}
-	if a.lastErr != "" {
-		q.Set("error", clean(a.lastErr, 300))
+	errs := a.lastErr
+	if fe := a.fimErr.Load(); fe != nil {
+		errs = strings.TrimPrefix(errs+"；"+*fe, "；")
+	}
+	if errs != "" {
+		q.Set("error", clean(errs, 300))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.opt.Server+"/api/guard/sync?"+q.Encode(), nil)
 	if err != nil {

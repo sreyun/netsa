@@ -176,6 +176,7 @@ func TestAutoBlockTrigger(t *testing.T) {
 		{model.Alert{SrcIP: "203.0.113.1", Result: model.ResultSuccess, Severity: model.SevCritical}, ""},
 		{model.Alert{SrcIP: "203.0.113.1", Learned: 1, Severity: model.SevHigh}, block.TriggerConfirmed},
 		{model.Alert{SrcIP: "203.0.113.1", Category: deception.Category, Retracted: "x"}, ""},
+		{model.Alert{SrcIP: "203.0.113.1", Kind: model.KindProcess, Proven: true, Result: model.ResultSuccess, Severity: model.SevCritical}, ""},
 	}
 	for i, c := range cases {
 		if got, _ := autoBlockTrigger(&c.al); got != c.want {

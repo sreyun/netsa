@@ -28,7 +28,7 @@ var routePolicy = map[string]string{
 	"GET /api/setup": auth.RoleAdmin, "GET /api/rules/quality": auth.RoleViewer,
 	"PUT /api/block/auto": auth.RoleAdmin, "POST /api/block/release-auto": auth.RoleAdmin,
 	"GET /api/guard/sync": auth.RoleViewer, "GET /api/guard/agents": auth.RoleViewer, "DELETE /api/guard/agents/{name}": auth.RoleAdmin,
-	"GET /api/shield": auth.RoleViewer, "PUT /api/shield": auth.RoleAdmin, "PUT /api/shield/rules/{id}": auth.RoleAdmin,
+	"POST /api/guard/events": auth.RoleAnalyst, "GET /api/shield": auth.RoleViewer, "PUT /api/shield": auth.RoleAdmin, "PUT /api/shield/rules/{id}": auth.RoleAdmin,
 	"GET /api/rules": auth.RoleViewer, "GET /api/rules/stats": auth.RoleViewer, "GET /api/rules/managed": auth.RoleViewer, "GET /api/exposure": auth.RoleViewer,
 	"GET /api/stream": auth.RoleViewer, "GET /api/export/blocklist": auth.RoleViewer, "GET /api/report": auth.RoleViewer, "GET /api/archive/status": auth.RoleViewer,
 	"GET /api/archive/alerts": auth.RoleViewer, "GET /api/archive/stats": auth.RoleViewer, "GET /api/archive/export": auth.RoleViewer, "GET /api/incidents": auth.RoleViewer,
