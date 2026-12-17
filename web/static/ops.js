@@ -11,14 +11,14 @@ function closeModal(id) {
   if (id === 'tfModal' && tfForced) return; // 强制绑定双因素时不能关闭
   $('#' + id).hidden = true;
 }
-const anyModalOpen = () => [...OPS_MODALS, 'pwModal', 'userModal', 'ntModal'].some((id) => !$('#' + id).hidden);
+const anyModalOpen = () => !!document.querySelector('.ui-mask') || [...OPS_MODALS, 'pwModal', 'userModal', 'ntModal'].some((id) => !$('#' + id).hidden);
 document.addEventListener('click', (e) => {
   const c = e.target.closest('[data-close]');
   if (c) closeModal(c.dataset.close);
 });
 // 捕获阶段处理 Esc：先关闭最上层的运营对话框，不再关闭其下的溯源抽屉
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || document.querySelector('.ui-mask')) return; // 应用内对话框在最上层，由它自己处理
   const id = [...OPS_MODALS].reverse().find((m) => !$('#' + m).hidden);
   if (!id) return;
   e.stopImmediatePropagation();
@@ -149,7 +149,7 @@ $('#incBulk').addEventListener('click', async (e) => {
   if (act === 'ai') {
     try {
       const r = await api('/api/incidents/ai-batch', 'POST', { ids });
-      ui.toast(`已加入研判队列 ${r.queued} 个事件（队列中共 ${r.pending} 个），结论会写入各事件的处置记录`, 'info');
+      ui.toast(`已加入研判队列 ${r.queued} 个事件（队列中共 ${r.pending} 个）。后台每分钟最多研判 ${r.per_tick} 个，受每小时调用上限限制，结论写入各事件的处置记录`, 'info');
       inc.sel.clear();
     } catch (err) { ui.toast(err.message, 'err'); }
     loadIncidents().catch(console.error);
@@ -159,7 +159,7 @@ $('#incBulk').addEventListener('click', async (e) => {
   if (act === 'assign') {
     const names = (await loadAssignees()).map((a) => a.name);
     const f = await ui.form({ title: `指派 ${ids.length} 个事件`, ok: '指派',
-      fields: [{ name: 'who', label: '负责人', type: 'select', value: me.user || '', options: [['', '（取消指派）'], ...names.map((n) => [n, n])] }] });
+      fields: [{ name: 'who', label: '负责人', type: 'select', value: names.includes(me.user) ? me.user : (names[0] || ''), options: [['', '（取消指派）'], ...names.map((n) => [n, n])] }] });
     if (!f) return;
     body.assignee = f.who;
   } else {
@@ -1439,7 +1439,7 @@ $('#aiForm').addEventListener('submit', (e) => {
     try {
       const r = await api('/api/ai/settings', 'PUT', f);
       meta.ai = r.status; // 事件详情中的“AI 研判”按钮随之显示 / 隐藏
-      if (r.warning) ui.toast('配置已生效，但' + r.warning);
+      if (r.warning) ui.toast('配置已生效，但' + r.warning, 'warn');
       closeModal('aiModal');
       loadLearn().catch(console.error);
     } catch (err) { setMsg('#aiMsg', err.message); }
@@ -1646,7 +1646,7 @@ async function promptRule(cur) {
       { name: 'id', label: '规则 ID', value: cur?.id || '', required: true, mono: true, help: '字母、数字、下划线、点、短横线；同名覆盖',
         validate: (v) => (/^[\w.-]{1,64}$/.test(v.trim()) ? '' : '规则 ID 只能包含字母、数字、下划线、点、短横线') },
       { name: 'name', label: '规则名称', value: cur?.name || '', required: true },
-      { name: 'pattern', label: '匹配表达式（RE2 正则）', value: cur?.pattern || '', required: true, mono: true, type: 'textarea', rows: 2 },
+      { name: 'pattern', label: '匹配表达式（RE2 正则）', value: cur?.pattern || '', required: true, mono: true, maxlength: 2000 },
       { name: 'target', label: '匹配范围', type: 'select', value: cur?.target || 'uri',
         options: [['uri', 'URI（路径与参数）'], ['path', '路径'], ['ua', 'User-Agent'], ['referer', 'Referer'], ['any', '以上任意']] },
       { name: 'severity', label: '等级', type: 'select', value: cur?.severity || 'medium',

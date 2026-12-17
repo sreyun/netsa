@@ -62,7 +62,7 @@ function setOffline(on) {
 
 // 对话框：打开时记住原焦点、Tab 键在对话框内循环，关闭后焦点回到打开前的元素
 const focusables = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])';
-const openDialog = () => [...document.querySelectorAll('.modal-mask')].find((m) => !m.hidden)
+const openDialog = () => document.querySelector('.ui-mask') || [...document.querySelectorAll('.modal-mask')].reverse().find((m) => !m.hidden)
   || (document.getElementById('drawer').classList.contains('open') ? document.getElementById('drawer') : null);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return;
@@ -287,6 +287,7 @@ function switchTab(tab) {
 
 // 区块导航：超过三屏的页面在顶部列出各面板标题，点击滚动到对应面板（面板标题来自页面本身，按纯文本显示）
 const SEC_NAV = new Set(['assess', 'reports', 'learn', 'protect', 'tuning', 'system', 'sources', 'notify']);
+let secSeq = 0;
 function secNav(tab) {
   const sec = $('#tab-' + tab);
   if (!sec) return;
@@ -304,8 +305,8 @@ function secNav(tab) {
     });
   }
   nav.hidden = false;
-  nav.replaceChildren(...panels.map((p, i) => {
-    if (!p.id) p.id = `sec-${tab}-${i}`;
+  nav.replaceChildren(...panels.map((p) => {
+    if (!p.id) p.id = `sec-${tab}-${++secSeq}`;
     const h = $(':scope > h3', p);
     const b = document.createElement('button');
     b.type = 'button';
@@ -347,7 +348,8 @@ $$('#tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
 $('#navToggle').addEventListener('click', () => setNavOpen(!document.body.classList.contains('nav-open')));
 $('#sideMask').addEventListener('click', () => setNavOpen(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNavOpen(false); });
-try { if (localStorage.getItem('netsa.nav') === 'mini') document.body.classList.add('nav-mini'); } catch (_) { /* 隐私模式 */ }
+try { if (localStorage.getItem('netsa.nav') === 'mini') { document.body.classList.add('nav-mini'); $('#sideCollapse').title = '展开导航'; } } catch (_) { /* 隐私模式 */ }
+matchMedia('(min-width: 1101px)').addEventListener('change', (e) => { if (e.matches) setNavOpen(false); });
 $('#sideCollapse').addEventListener('click', () => {
   const mini = document.body.classList.toggle('nav-mini');
   try { localStorage.setItem('netsa.nav', mini ? 'mini' : ''); } catch (_) { /* 隐私模式 */ }
@@ -2065,7 +2067,7 @@ $('#ntForm').addEventListener('submit', (e) => {
     try {
       const ed = ntState.editing;
       const r = ed ? await api('/api/alert/robots/' + encodeURIComponent(ed.id), 'PUT', f) : await api('/api/alert/robots', 'POST', f);
-      if (r.warning) ui.toast('配置已生效，但' + r.warning);
+      if (r.warning) ui.toast('配置已生效，但' + r.warning, 'warn');
       closeRobotForm();
       loadNotify().catch(console.error);
     } catch (err) { ntMsg(err.message); }
@@ -2098,7 +2100,7 @@ $('#ntTable').addEventListener('click', async (e) => {
       case 'test':
         await ntBusy(b, async () => {
           const res = await api(path + '/test', 'POST');
-          ui.toast(res.ok ? `测试消息已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`);
+          ui.toast(res.ok ? `测试消息已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`, res.ok ? 'ok' : 'err');
         });
         break;
       case 'toggle':
@@ -2107,12 +2109,12 @@ $('#ntTable').addEventListener('click', async (e) => {
       case 'report':
         await ntBusy(b, async () => {
           const res = await api(path + '/report', 'POST');
-          ui.toast(res.ok ? `安全日报已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`);
+          ui.toast(res.ok ? `安全日报已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`, res.ok ? 'ok' : 'err');
         });
         break;
       case 'del':
         if (!(await ui.confirm(`确定删除机器人「${r.name}」？删除后将不再向该群推送告警。`, { danger: true, ok: '删除' }))) return;
-        { const res = await api(path, 'DELETE'); if (res && res.warning) ui.toast('已删除，但' + res.warning + '，重启后会恢复，请检查数据目录是否可写'); }
+        { const res = await api(path, 'DELETE'); if (res && res.warning) await ui.alert('已删除，但' + res.warning + '，重启后会恢复，请检查数据目录是否可写', { title: '删除未能保存' }); }
         break;
       default:
         return;
@@ -2475,7 +2477,7 @@ $('#drawerBody').addEventListener('click', (e) => {
     return;
   }
   const asn = e.target.closest('[data-asn-ip]');
-  if (asn) { // 预填授权扫描登记表单（事件处置页），由分析员确认时间窗后提交
+  if (asn) { // 预填授权扫描登记表单（检测调优页），由分析员确认时间窗后提交
     const name = chainCur.name;
     const ip = asn.dataset.asnIp;
     closeDrawer();
@@ -2483,8 +2485,8 @@ $('#drawerBody').addEventListener('click', (e) => {
     $('#asnNote').value = `内部漏洞扫描（资产攻击链路：${name}）`;
     $('#asnMsg').textContent = '已预填扫描源，请确认时间窗与说明后提交';
     $('#asnMsg').className = 'form-msg ok';
-    // 事件列表在表单上方异步加载，加载完再定位，否则表单会被挤出可视区域
-    switchTab('incidents').catch(() => {}).finally(() => {
+    // 表单上方的误报抑制列表异步加载，加载完再定位，否则表单会被挤出可视区域
+    switchTab('tuning').catch(() => {}).finally(() => {
       $('#asnForm').scrollIntoView({ block: 'center' });
       $('#asnEnd').focus({ preventScroll: true });
     });

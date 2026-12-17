@@ -111,7 +111,7 @@ const ui = (() => {
 
       const finish = (v) => {
         open = null;
-        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('keydown', onKey, true);
         mask.remove();
         if (back && back.focus) back.focus();
         resolve(v);
@@ -135,9 +135,10 @@ const ui = (() => {
         finish(fields.length ? values() : true);
       };
       const onKey = (e) => {
-        if (e.key === 'Escape') { e.stopPropagation(); finish(null); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); finish(null); return; }
         // 焦点留在对话框内
         if (e.key === 'Tab') {
+          e.stopImmediatePropagation();
           const items = [...box.querySelectorAll('button, input, select, textarea')].filter((x) => !x.disabled);
           const first = items[0], last = items[items.length - 1];
           if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -148,7 +149,7 @@ const ui = (() => {
       bCancel.addEventListener('click', () => finish(null));
       x.addEventListener('click', () => finish(null));
       mask.addEventListener('mousedown', (e) => { if (e.target === mask && !fields.length) finish(null); });
-      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('keydown', onKey, true);
       open = { cancel: () => finish(null) };
       const firstInput = Object.values(inputs)[0]?.input;
       (firstInput || (danger ? bCancel : bOk)).focus();
@@ -186,7 +187,7 @@ const ui = (() => {
     prompt: (message, value = '', opt = {}) => dialog({
       title: opt.title || '请输入', message: opt.label ? message : '', ok: opt.ok || '确定', danger: !!opt.danger,
       fields: [{ name: 'v', label: opt.label || message, value, type: opt.multiline ? 'textarea' : (opt.type || 'text'), required: !!opt.required,
-        maxlength: opt.maxlength || 500, placeholder: opt.placeholder, help: opt.help, min: opt.min }],
+        maxlength: opt.maxlength || (opt.multiline ? 2000 : 500), placeholder: opt.placeholder, help: opt.help, min: opt.min }],
     }).then((v) => (v ? v.v : null)),
     // 表单：fields 为 [{name, label, type, value, options, required, help, validate}]，返回各字段的值；取消返回 null
     form: (opt) => dialog(opt),

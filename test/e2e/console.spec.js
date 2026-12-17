@@ -220,6 +220,37 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   expect((await page.request.get('/api/block/edl')).status()).toBe(200);
 });
 
+test('应用内对话框：叠在模态框上时 Esc 只关闭对话框，Tab 焦点留在对话框内；必填与提示', async ({ page }) => {
+  await login(page);
+  await openTab(page, 'notify');
+  await page.click('#ntAdd');
+  await expect(page.locator('#ntModal')).toBeVisible();
+  // 在模态框之上打开确认对话框
+  const res = page.evaluate(() => ui.confirm('确认测试', { title: '叠加对话框' }));
+  await expect(page.locator('.ui-dialog')).toBeVisible();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement.closest('.ui-dialog'))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  expect(await res).toBe(false);
+  await expect(page.locator('.ui-dialog')).toHaveCount(0);
+  await expect(page.locator('#ntModal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#ntModal')).toBeHidden();
+  // 输入对话框：必填校验、回车提交
+  const v = page.evaluate(() => ui.prompt('', '', { title: '必填测试', label: '原因', required: true }));
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.ui-dialog .form-msg')).toContainText('原因');
+  await page.locator('.ui-dialog input').fill('E2E 原因');
+  await page.keyboard.press('Enter');
+  expect(await v).toBe('E2E 原因');
+  // 提示：文字按纯文本显示
+  await page.evaluate(() => ui.toast('<b>纯文本</b>', 'err'));
+  await expect(page.locator('.toast-err').last()).toContainText('<b>纯文本</b>');
+  await expect(page.locator('.toast b')).toHaveCount(0);
+});
+
 test('推送与报告设置：在页面上修改后立即生效', async ({ page }) => {
   await login(page);
   await openTab(page, 'notify');

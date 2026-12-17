@@ -1131,3 +1131,6 @@ html:fullscreen .sidebar, html:fullscreen .nav-toggle { display: none; }
 #alTable .ev-clamp { -webkit-line-clamp: 2; line-clamp: 2; }
 #alTable td.evidence { min-width: 220px; }
 .chip.more { background: transparent; border-style: dashed; color: var(--muted); cursor: help; }
+/* 地图铺满时，应用内对话框与提示仍在最上层 */
+body:has(.map-max) .ui-mask { z-index: 950; }
+body:has(.map-max) .toast-stack { z-index: 960; }
