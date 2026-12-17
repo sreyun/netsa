@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"netsa/internal/shield"
 )
 
 // Backend 是一种执行方式：把生效中的地址同步到本机。Apply 必须是幂等的全量同步（名单中没有的地址要移除）。
@@ -248,4 +251,62 @@ func (f *File) Apply(_ context.Context, v4, v6 []string) error {
 		return err
 	}
 	return os.Rename(f.Path+".tmp", f.Path)
+}
+
+// ---------------- netsa shield（OpenResty 虚拟补丁） ----------------
+
+// ShieldBackend 是需要虚拟补丁配置的执行方式：代理会在同步请求中要求平台附带配置。
+type ShieldBackend interface {
+	ApplyShield(ctx context.Context, payload []byte) error
+}
+
+// Shield 把虚拟补丁与封禁名单写到 OpenResty 能读取的目录：netsa_shield.lua（执行模块）与 netsa-shield.json（规则与名单）。
+// Lua 每 5 秒检查一次新版本，不需要重载 nginx；第一次接入时按文档在 nginx.conf 中加入三行配置并重载一次。
+type Shield struct {
+	Dir  string
+	last string
+}
+
+func (s *Shield) Name() string { return "shield" }
+
+// Apply 不做事：名单随虚拟补丁配置一起由 ApplyShield 写入。
+func (s *Shield) Apply(context.Context, []string, []string) error { return nil }
+
+func (s *Shield) ApplyShield(_ context.Context, payload []byte) error {
+	if s.Dir == "" {
+		return errors.New("没有指定 netsa shield 的目录（-shield-dir）")
+	}
+	if len(payload) == 0 {
+		return errors.New("平台没有返回虚拟补丁配置（平台版本过旧？）")
+	}
+	var head struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(payload, &head); err != nil || head.Version == "" {
+		return errors.New("虚拟补丁配置无效")
+	}
+	if head.Version == s.last {
+		return nil
+	}
+	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
+		return err
+	}
+	// 先写模块再写配置：Lua 读到新配置时，模块已经是新的
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{{"netsa_shield.lua", []byte(shield.Lua)}, {"netsa-shield.json", payload}} {
+		p := filepath.Join(s.Dir, f.name)
+		if old, err := os.ReadFile(p); err == nil && string(old) == string(f.data) {
+			continue
+		}
+		if err := os.WriteFile(p+".tmp", f.data, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(p+".tmp", p); err != nil {
+			return err
+		}
+	}
+	s.last = head.Version
+	return nil
 }

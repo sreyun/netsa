@@ -61,6 +61,7 @@ import (
 	"netsa/internal/playbook"
 	"netsa/internal/rawlog"
 	"netsa/internal/rulemgr"
+	"netsa/internal/shield"
 	"netsa/internal/srcui"
 	"netsa/internal/sso"
 	"netsa/internal/store"
@@ -389,6 +390,13 @@ func (a *app) server(listen string) (*http.Server, error) {
 		RDAP: a.rdap, Static: staticFS(a.cfg), Version: version, Broker: a.broker, Notifier: a.notifier,
 		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
 		SourcesUI: a.srcui, Guard: guard.NewRegistry(dataFile(a.cfg, "", "guard-agents.json")),
+	}
+	// 虚拟补丁（netsa shield）的模式设置；文件损坏时按默认（观察）重新开始，不影响服务启动
+	if st, err := shield.New(dataFile(a.cfg, "", "shield.json")); err != nil {
+		log.Printf("[shield] %v（按默认的观察模式重新开始）", err)
+		s.Shield, _ = shield.New("")
+	} else {
+		s.Shield = st
 	}
 	// 外部模型在 Web 管理页面（自学习 → 外部模型）配置，保存在状态目录的 ai.json；
 	// 界面从未保存过时沿用配置文件 ai 段与环境变量中的密钥

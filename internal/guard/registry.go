@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// Agent 是平台上登记的一个执行代理。
-type Agent struct {
+// AgentInfo 是平台上登记的一个执行代理。
+type AgentInfo struct {
 	Name     string    `json:"name"`
 	Addr     string    `json:"addr"`     // 最近一次连接的来源地址
 	Version  string    `json:"version"`  // 代理程序版本
@@ -30,7 +30,7 @@ type Registry struct {
 	path string
 	now  func() time.Time
 	mu   sync.Mutex
-	m    map[string]*Agent
+	m    map[string]*AgentInfo
 	save time.Time
 }
 
@@ -43,10 +43,10 @@ var ErrName = errors.New("代理名称只能包含字母、数字与 _ . : @ -�
 
 // NewRegistry 创建代理登记表，path 为空时只在内存中。
 func NewRegistry(path string) *Registry {
-	r := &Registry{path: path, now: time.Now, m: map[string]*Agent{}}
+	r := &Registry{path: path, now: time.Now, m: map[string]*AgentInfo{}}
 	if path != "" {
 		if data, err := os.ReadFile(path); err == nil {
-			var list []*Agent
+			var list []*AgentInfo
 			if json.Unmarshal(data, &list) == nil {
 				for _, a := range list {
 					if a != nil && nameRe.MatchString(a.Name) {
@@ -75,7 +75,7 @@ func (r *Registry) Report(st Status, addr, user string) error {
 		if len(r.m) >= maxAgents {
 			return errors.New("执行代理数量已达上限")
 		}
-		a = &Agent{Name: st.Name, First: now}
+		a = &AgentInfo{Name: st.Name, First: now}
 		r.m[st.Name] = a
 	}
 	a.Addr, a.User, a.Last = addr, user, now
@@ -104,13 +104,13 @@ func (r *Registry) Delete(name string) bool {
 }
 
 // List 返回所有代理，按名称排序。
-func (r *Registry) List() []Agent {
+func (r *Registry) List() []AgentInfo {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]Agent, 0, len(r.m))
+	out := make([]AgentInfo, 0, len(r.m))
 	for _, a := range r.m {
 		out = append(out, *a)
 	}
@@ -132,7 +132,7 @@ func (r *Registry) saveLocked() {
 	if r.path == "" {
 		return
 	}
-	list := make([]*Agent, 0, len(r.m))
+	list := make([]*AgentInfo, 0, len(r.m))
 	for _, a := range r.m {
 		list = append(list, a)
 	}

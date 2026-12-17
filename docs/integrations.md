@@ -86,7 +86,7 @@ forward:
 
 ## 联动封禁
 
-分析员或剧本提交申请，管理员审批后生效，到期自动解除。
+分析员或剧本提交申请，管理员审批后生效，到期自动解除；高置信度的攻击可以[自动封禁](#自动封禁)。名单由[执行代理](#执行代理-netsa-guard)同步到被保护服务器的 nftables / ipset / nginx，或由防火墙[拉取](#接入防火墙)，封禁后平台继续看日志[确认是否拦住](#封禁效果确认)。
 
 ```yaml
 block:
@@ -99,6 +99,81 @@ block:
   webhook_url: ""             # 可选：生效和解除时推送
   webhook_token_env: NETSA_BLOCK_TOKEN
 ```
+
+### 自动封禁
+
+不用等审批的封禁，只针对高置信度的攻击：
+
+| 触发条件 | 说明 |
+|---|---|
+| `proven_success` 有证据的攻击成功 | 高危及以上、除响应码外还有第二份成功证据的攻击 |
+| `decoy` 命中诱饵 | 访问诱饵路径、使用诱饵线索或诱饵账号 |
+| `bruteforce_success` 暴力破解成功 | 多次失败后登录成功（疑似账号失陷） |
+| `confirmed_repeat` 已确认的攻击者再次攻击 | 来源已被确认为攻击者，再次发起高危攻击 |
+
+```yaml
+block:
+  enabled: true
+  auto:
+    mode: observe         # off（默认）/ observe（观察：只记录本来会封禁的地址，不下发）/ enforce（执行）
+    ttl: 24h              # 自动封禁的时长，不超过 max_ttl
+    max_per_hour: 30      # 每小时最多自动封禁的地址数，超过的只记录不执行
+    triggers: []          # 为空表示全部
+```
+
+- **先观察再执行**：开启时先用 `observe` 运行几天，在“事件处置 → 联动封禁”中看“仅记录”的地址有没有误封，再切换为 `enforce`。页面中的设置优先于配置文件，修改记入审计；
+- **安全边界**：内网地址、`protect` 与全局白名单永不封禁；每条都有有效期；每小时的数量有上限（大规模扫描或检测异常时不会把大量地址封掉）；人工解除过的自动封禁，在一个封禁时长内不会再被自动封禁；
+- **一键解除**：误封或检测异常时，页面上的“解除全部自动封禁”立即解除全部生效中的自动封禁（`POST /api/block/release-auto`），再把模式切回观察或关闭。
+
+### 执行代理 netsa guard
+
+运行在被保护的服务器上，每 30 秒从平台拉取生效中的名单，同步到本机。代理主动连接平台，平台不需要登录或管理这台服务器；网络中断时保持最后一次的名单，只移除其中已到期的地址；重启后平台不可达时先按保存的名单下发。
+
+| 执行方式 | 做法 | 适用 |
+|---|---|---|
+| `nft` | 独立的 `inet netsa` 表，`input` 与 `forward` 链（优先级 -10，先于 Docker 与 ufw）丢弃来源在名单中的包；每次同步原子替换集合 | 新版 Linux（Debian 11+、Ubuntu 22.04+、RHEL 9） |
+| `ipset` | 集合 `netsa4` / `netsa6`（临时集合 + swap 原子替换），并在 `INPUT` 与 `DOCKER-USER` 链最前面插入丢弃规则 | 还在使用 iptables 的系统 |
+| `nginx` | 写 deny 文件（每行 `deny 地址;`），内容变化时重载；重载失败时恢复原文件 | 只想在 Web 层拦截，或没有主机防火墙的权限 |
+| `file` | 写纯文本名单，每行一个地址 | 交给其他程序或脚本使用 |
+
+1. 在平台“系统管理 → API 令牌”中创建一个**只读**令牌，保存到服务器的 `/etc/netsa-guard/token`（权限 600）；
+2. 把 netsa 程序放到服务器上（从镜像中复制：`docker create --name t swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest && docker cp t:/app/netsa /usr/local/bin/netsa && docker rm t`），先检查一次：
+
+```bash
+netsa guard -server https://soc.example.com -token-file /etc/netsa-guard/token -backend nft -once
+```
+
+3. 用 systemd 常驻（需要 root：修改防火墙规则、重载 nginx）：
+
+```ini
+# /etc/systemd/system/netsa-guard.service
+[Unit]
+Description=netsa guard（联动封禁执行代理）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/netsa guard -server https://soc.example.com -token-file /etc/netsa-guard/token -backend nft
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now netsa-guard
+```
+
+**nginx / OpenResty（含 1Panel、宝塔）**：`-backend nginx -nginx-file <deny 文件>`，再在 nginx.conf 的 `http` 段加一行 `include <deny 文件>;`。1Panel 的 OpenResty 运行在容器里：deny 文件写到它挂载的目录（如 `/opt/1panel/apps/openresty/openresty/conf/conf.d/netsa-deny.conf`，conf.d 下的文件会被自动 include），重载命令用 `-nginx-reload "docker exec openresty nginx -s reload"`。宝塔：写到 `/www/server/nginx/conf/netsa-deny.conf` 并在 nginx.conf 的 http 段 include。
+
+停用代理：`systemctl disable --now netsa-guard`，再执行 `netsa guard -remove` 删除 nftables 中的 netsa 表（ipset 执行方式需手动删除插入的规则与集合）。
+
+各代理的同步状态在“事件处置 → 联动封禁 → 执行代理”中查看：已同步、名单未更新、同步出错（附错误）、失联（超过 5 分钟没有同步）。
+
+### 封禁效果确认
+
+封禁生效两分钟后（留给执行端拉取名单的时间），平台继续看这个来源的日志：Web 请求被拒绝（403 / 444 / 429）、防火墙丢弃计为“已拦截”，请求仍然到达业务（正常响应、防火墙放行、登录尝试）计为“仍有访问”。封禁列表的“效果”一列显示这两个数；仍有访问通常是执行代理没有运行、防火墙没有拉取名单，或者流量绕过了执行端（另一个入口、CDN 回源），需要检查。
 
 ### 接入防火墙
 
@@ -244,4 +319,4 @@ netsa rulepack sign -key pack.key -in rules.yaml -name acme -serial 1 -o acme-1.
 
 ## 尚未支持
 
-高可用（双活或主备）、多租户、Kafka 输出、STIX / MISP 中的文件哈希指标、面向具体厂商防火墙的管理接口、授权管理。界面目前只有中文。
+高可用（双活或主备）、多租户、Kafka 输出、STIX / MISP 中的文件哈希指标、面向具体厂商防火墙与云厂商安全组的管理接口（可用执行代理的 file 执行方式或 Webhook 对接）、授权管理。界面目前只有中文。

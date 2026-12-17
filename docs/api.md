@@ -19,6 +19,9 @@
 | `GET /api/block`、`POST /api/block` | 封禁记录、提交封禁申请（运营分析员以上） |
 | `POST /api/block/{id}/approve`、`reject`、`release` | 审批、驳回、解除封禁（管理员） |
 | `GET /api/block/edl` | 生效中的封禁地址（纯文本，每行一个），供防火墙拉取 |
+| `PUT /api/block/auto` / `POST /api/block/release-auto` | 自动封禁设置：`mode`（off / observe / enforce）、`ttl_hours`、`max_per_hour`、`triggers`（管理员）/ 一键解除全部生效中的自动封禁（管理员）；`GET /api/block` 的响应中带 `auto`、`auto_stats`、`leaking`（仍有访问的封禁数），每条记录带 `auto`、`trigger` 与 `effect`（`blocked` 已拦截、`leaked` 仍有访问） |
+| `GET /api/guard/sync` | 执行代理拉取名单（只读令牌即可）：返回 `items`（地址与到期时间）、`version`、建议的拉取间隔；查询参数 `name`、`version`、`backends`、`applied`、`list`、`error` 为代理上报的状态 |
+| `GET /api/guard/agents` / `DELETE /api/guard/agents/{name}` | 执行代理列表与同步状态 / 删除登记（管理员） |
 | `GET /api/rules/managed`、`POST /api/rules/managed`、`DELETE /api/rules/managed/{id}` | 页面维护的规则 |
 | `POST /api/rules/test` | 用样本试运行规则（不保存） |
 | `POST /api/rules/packs`、`DELETE /api/rules/packs/{name}` | 安装、卸载签名规则包 |

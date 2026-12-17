@@ -78,6 +78,16 @@ func NewAgent(opt AgentOptions) (*Agent, error) {
 	return a, nil
 }
 
+func (a *Agent) shield() []ShieldBackend {
+	var out []ShieldBackend
+	for _, b := range a.opt.Backends {
+		if s, ok := b.(ShieldBackend); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func (a *Agent) backends() string {
 	names := make([]string, 0, len(a.opt.Backends))
 	for _, b := range a.opt.Backends {
@@ -94,6 +104,9 @@ func (a *Agent) Fetch(ctx context.Context) (*SyncResponse, error) {
 	q.Set("backends", a.backends())
 	q.Set("applied", strconv.Itoa(a.applied))
 	q.Set("list", a.version)
+	if a.shield() != nil {
+		q.Set("shield", "1")
+	}
 	if a.lastErr != "" {
 		q.Set("error", clean(a.lastErr, 300))
 	}
@@ -160,7 +173,13 @@ func (a *Agent) Once(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	a.items = res.Items
-	if err := a.Apply(ctx, res.Items); err != nil {
+	err = a.Apply(ctx, res.Items)
+	for _, s := range a.shield() {
+		if serr := s.ApplyShield(ctx, res.Shield); serr != nil {
+			err = errors.Join(err, errors.New("shield: "+serr.Error()))
+		}
+	}
+	if err != nil {
 		a.lastErr = err.Error()
 		return wait, err
 	}

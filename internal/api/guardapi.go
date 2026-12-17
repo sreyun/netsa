@@ -1,12 +1,14 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"netsa/internal/block"
+	"netsa/internal/detect"
 	"netsa/internal/guard"
 )
 
@@ -28,15 +30,19 @@ func (s *Server) guardSync(w http.ResponseWriter, r *http.Request) {
 	for _, it := range s.Block.ActiveItems() {
 		items = append(items, guard.Entry{IP: it.IP, Expires: it.Expires})
 	}
+	res := guard.SyncResponse{Version: guard.Version(items), Items: items, Interval: 30, Time: time.Now()}
+	if q.Get("shield") == "1" && s.Shield != nil {
+		res.Shield = s.shieldPayload(items)
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, guard.SyncResponse{Version: guard.Version(items), Items: items, Interval: 30, Time: time.Now()})
+	writeJSON(w, res)
 }
 
 // guardAgents 列出执行代理与它们的同步状态。
 func (s *Server) guardAgents(w http.ResponseWriter, r *http.Request) {
 	list := s.Guard.List()
 	if list == nil {
-		list = []guard.Agent{}
+		list = []guard.AgentInfo{}
 	}
 	version := ""
 	if s.Block != nil {
@@ -93,4 +99,81 @@ func (s *Server) blockReleaseAuto(w http.ResponseWriter, r *http.Request) {
 	n := s.Block.ReleaseAuto(s.user(r), "一键解除全部自动封禁")
 	s.audit(r, "一键解除全部自动封禁", strconv.Itoa(n)+" 条", nil)
 	writeJSON(w, map[string]any{"released": n})
+}
+
+// ---------------- 虚拟补丁（netsa shield） ----------------
+
+// shieldRules 列出可以下发的虚拟补丁与各自的模式。
+func (s *Server) shieldRules(w http.ResponseWriter, r *http.Request) {
+	patches := s.engine().VirtualPatches()
+	type row struct {
+		detect.VPatch
+		Mode   string `json:"mode"`
+		Custom bool   `json:"custom"` // 单独设置过（否则跟随默认模式）
+	}
+	rows := make([]row, 0, len(patches))
+	counts := map[string]int{}
+	for _, p := range patches {
+		m, custom := s.Shield.ModeOf(p.ID)
+		counts[m]++
+		rows = append(rows, row{p, m, custom})
+	}
+	writeJSON(w, map[string]any{"default": s.Shield.Default(), "rules": rows, "counts": counts})
+}
+
+// shieldDefault 修改默认模式（管理员）。
+func (s *Server) shieldDefault(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Mode string `json:"mode"`
+	}
+	if !decodeForm(w, r, &f) {
+		return
+	}
+	err := s.Shield.SetDefault(f.Mode, s.user(r))
+	s.audit(r, "修改虚拟补丁默认模式", f.Mode, err)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"default": s.Shield.Default()})
+}
+
+// shieldRuleMode 修改一条规则的模式（管理员）；mode 为空表示恢复为跟随默认。
+func (s *Server) shieldRuleMode(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Mode string `json:"mode"`
+	}
+	if !decodeForm(w, r, &f) {
+		return
+	}
+	id := r.PathValue("id")
+	found := false
+	for _, p := range s.engine().VirtualPatches() {
+		if p.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "没有这条虚拟补丁："+id)
+		return
+	}
+	err := s.Shield.SetRule(id, f.Mode, s.user(r))
+	s.audit(r, "修改虚拟补丁模式", id+" → "+f.Mode, err)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m, custom := s.Shield.ModeOf(id)
+	writeJSON(w, map[string]any{"id": id, "mode": m, "custom": custom})
+}
+
+// shieldPayload 生成下发给执行代理的虚拟补丁配置。
+func (s *Server) shieldPayload(items []guard.Entry) []byte {
+	ips := make([]string, 0, len(items))
+	for _, it := range items {
+		ips = append(ips, it.IP)
+	}
+	b, _ := json.Marshal(s.Shield.Build(s.engine().VirtualPatches(), ips))
+	return b
 }

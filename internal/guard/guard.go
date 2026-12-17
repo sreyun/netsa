@@ -12,6 +12,7 @@ package guard
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ type SyncResponse struct {
 	Items    []Entry   `json:"items"`    // 生效中的地址
 	Interval int       `json:"interval"` // 建议的拉取间隔（秒）
 	Time     time.Time `json:"time"`     // 平台时间（代理据此判断本机时钟偏差）
+
+	// Shield 是虚拟补丁配置（代理请求时附带 shield=1 才返回），原样写入 Web 服务器
+	Shield json.RawMessage `json:"shield,omitempty"`
 }
 
 // Status 是代理随同步请求上报的状态（查询参数）。

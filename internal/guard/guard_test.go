@@ -211,3 +211,40 @@ func TestRegistry(t *testing.T) {
 		t.Fatal("nil 方法应安全")
 	}
 }
+
+// shield 执行方式：写入模块与配置，版本不变时不重写；代理请求时附带 shield=1。
+func TestShieldBackend(t *testing.T) {
+	dir := t.TempDir()
+	s := &Shield{Dir: dir}
+	if err := s.ApplyShield(context.Background(), []byte(`{"version":"v1","mode":"observe","ips":[],"rules":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "netsa_shield.lua")); err != nil || !strings.Contains(string(b), "netsa-shield") {
+		t.Fatalf("模块: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "netsa-shield.json")); !strings.Contains(string(b), `"v1"`) {
+		t.Fatalf("配置: %s", b)
+	}
+	if s.ApplyShield(context.Background(), nil) == nil || s.ApplyShield(context.Background(), []byte(`{}`)) == nil {
+		t.Fatal("空配置应报错")
+	}
+	var q string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.RawQuery
+		json.NewEncoder(w).Encode(SyncResponse{Version: "x", Items: []Entry{}, Shield: json.RawMessage(`{"version":"v2","mode":"block","ips":[],"rules":[]}`)})
+	}))
+	defer ts.Close()
+	a, err := NewAgent(AgentOptions{Server: ts.URL, Token: "t", Name: "w", Backends: []Backend{s}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q, "shield=1") {
+		t.Fatalf("应请求虚拟补丁配置: %s", q)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "netsa-shield.json")); !strings.Contains(string(b), `"v2"`) {
+		t.Fatalf("配置应更新: %s", b)
+	}
+}
