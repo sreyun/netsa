@@ -948,7 +948,7 @@ async function loadReports() {
   const e = r.email || {};
   $('#rpMailInfo').innerHTML = e.configured
     ? `邮件：已配置，收件人 ${num(e.recipients)} 个；${e.weekly ? `每周 ${esc(e.weekly)} 自动发送上周周报` : '未开启周报定时发送'}；${e.monthly ? `每月 ${esc(e.monthly)} 自动发送上月月报` : '未开启月报定时发送'}。`
-    : '邮件：未配置。在配置文件的 <code>report.smtp</code> 中填写发信服务器、<code>report.recipients</code> 中填写收件人后，可定时发送周报 / 月报。也可点击“打开打印版”后在浏览器中另存为 PDF。';
+    : '邮件：未配置。在“告警推送 → 推送与报告设置”中填写发信服务器与收件人后，可定时发送周报 / 月报。也可点击“打开打印版”后在浏览器中另存为 PDF。';
   $('#rpMail').disabled = !e.configured;
   if (isAdmin()) loadCompliance().catch(console.error);
 }

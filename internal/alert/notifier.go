@@ -132,8 +132,8 @@ type Notifier struct {
 	workers map[string]*worker
 	order   []string
 	path    string // 界面添加的机器人的保存位置，为空表示只保存在内存中
-	baseURL string
-	dedup   time.Duration
+	baseURL atomic.Pointer[string] // 页面修改后整体替换
+	dedup   atomic.Int64
 	client  *http.Client
 	ctx     context.Context // Run 之后有效
 	seen    *seenSet
@@ -141,15 +141,23 @@ type Notifier struct {
 	want    atomic.Uint32 // 有启用中的机器人订阅的等级（按位）
 }
 
+// SetOptions 设置告警消息中的详情链接地址与推送去重窗口（页面修改后立即生效）。dedup 不大于 0 时为 10 分钟。
+func (n *Notifier) SetOptions(baseURL string, dedup time.Duration) {
+	u := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	n.baseURL.Store(&u)
+	if dedup <= 0 {
+		dedup = 10 * time.Minute
+	}
+	n.dedup.Store(int64(dedup))
+}
+
 // New 根据配置创建推送器，并加载 path 中保存的界面机器人。
 func New(cfg config.AlertConfig, path string) (*Notifier, error) {
 	n := &Notifier{
-		workers: map[string]*worker{}, path: path, baseURL: strings.TrimRight(cfg.BaseURL, "/"), dedup: cfg.DedupWindow,
+		workers: map[string]*worker{}, path: path,
 		client: &http.Client{Timeout: sendTO}, seen: newSeenSet(),
 	}
-	if n.dedup <= 0 {
-		n.dedup = 10 * time.Minute
-	}
+	n.SetOptions(cfg.BaseURL, cfg.DedupWindow)
 	for i, h := range cfg.Webhooks {
 		r := Robot{ID: fmt.Sprintf("config-%d", i+1), Name: h.Name, Type: h.Type, URL: h.URL, Secret: h.Secret,
 			Levels: h.Levels, Enabled: !h.Disabled, Report: h.Report, Mode: h.Mode, Source: "config"}
@@ -322,7 +330,7 @@ func (n *Notifier) Notify(key string, ev Event) {
 		return
 	}
 	// 去重放在推送器锁之外：去重表有自己的锁，避免与机器人分发争用同一把锁
-	if key != "" && n.seen.Seen(key, time.Now(), n.dedup) {
+	if key != "" && n.seen.Seen(key, time.Now(), time.Duration(n.dedup.Load())) {
 		return
 	}
 	now := time.Now()
@@ -407,7 +415,7 @@ func (n *Notifier) run(ctx context.Context, w *worker) {
 		}
 		w.suppressed = map[model.Severity]int{}
 		w.mu.Unlock()
-		b := &Batch{Events: batch, Suppressed: extra, BaseURL: n.baseURL}
+		b := &Batch{Events: batch, Suppressed: extra, BaseURL: *n.baseURL.Load()}
 		sent = append(sent, time.Now())
 		err := n.deliver(ctx, w, b)
 		var se *SendError
@@ -505,7 +513,7 @@ func (n *Notifier) Info() Info {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	info := Info{Persist: n.path != "", File: n.path, BaseURL: n.baseURL, DedupWindow: n.dedup.String(), Robots: []RobotView{}, History: []Record{}}
+	info := Info{Persist: n.path != "", File: n.path, BaseURL: *n.baseURL.Load(), DedupWindow: time.Duration(n.dedup.Load()).String(), Robots: []RobotView{}, History: []Record{}}
 	for _, id := range n.order {
 		w := n.workers[id]
 		w.mu.Lock()
@@ -643,7 +651,7 @@ func (n *Notifier) Test(ctx context.Context, id string, r Robot) error {
 	for _, l := range r.Levels {
 		labels = append(labels, model.ParseSeverity(l).Label())
 	}
-	b := &Batch{BaseURL: n.baseURL, Events: []Event{{Kind: "test", Severity: model.SevInfo, Title: r.Name, Category: strings.Join(labels, "、"), Time: time.Now()}}}
+	b := &Batch{BaseURL: *n.baseURL.Load(), Events: []Event{{Kind: "test", Severity: model.SevInfo, Title: r.Name, Category: strings.Join(labels, "、"), Time: time.Now()}}}
 	c, cancel := context.WithTimeout(ctx, sendTO)
 	defer cancel()
 	err := post(c, n.client, &r, b)
@@ -671,7 +679,7 @@ func (n *Notifier) SendReport(ctx context.Context, id string, ev Event) (int, er
 	sent := 0
 	var first error
 	for _, w := range targets {
-		if err := n.deliver(ctx, w, &Batch{Events: []Event{ev}, BaseURL: n.baseURL}); err != nil {
+		if err := n.deliver(ctx, w, &Batch{Events: []Event{ev}, BaseURL: *n.baseURL.Load()}); err != nil {
 			if first == nil {
 				first = err
 			}

@@ -1938,14 +1938,14 @@ async function loadNotify() {
   const notes = [info.persist
     ? `界面中添加的机器人保存在 <span class="mono">${esc(info.file)}</span>（含 Webhook 令牌，文件权限 0600）。`
     : '<span class="nt-warn">未配置 storage.snapshot 或 alert.robots_file：界面中添加的机器人只保存在内存中，服务重启后需重新添加。</span>'];
-  if (!info.base_url) notes.push('在配置文件中设置 <span class="mono">alert.base_url</span>（大屏访问地址）后，告警消息将附带“查看溯源详情”链接。');
+  if (!info.base_url) notes.push('在上方“推送与报告设置”中填写平台访问地址后，告警消息将附带“查看溯源详情”链接。');
   $('#ntNote').innerHTML = notes.join('<br>');
   $('#ntRules').innerHTML = `<ul>
     <li><b>推送内容</b>：等级在所选范围内的告警事件，包括规则名称、研判结果（疑似成功会特别标注）、来源 IP 与归属地、攻击目标、攻击证据与威胁评分；以及攻击源因多次攻击累积导致的威胁等级升级。</li>
-    <li><b>去重</b>：同一 IP、同一规则、同一研判结果在 ${esc(fmtDur(info.dedup_window))}内只推送一次（<span class="mono">alert.dedup_window</span>）。</li>
+    <li><b>去重</b>：同一 IP、同一规则、同一研判结果在 ${esc(fmtDur(info.dedup_window))}内只推送一次（可在“推送与报告设置”中修改）。</li>
     <li><b>合并</b>：2 秒内的多条告警合并为一条消息，最多逐条列出 10 条。</li>
     <li><b>限速</b>：钉钉、企业微信每个机器人每分钟最多 18 条，飞书 60 条（低于平台限制）；超出部分在下一条消息中汇总为“另有 N 条”，不会静默丢失。</li>
-    <li><b>安全日报</b>：${info.report_time && info.report_time !== 'off' ? `每天 ${esc(info.report_time)}（<span class="mono">alert.report_time</span>）` : '已关闭（<span class="mono">alert.report_time: off</span>）'}向勾选了“接收每日安全日报”的机器人推送安全评分、近 24 小时攻击态势、疑似失陷资产与优先处置事项；也可在列表中点击“发送日报”立即发送。</li>
+    <li><b>安全日报</b>：${info.report_time && info.report_time !== 'off' ? `每天 ${esc(info.report_time)}` : '已关闭'}向勾选了“接收每日安全日报”的机器人推送安全评分、近 24 小时攻击态势、疑似失陷资产与优先处置事项；也可在列表中点击“发送日报”立即发送。</li>
     <li><b>失败重试</b>：网络错误或平台限流时 10 秒后自动重试一次；失败原因显示在机器人状态中。</li>
     <li><b>安全</b>：日志中的攻击载荷与链接已做转义，不会在群聊中显示为可点击的链接或图片；界面只允许填写钉钉、企业微信、飞书的官方 Webhook 地址，令牌与密钥不会回显到页面。</li>
   </ul>`;
@@ -1987,7 +1987,7 @@ function openRobotForm(r) {
   $('#ntReport').checked = r ? !!r.report : false;
   segSet('#ntMode', 'm', r && r.mode === 'alert' ? 'alert' : 'incident');
   const rt = ntState.info && ntState.info.report_time;
-  $('#ntReportTime').textContent = rt && rt !== 'off' ? `（每天 ${rt}：安全评分、近 24 小时攻击态势、失陷资产与优先处置事项）` : '（日报已关闭：alert.report_time 为 off）';
+  $('#ntReportTime').textContent = rt && rt !== 'off' ? `（每天 ${rt}：安全评分、近 24 小时攻击态势、失陷资产与优先处置事项）` : '（日报已关闭：可在“推送与报告设置”中设置时间）';
   $$('#ntType button').forEach((b) => { b.disabled = !!r; }); // 编辑时不能更改类型
   ntSetType(r ? r.type : 'dingtalk');
   ntMsg('');

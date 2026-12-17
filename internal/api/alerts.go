@@ -59,7 +59,7 @@ func (s *Server) alertError(w http.ResponseWriter, err error) {
 
 func (s *Server) alertInfo(w http.ResponseWriter, r *http.Request) {
 	info := s.Notifier.Info()
-	info.ReportTime = s.Cfg.Alert.ReportTime
+	info.ReportTime = s.ops().ReportTime
 	writeJSON(w, info)
 }
 

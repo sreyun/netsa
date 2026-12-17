@@ -169,6 +169,7 @@ intel:
 
 # 告警推送：钉钉 / 企业微信 / 飞书群机器人，推荐直接在大屏“告警推送”页面添加（可测试、可分别选择推送等级）。
 # 下列配置文件方式适合批量部署或私有化部署的机器人地址。
+# 访问地址、去重窗口、日报时间与断流阈值请在“告警推送 → 推送与报告设置”中修改（立即生效，优先于这里）。
 alert:
   base_url: ""          # 大屏访问地址（如 https://soc.example.com），设置后告警消息附带“查看溯源详情”链接
   dedup_window: 10m     # 同一 IP、同一规则、同一研判结果在该时间内只推送一次
@@ -230,13 +231,13 @@ block:
 audit:
   retention_days: 180
 
-# 周报 / 月报邮件（配置发信服务器后生效），说明见 configs/config.yaml
+# 周报 / 月报邮件：请在“告警推送 → 推送与报告设置”中填写收件人与发信服务器（立即生效，优先于这里）
 report:
   recipients: []
   smtp:
     host: ""
     port: 465
     username: ""
-    password: ""        # 也可在 docker-compose.yml 中通过环境变量 NETSA_SMTP_PASSWORD 提供
+    password: ""        # 建议在页面上填写；旧部署的环境变量 NETSA_SMTP_PASSWORD 仍然有效
     from: ""
 

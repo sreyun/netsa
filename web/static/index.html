@@ -460,6 +460,26 @@
       <span class="spacer"></span>
       <button class="btn primary" id="ntAdd">＋ 添加机器人</button>
     </div>
+    <div class="panel" id="opsPanel" hidden><h3>推送与报告设置 <small id="opsInfo"></small></h3>
+      <div class="nt-help">保存后立即生效，不需要重启；优先于配置文件的 alert / report 段。发信口令保存在状态目录（文件权限 0600），不会回显到页面。</div>
+      <form id="opsForm" class="blk-set">
+        <label>平台访问地址（告警消息附带“查看溯源详情”链接）<input name="base_url" placeholder="https://soc.example.com"></label>
+        <label>推送去重窗口（同一来源、规则与研判结果只推送一次）<input name="dedup_window" placeholder="10m"></label>
+        <label>每日安全日报时间（HH:MM，off 关闭）<input name="report_time" placeholder="09:00"></label>
+        <label>数据源断流告警阈值（如 30m，off 关闭）<input name="source_silence" placeholder="30m"></label>
+        <label>周报发送时间（如 mon 09:00，off 关闭）<input name="weekly" placeholder="mon 09:00"></label>
+        <label>月报发送时间（如 1 09:00，off 关闭）<input name="monthly" placeholder="1 09:00"></label>
+        <label class="wide">报告收件人，每行一个<textarea name="recipients" rows="2" class="mono" placeholder="soc@example.com"></textarea></label>
+        <label>发信服务器<input name="smtp_host" placeholder="smtp.example.com"></label>
+        <label>端口<input type="number" name="smtp_port" min="1" max="65535" placeholder="465"></label>
+        <label>加密方式<select name="smtp_tls"><option value="">按端口自动（465 为 SSL，其余 STARTTLS）</option><option value="ssl">SSL</option><option value="starttls">STARTTLS</option><option value="none">不加密</option></select></label>
+        <label>发件人邮箱<input name="smtp_from" placeholder="soc@example.com"></label>
+        <label>用户名<input name="smtp_username" autocomplete="off"></label>
+        <label>口令<input type="password" name="smtp_password" autocomplete="new-password"></label>
+        <label class="blk-chk"><input type="checkbox" name="clear_password"> 清除已保存的口令</label>
+        <label class="blk-chk"><input type="checkbox" name="smtp_insecure"> 不校验发信服务器证书（仅内网自签名证书）</label>
+        <div class="wide"><button class="btn" type="submit">保存</button> <span id="opsMsg" class="form-msg"></span></div>
+      </form></div>
     <div class="panel"><h3>推送机器人 <small id="ntCount"></small></h3>
       <div class="table-wrap"><table class="table" id="ntTable"></table></div>
       <div class="nt-note" id="ntNote"></div></div>

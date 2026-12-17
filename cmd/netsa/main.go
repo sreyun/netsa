@@ -72,7 +72,7 @@ import (
 
 // version 是构建版本号。默认值用于本地构建；镜像构建通过
 // -ldflags "-X main.version=<tag>" 注入，`netsa version` 与 /api/meta 都会显示注入后的值。
-var version = "1.20.2"
+var version = "1.21.0"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `netsa %s —— 网络安全态势感知与攻击面分析系统
@@ -346,7 +346,7 @@ func build(cfg *config.Config) (*app, error) {
 	a.geo.OnUpdate = a.pipe.OnGeoUpdate
 	a.ingest = ingest.NewManager(20000)
 	silence, _ := config.ParseSilence(cfg.Alert.SourceSilence, 0)
-	a.ingest.DefaultSilence = silence
+	a.ingest.SetDefaultSilence(silence)
 	if a.ingest.Senders, err = ingest.NewSenders(cfg.Syslog, dataFile(cfg, cfg.Syslog.SendersFile, "syslog-senders.json"), silence); err != nil {
 		return nil, err
 	}
@@ -415,6 +415,9 @@ func (a *app) server(listen string) (*http.Server, error) {
 	s.Rules, s.Block, s.Forward, s.Playbooks, s.Intel = a.rules, a.block, a.forward, a.playbooks, a.intel
 	s.AIUse = a.aiuse
 	s.StateDir, _ = stateDir(a.cfg)
+	if err := s.LoadOps(); err != nil {
+		return nil, err
+	}
 	a.api = s
 	dir := dataFile(a.cfg, a.cfg.Audit.Dir, "audit")
 	if dir == "" {

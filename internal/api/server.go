@@ -105,6 +105,10 @@ type Server struct {
 	AIUse     *aiuse.Manager     // AI 使用统计，未开启时为 nil
 	StateDir  string             // 状态目录，用于下载备份
 
+	opsMu     sync.RWMutex // 推送与报告设置（页面修改，见 opsettings.go）
+	opsCur    OpsSettings
+	opsLoaded bool
+
 	started    time.Time
 	rdapSem    chan struct{}
 	cache      *respCache
@@ -235,6 +239,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/block/{id}/{action}", s.blockAction)
 	mux.HandleFunc("PUT /api/block/auto", s.blockAutoUpdate)
 	mux.HandleFunc("PUT /api/block/settings", s.blockSettingsUpdate)
+	mux.HandleFunc("GET /api/settings/ops", s.opsGet)
+	mux.HandleFunc("PUT /api/settings/ops", s.opsUpdate)
 	mux.HandleFunc("POST /api/block/release-auto", s.blockReleaseAuto)
 	mux.HandleFunc("GET /api/guard/sync", s.guardSync)
 	mux.HandleFunc("GET /api/guard/agents", s.guardAgents)
@@ -525,7 +531,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 	runtime.ReadMemStats(&ms)
 	writeJSON(w, map[string]any{
 		"sources": s.Ingest.Stats(), "processed": s.Pipeline.Processed(), "geo_providers": s.Geo.ProviderNames(),
-		"geo_pending": s.Geo.QueueLen(), "rules": len(s.engine().Rules()), "syslog": syslog, "silence": silenceText(s.Ingest.DefaultSilence),
+		"geo_pending": s.Geo.QueueLen(), "rules": len(s.engine().Rules()), "syslog": syslog, "silence": silenceText(s.Ingest.DefaultSilence()),
 		"runtime": map[string]any{
 			"uptime": time.Since(s.started).Round(time.Second).String(), "goroutines": runtime.NumGoroutine(),
 			"heap_mb": ms.HeapAlloc >> 20, "sys_mb": ms.Sys >> 20, "go": runtime.Version(),

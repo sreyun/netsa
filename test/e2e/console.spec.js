@@ -215,6 +215,23 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   expect((await page.request.get('/api/block/edl')).status()).toBe(200);
 });
 
+test('推送与报告设置：在页面上修改后立即生效', async ({ page }) => {
+  await login(page);
+  await openTab(page, 'notify');
+  await expect(page.locator('#opsPanel')).toBeVisible();
+  await page.locator('#opsForm [name=base_url]').fill('ftp://bad');
+  await page.locator('#opsForm button[type=submit]').click();
+  await expect(page.locator('#opsMsg')).toContainText('http');
+  await page.locator('#opsForm [name=base_url]').fill('https://soc.example.com');
+  await page.locator('#opsForm [name=report_time]').fill('08:30');
+  await page.locator('#opsForm button[type=submit]').click();
+  await expect(page.locator('#opsMsg')).toContainText('已保存');
+  const info = await (await page.request.get('/api/alert/robots')).json();
+  expect(info.base_url).toBe('https://soc.example.com');
+  expect(info.report_time).toBe('08:30');
+  await expect(page.locator('#ntNote')).not.toContainText('平台访问地址');
+});
+
 test('规则运营：添加规则后立即命中；改为影子运行后只统计命中、不产生告警', async ({ page }) => {
   await login(page);
   await openTab(page, 'system');
