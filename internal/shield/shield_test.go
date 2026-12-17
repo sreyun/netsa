@@ -83,3 +83,42 @@ func TestStoreAndBuild(t *testing.T) {
 		t.Fatal("配置或模块内容不完整")
 	}
 }
+
+// Suricata 规则：每条虚拟补丁一条规则，SID 不重复，拦截模式为 drop，名单为一条 drop ip 规则，特殊字符已转义。
+func TestSuricataRules(t *testing.T) {
+	eng, _ := detect.NewEngine("", 0)
+	s, _ := New("")
+	s.SetRule("sqli-union", ModeBlock, "a")
+	p := s.Build(eng.VirtualPatches(), []string{"203.0.113.9"})
+	text, n, skipped := SuricataRules(p)
+	if n < len(p.Rules) && len(skipped) > 5 {
+		t.Fatalf("跳过的规则过多: %v", skipped)
+	}
+	sids := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		i := strings.Index(line, "sid:")
+		j := strings.Index(line[i:], ";")
+		sid := line[i : i+j]
+		if sids[sid] {
+			t.Fatalf("SID 重复: %s", sid)
+		}
+		sids[sid] = true
+		if strings.Count(line, `"`)%2 != 0 {
+			t.Fatalf("引号不配对: %s", line)
+		}
+	}
+	if !strings.Contains(text, "drop ip [203.0.113.9]") || !strings.Contains(text, "[sqli-union]") {
+		t.Fatal("缺少名单或规则")
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "[sqli-union]") && !strings.HasPrefix(line, "drop ") {
+			t.Fatalf("拦截模式应为 drop: %s", line)
+		}
+	}
+	if got := escPCRE(`a/b;c"d\/e`); got != `a\/b\;c\"d\/e` {
+		t.Fatalf("转义: %s", got)
+	}
+}

@@ -310,3 +310,70 @@ func (s *Shield) ApplyShield(_ context.Context, payload []byte) error {
 	s.last = head.Version
 	return nil
 }
+
+// ---------------- Suricata（网络入侵检测探针） ----------------
+
+// Suricata 把虚拟补丁与封禁名单转换为 Suricata 规则写入规则文件，内容变化时让 Suricata 重新加载规则。
+// 在 suricata.yaml 的 rule-files 中加入这个文件即可；探针输出的 EVE 告警（eve.json）照常接入 netsa。
+// 重新加载失败时恢复原来的规则文件。
+type Suricata struct {
+	Path   string   // 规则文件，默认 /etc/suricata/rules/netsa.rules
+	Reload []string // 重新加载规则的命令，默认 suricatasc -c reload-rules
+	Run    Runner
+	last   string
+}
+
+func (s *Suricata) Name() string { return "suricata" }
+
+// Apply 不做事：名单随规则一起由 ApplyShield 写入。
+func (s *Suricata) Apply(context.Context, []string, []string) error { return nil }
+
+func (s *Suricata) ApplyShield(ctx context.Context, payload []byte) error {
+	if len(payload) == 0 {
+		return errors.New("平台没有返回规则（平台版本过旧？）")
+	}
+	var p shield.Payload
+	if err := json.Unmarshal(payload, &p); err != nil || p.Version == "" {
+		return errors.New("规则配置无效")
+	}
+	if p.Version == s.last {
+		return nil
+	}
+	path := s.Path
+	if path == "" {
+		path = "/etc/suricata/rules/netsa.rules"
+	}
+	text, _, _ := shield.SuricataRules(p)
+	old, oldErr := os.ReadFile(path)
+	if oldErr == nil && string(old) == text {
+		s.last = p.Version
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", []byte(text), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	reload := s.Reload
+	if len(reload) == 0 {
+		reload = []string{"suricatasc", "-c", "reload-rules"}
+	}
+	run := s.Run
+	if run == nil {
+		run = ExecRunner
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if _, err := run(rctx, "", reload[0], reload[1:]...); err != nil {
+		if oldErr == nil {
+			os.WriteFile(path, old, 0o644)
+		}
+		return fmt.Errorf("Suricata 重新加载规则失败（已恢复原来的规则文件）: %w", err)
+	}
+	s.last = p.Version
+	return nil
+}
