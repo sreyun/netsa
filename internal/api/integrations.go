@@ -188,7 +188,9 @@ func (s *Server) blockList(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []block.Item{}
 	}
-	writeJSON(w, map[string]any{"enabled": s.Block != nil, "items": items, "pending": pending, "active": active, "webhook_failed": s.Block.WebhookFailed()})
+	auto, stats := s.Block.Auto()
+	writeJSON(w, map[string]any{"enabled": s.Block != nil, "items": items, "pending": pending, "active": active, "webhook_failed": s.Block.WebhookFailed(),
+		"auto": auto, "auto_stats": stats, "triggers": block.TriggerNames, "leaking": s.Block.Leaking(), "agents": len(s.Guard.List())})
 }
 
 func (s *Server) blockRequest(w http.ResponseWriter, r *http.Request) {

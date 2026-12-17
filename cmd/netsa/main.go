@@ -58,6 +58,7 @@ import (
 	"netsa/internal/parser"
 	"netsa/internal/pipeline"
 	"netsa/internal/playbook"
+	"netsa/internal/guard"
 	"netsa/internal/rawlog"
 	"netsa/internal/rulemgr"
 	"netsa/internal/srcui"
@@ -89,6 +90,7 @@ func usage() {
   netsa passwd   -c config.yaml -u admin         重置登录密码（忘记密码时使用）
   netsa hash-password                           生成密码哈希（用于配置文件 server.password）
   netsa discover [-c config.yaml]                预览自动发现的网站日志（nginx、Nginx UI、1Panel、宝塔）与站点名
+  netsa guard    -server URL -backend nft       执行代理：把平台的封禁名单同步到本机 nftables / ipset / nginx deny 文件
   netsa version
 
 运行 "netsa <命令> -h" 查看各命令选项。
@@ -129,6 +131,8 @@ func main() {
 		err = cmdHashPassword(os.Args[2:])
 	case "discover":
 		err = cmdDiscover(os.Args[2:])
+	case "guard":
+		err = cmdGuard(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Println("netsa", version)
 	default:
@@ -329,6 +333,7 @@ func build(cfg *config.Config) (*app, error) {
 	}
 	var blockFn playbook.BlockFunc
 	if a.block != nil {
+		a.pipe.BlockSeen = a.block.Seen // 封禁效果确认：生效后来源的请求是否仍然到达业务
 		blockFn = func(ip, reason string, incident uint64, user string) error {
 			_, err := a.block.Request(ip, reason, 0, incident, user)
 			return err
@@ -383,7 +388,7 @@ func (a *app) server(listen string) (*http.Server, error) {
 		Cfg: a.cfg, Store: a.store, Ingest: a.ingest, Pipeline: a.pipe, Geo: a.geo, Engine: a.engine,
 		RDAP: a.rdap, Static: staticFS(a.cfg), Version: version, Broker: a.broker, Notifier: a.notifier,
 		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
-		SourcesUI: a.srcui,
+		SourcesUI: a.srcui, Guard: guard.NewRegistry(dataFile(a.cfg, "", "guard-agents.json")),
 	}
 	// 外部模型在 Web 管理页面（自学习 → 外部模型）配置，保存在状态目录的 ai.json；
 	// 界面从未保存过时沿用配置文件 ai 段与环境变量中的密钥
@@ -487,6 +492,32 @@ func (a *app) onAlert(al *model.Alert) {
 	a.archive.Add(al)
 	a.forward.Send(al)
 	a.playbooks.OnAlert(al)
+	if trig, why := autoBlockTrigger(al); trig != "" {
+		a.block.AutoBlock(al.SrcIP, trig, why, al.IncidentID)
+	}
+}
+
+// autoBlockTrigger 判断告警是否满足自动封禁的触发条件（是否执行由 block.auto 的模式与触发条件决定）。
+// 只针对外部来源的高置信度攻击；内网、白名单、保护名单中的地址由 block 自己拒绝。
+func autoBlockTrigger(al *model.Alert) (trigger, reason string) {
+	if al == nil || al.Retracted != "" || al.SrcIP == "" {
+		return "", ""
+	}
+	what := al.Name
+	if al.Target != "" {
+		what += "（" + al.Target + "）"
+	}
+	switch {
+	case al.Category == deception.Category:
+		return block.TriggerDecoy, what
+	case al.RuleID == "auth-brute-ok":
+		return block.TriggerBrute, what
+	case al.Proven && al.Result == model.ResultSuccess && al.Severity >= model.SevHigh:
+		return block.TriggerProven, what
+	case al.Learned > 0 && al.Severity >= model.SevHigh:
+		return block.TriggerConfirmed, what
+	}
+	return "", ""
 }
 
 // auditLog 把后台模块的操作写入审计链。

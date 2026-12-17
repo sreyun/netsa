@@ -1476,21 +1476,28 @@ setTimeout(refreshIncBadge, 1500);
 // 只看超时：#tab=incidents&overdue=1（超时提醒消息中的链接）
 const _incLoader = loaders.incidents;
 // ---------------- 联动封禁 ----------------
-const BLOCK_STATUS = { pending: '待审批', active: '生效中', rejected: '已驳回', released: '已解除', expired: '已到期' };
+const BLOCK_STATUS = { pending: '待审批', active: '生效中', rejected: '已驳回', released: '已解除', expired: '已到期', observed: '仅记录' };
+const AUTO_MODE = { off: '关闭', observe: '观察（只记录）', enforce: '执行' };
 async function loadBlockPanel() {
   const panel = $('#blockPanel');
   panel.hidden = !(meta.block && canOperate());
   if (panel.hidden) return;
   const r = await api('/api/block');
-  $('#blockInfo').textContent = `待审批 ${num(r.pending)} · 生效中 ${num(r.active)}${r.webhook_failed ? ` · Webhook 失败 ${num(r.webhook_failed)} 次` : ''}`;
+  $('#blockInfo').textContent = `待审批 ${num(r.pending)} · 生效中 ${num(r.active)}${r.leaking ? ` · ${num(r.leaking)} 条仍有访问` : ''}${r.webhook_failed ? ` · Webhook 失败 ${num(r.webhook_failed)} 次` : ''}`;
+  renderAutoBlock(r);
+  loadGuardAgents().catch(console.error);
   const rows = (r.items || []).map((x) => {
     let acts = '';
     if (isAdmin() && x.status === 'pending') acts = `<button class="btn sm" data-bk="approve" data-id="${x.id}">批准</button> <button class="btn sm" data-bk="reject" data-id="${x.id}">驳回</button>`;
     if (isAdmin() && x.status === 'active') acts = `<button class="btn sm" data-bk="release" data-id="${x.id}">解除</button>`;
-    return `<tr><td class="mono">${ipLink(x.ip)}</td><td>${esc(BLOCK_STATUS[x.status] || x.status)}</td><td class="evidence">${esc(x.reason)}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
-      <td>${esc(x.requested_by)}</td><td>${esc(x.decided_by || '-')}</td><td class="nowrap">${x.status === 'active' ? esc(fmtShort(x.expires)) : '-'}</td><td class="nowrap">${acts}</td></tr>`;
+    const ef = x.effect || {};
+    const effect = x.status !== 'active' ? '<span class="muted">-</span>'
+      : ef.leaked ? `<span class="lv-high" title="封禁生效后仍有 ${num(ef.leaked)} 次请求到达业务：检查执行代理是否在运行、防火墙是否拉取了名单">仍有访问 ${num(ef.leaked)}</span>${ef.blocked ? `<div class="muted">已拦截 ${num(ef.blocked)}</div>` : ''}`
+        : ef.blocked ? `<span class="nt-on">已拦截 ${num(ef.blocked)}</span>` : '<span class="muted">暂无访问</span>';
+    return `<tr><td class="mono">${ipLink(x.ip)}</td><td>${esc(BLOCK_STATUS[x.status] || x.status)}${x.auto ? ' <span class="chip">自动</span>' : ''}</td><td class="evidence">${esc(x.reason)}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
+      <td>${esc(x.requested_by)}</td><td>${esc(x.decided_by || '-')}</td><td class="nowrap">${x.status === 'active' ? esc(fmtShort(x.expires)) : '-'}</td><td class="nowrap">${effect}</td><td class="nowrap">${acts}</td></tr>`;
   }).join('');
-  $('#blockTable').innerHTML = `<thead><tr><th>地址</th><th>状态</th><th>原因</th><th>申请人</th><th>审批人</th><th>到期时间</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="muted">暂无记录</td></tr>'}</tbody>`;
+  $('#blockTable').innerHTML = `<thead><tr><th>地址</th><th>状态</th><th>原因</th><th>申请人</th><th>审批人</th><th>到期时间</th><th>效果</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="muted">暂无记录</td></tr>'}</tbody>`;
 }
 $('#blockTable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-bk]');
@@ -1506,6 +1513,55 @@ $('#blockTable').addEventListener('click', async (e) => {
     await api(`/api/block/${b.dataset.id}/${act}`, 'POST', body);
   } catch (err) { alert(err.message); }
   loadBlockPanel().catch(console.error);
+});
+
+// 自动封禁的设置：管理员可修改模式、时长、每小时上限与触发条件，并一键解除全部自动封禁
+function renderAutoBlock(r) {
+  const a = r.auto || {};
+  const st = r.auto_stats || {};
+  const trig = r.triggers || {};
+  const on = new Set(a.triggers || []);
+  const admin = isAdmin();
+  const stat = a.mode === 'off' ? '' : ` · 最近一小时自动封禁 ${num(st.last_hour)} 条${st.observed ? ` · 24 小时内仅记录 ${num(st.observed)} 个地址` : ''}${st.throttled ? ` · <span class="lv-medium">超过上限只记录 ${num(st.throttled)} 次</span>` : ''}`;
+  $('#blkAuto').innerHTML = `<div class="blk-auto-head"><b>自动封禁</b> <span class="chip ${a.mode === 'enforce' ? 'dq-on' : ''}">${esc(AUTO_MODE[a.mode] || a.mode)}</span><span class="muted">${stat}</span></div>
+    ${admin ? `<div class="blk-auto-form">
+      <span class="seg" id="blkMode">${['off', 'observe', 'enforce'].map((m) => `<button type="button" data-m="${m}" class="${a.mode === m ? 'active' : ''}">${esc(AUTO_MODE[m])}</button>`).join('')}</span>
+      <label>时长 <input id="blkTTL" type="number" min="1" max="720" value="${Math.round((a.ttl || 0) / 3.6e12) || 24}"> 小时</label>
+      <label>每小时上限 <input id="blkMax" type="number" min="1" max="1000" value="${a.max_per_hour || 30}"></label>
+      <span class="blk-trig">${Object.entries(trig).map(([k, v]) => `<label><input type="checkbox" value="${esc(k)}" ${on.has(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</span>
+      <button type="button" class="btn primary" id="blkSave">保存</button>
+      <button type="button" class="btn danger" id="blkReleaseAuto" title="误封或检测异常时使用：立即解除全部生效中的自动封禁">解除全部自动封禁</button>
+      <span class="form-msg" id="blkMsg"></span></div>` : ''}`;
+  if (!admin) return;
+  segInit('#blkMode', () => {});
+  $('#blkSave').onclick = () => ntBusy($('#blkSave'), async () => {
+    const body = { mode: segVal('#blkMode', 'm'), ttl_hours: +$('#blkTTL').value, max_per_hour: +$('#blkMax').value,
+      triggers: $$('#blkAuto .blk-trig input').filter((c) => c.checked).map((c) => c.value) };
+    if (!body.triggers.length) { setMsg('#blkMsg', '至少选择一个触发条件'); return; }
+    if (body.mode === 'enforce' && a.mode !== 'enforce' && !confirm('切换为“执行”后，满足条件的攻击来源会被直接封禁，不再等待审批。建议先用“观察”模式运行一段时间确认没有误封。确定切换？')) return;
+    try { await api('/api/block/auto', 'PUT', body); setMsg('#blkMsg', '已保存', true); loadBlockPanel().catch(console.error); } catch (err) { setMsg('#blkMsg', err.message); }
+  });
+  $('#blkReleaseAuto').onclick = async () => {
+    if (!confirm('立即解除全部生效中的自动封禁？')) return;
+    try { const res = await api('/api/block/release-auto', 'POST'); setMsg('#blkMsg', `已解除 ${res.released} 条`, true); loadBlockPanel().catch(console.error); } catch (err) { setMsg('#blkMsg', err.message); }
+  };
+}
+async function loadGuardAgents() {
+  const r = await api('/api/guard/agents');
+  const now = Date.parse(r.now) || Date.now();
+  const rows = (r.agents || []).map((g) => {
+    const age = (now - Date.parse(g.last)) / 1000;
+    const state = age > 300 ? `<span class="lv-high">失联 ${esc(fmtShort(g.last))}</span>` : g.error ? `<span class="lv-medium" title="${esc(g.error)}">同步出错</span>` : g.list === r.version ? '<span class="nt-on">已同步</span>' : '<span class="lv-medium">名单未更新</span>';
+    return `<tr><td>${esc(g.name)}</td><td class="mono">${esc(g.addr)}</td><td>${esc(g.backends)}</td><td class="num">${num(g.applied)}</td><td>${state}${g.error ? `<div class="muted evidence">${esc(g.error)}</div>` : ''}</td>
+      <td class="nowrap muted">${esc(fmtShort(g.last))}</td><td>${esc(g.version)}</td><td>${isAdmin() ? `<button class="btn sm" data-gd="${esc(g.name)}">删除</button>` : ''}</td></tr>`;
+  }).join('');
+  $('#gdTable').innerHTML = `<thead><tr><th>名称</th><th>地址</th><th>执行方式</th><th class="num">已下发</th><th>状态</th><th>最近同步</th><th>版本</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="muted">还没有执行代理。在被保护的服务器上运行 netsa guard -server 平台地址 -token-file 令牌文件 -backend nft（或 nginx），见文档“联动封禁”。</td></tr>'}</tbody>`;
+}
+$('#gdTable').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-gd]');
+  if (!b || !confirm(`删除执行代理「${b.dataset.gd}」的登记？仍在运行的代理下次同步时会重新出现。`)) return;
+  try { await api('/api/guard/agents/' + encodeURIComponent(b.dataset.gd), 'DELETE'); } catch (err) { alert(err.message); }
+  loadGuardAgents().catch(console.error);
 });
 
 // ---------------- 规则运营与对接状态 ----------------
