@@ -341,10 +341,15 @@ function setNavOpen(on) {
   $('#sideMask').hidden = !on;
   $('#navToggle').setAttribute('aria-expanded', String(on));
 }
-$$('#tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
-  switchTab(b.dataset.tab);
-  setNavOpen(false);
-}));
+$$('#tabs [data-tab]').forEach((b) => {
+  // 收起为图标栏时只剩图标：悬停提示与读屏用页面名称
+  b.title = b.dataset.label;
+  b.setAttribute('aria-label', b.dataset.label);
+  b.addEventListener('click', () => {
+    switchTab(b.dataset.tab);
+    setNavOpen(false);
+  });
+});
 $('#navToggle').addEventListener('click', () => setNavOpen(!document.body.classList.contains('nav-open')));
 $('#sideMask').addEventListener('click', () => setNavOpen(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNavOpen(false); });
