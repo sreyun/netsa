@@ -72,7 +72,7 @@ import (
 
 // version 是构建版本号。默认值用于本地构建；镜像构建通过
 // -ldflags "-X main.version=<tag>" 注入，`netsa version` 与 /api/meta 都会显示注入后的值。
-var version = "1.20.1"
+var version = "1.20.2"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `netsa %s —— 网络安全态势感知与攻击面分析系统
@@ -333,7 +333,7 @@ func build(cfg *config.Config) (*app, error) {
 		return nil, err
 	}
 	var blockFn playbook.BlockFunc
-	if a.block != nil {
+	{
 		a.pipe.BlockSeen = a.block.Seen // 封禁效果确认：生效后来源的请求是否仍然到达业务
 		blockFn = func(ip, reason string, incident uint64, user string) error {
 			_, err := a.block.Request(ip, reason, 0, incident, user)

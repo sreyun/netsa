@@ -360,8 +360,8 @@ rawlog:
   max_size_gb: 0        # 总容量上限，超过时从最早的日期开始清理；0 不限制
   attacks_only: false   # 只留存命中攻击规则的事件（节省空间，但无法回溯正常访问）
 
-# 联动防护（页面“系统配置 → 联动防护”）：审批或自动封禁攻击来源，名单由执行代理 netsa guard 同步到服务器的
-# nftables / nginx，或由防火墙拉取 /api/block/edl。启用后默认只有人工审批，自动封禁在页面上从“观察”开始。
+# 联动防护：请在页面“系统配置 → 联动防护”中启用并设置（立即生效，不需要重启），这里只是第一次启动的默认值。
+# 名单由执行代理 netsa guard 同步到服务器的 nftables / nginx，或由防火墙拉取 /api/block/edl。
 # 说明见 docs/integrations.md「联动封禁」。
 block:
   enabled: false

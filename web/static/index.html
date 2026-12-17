@@ -527,14 +527,17 @@
 
   <!-- 数据源 -->
   <section id="tab-protect" class="tab">
-    <div class="panel" id="protOff" hidden><h3>联动防护未启用</h3>
-      <div class="nt-help">联动防护把检测结果变成拦截：人工审批或自动封禁攻击来源、执行代理把名单同步到服务器的 nftables / nginx、
-        虚拟补丁在 OpenResty 中拦截已知漏洞接口与高危攻击、Suricata 规则下发到流量探针、网站目录文件监控发现 WebShell 落地。</div>
-      <p>启用方法：在配置文件（Docker 部署为 <code>configs/docker.yaml</code>）中加入下面几行，然后重启（<code>docker compose restart netsa</code>）。默认只开启人工审批，自动封禁为关闭，可在本页改为“观察”先看效果。</p>
-      <pre class="mono prot-snippet">block:
-  enabled: true
-  protect: []          # 永不封禁的地址或网段：业务出口、合作方、监控</pre>
-      <p class="muted">虚拟补丁、Suricata 规则与文件监控不依赖这一项，下方可以直接设置；执行代理的安装方法见文档“对接外部系统 → 联动封禁”。</p></div>
+    <div class="panel" id="blkSetPanel" hidden><h3>联动封禁 <small id="blkSetInfo"></small></h3>
+      <div class="nt-help">联动防护把检测结果变成拦截：审批或自动封禁攻击来源，名单由执行代理同步到服务器的 nftables / nginx，或由防火墙拉取
+        <code>/api/block/edl</code>。内网地址、白名单与下方保护名单中的地址永不封禁。设置保存后立即生效，不需要重启；停用后名单立即清空，记录保留。</div>
+      <form id="blkSetForm" class="blk-set">
+        <label class="blk-chk"><input type="checkbox" name="enabled"> 启用联动封禁</label>
+        <label>人工封禁默认时长（小时）<input type="number" name="default_ttl_hours" min="1" step="1"></label>
+        <label>封禁时长上限（小时）<input type="number" name="max_ttl_hours" min="1" step="1"></label>
+        <label class="blk-chk"><input type="checkbox" name="allow_self_approve"> 允许申请人批准自己的申请（只有一位管理员时）</label>
+        <label class="wide">保护名单：永不封禁的地址或网段，每行一个（业务出口、合作方、监控）<textarea name="protect" rows="3" class="mono" placeholder="203.0.113.0/24"></textarea></label>
+        <div class="wide"><button class="btn" type="submit">保存</button> <span id="blkSetMsg" class="form-msg"></span></div>
+      </form></div>
     <div class="panel" id="blockPanel" hidden><h3>联动封禁 <small id="blockInfo"></small></h3>
       <div class="nt-help">分析员提交申请、管理员审批后生效，到期自动解除；高置信度的攻击可以自动封禁（先用“观察”模式确认没有误封）。
         名单由执行代理 <code>netsa guard</code> 同步到服务器的 nftables / nginx，或由防火墙拉取 <code>/api/block/edl</code>。内网地址、保护名单与白名单永不封禁。</div>

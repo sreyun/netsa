@@ -189,7 +189,7 @@ func (s *Server) blockList(w http.ResponseWriter, r *http.Request) {
 		items = []block.Item{}
 	}
 	auto, stats := s.Block.Auto()
-	writeJSON(w, map[string]any{"enabled": s.Block != nil, "items": items, "pending": pending, "active": active, "webhook_failed": s.Block.WebhookFailed(),
+	writeJSON(w, map[string]any{"enabled": s.Block.Enabled(), "settings": s.Block.Settings(), "items": items, "pending": pending, "active": active, "webhook_failed": s.Block.WebhookFailed(),
 		"auto": auto, "auto_stats": stats, "triggers": block.TriggerNames, "leaking": s.Block.Leaking(), "agents": len(s.Guard.List())})
 }
 
@@ -244,7 +244,7 @@ func (s *Server) blockAction(w http.ResponseWriter, r *http.Request) {
 
 // blockEDL 输出生效中的封禁地址（每行一个），供防火墙的外部动态列表定时拉取。用只读 API 令牌访问。
 func (s *Server) blockEDL(w http.ResponseWriter, r *http.Request) {
-	if s.Block == nil {
+	if !s.Block.Enabled() {
 		writeError(w, http.StatusNotFound, block.ErrDisabled.Error())
 		return
 	}

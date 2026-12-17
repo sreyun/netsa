@@ -43,7 +43,7 @@ const (
 
 // 错误。
 var (
-	ErrDisabled = errors.New("联动封禁未启用（配置 block.enabled）")
+	ErrDisabled = errors.New("联动封禁未启用（在“系统配置 → 联动防护”中启用）")
 	ErrNotFound = errors.New("封禁记录不存在")
 	ErrState    = errors.New("当前状态不能执行该操作")
 	ErrSelf     = errors.New("不能批准自己提交的申请，请由另一位管理员审批")
@@ -97,7 +97,8 @@ type event struct {
 // Manager 管理封禁记录。
 type Manager struct {
 	opt     Options
-	protect []netip.Prefix
+	protect atomic.Pointer[[]netip.Prefix] // 保护名单与 detect.whitelist（页面修改后整体替换）
+	enabled atomic.Bool
 	client  *http.Client
 	events  chan event
 	failed  atomic.Int64
@@ -106,6 +107,7 @@ type Manager struct {
 	active atomic.Pointer[map[string]uint64] // 生效中的地址 → 记录编号（热路径无锁查询）
 
 	mu        sync.Mutex
+	settings  Settings
 	items     map[uint64]*Item
 	next      uint64
 	auto      AutoState
@@ -113,24 +115,12 @@ type Manager struct {
 	dirty     bool // 效果统计有变化，等待下一次 Tick 保存
 }
 
-// New 创建封禁管理器并加载记录。未启用时返回 nil（方法对 nil 返回 ErrDisabled 或空结果）。
+// New 创建封禁管理器并加载记录。总是返回管理器：是否启用可以在页面上随时切换，未启用时各方法返回
+// ErrDisabled 或空结果，记录保留。
 func New(opt Options) (*Manager, error) {
-	if !opt.Cfg.Enabled {
-		return nil, nil
-	}
 	m := &Manager{opt: opt, items: map[uint64]*Item{}, client: &http.Client{Timeout: 10 * time.Second}, events: make(chan event, 1000), nowFunc: time.Now}
-	if m.opt.Cfg.DefaultTTL <= 0 {
-		m.opt.Cfg.DefaultTTL = defaultTTL
-	}
-	if m.opt.Cfg.MaxTTL <= 0 {
-		m.opt.Cfg.MaxTTL = defaultMax
-	}
-	for _, s := range append(append([]string(nil), opt.Cfg.Protect...), opt.Whitelist...) {
-		p, err := parsePrefix(s)
-		if err != nil {
-			return nil, fmt.Errorf("block.protect %q: %w", s, err)
-		}
-		m.protect = append(m.protect, p)
+	if err := m.loadSettings(); err != nil {
+		return nil, err
 	}
 	if opt.Path != "" {
 		data, err := os.ReadFile(opt.Path)
@@ -181,7 +171,7 @@ func (m *Manager) check(ip string) (string, error) {
 	if m.opt.IsPrivate != nil && m.opt.IsPrivate(a.String()) {
 		return "", &ProtectedError{"内网地址不能封禁"}
 	}
-	for _, p := range m.protect {
+	for _, p := range *m.protect.Load() {
 		if p.Contains(a) {
 			return "", &ProtectedError{"地址在保护名单中，不能封禁：" + p.String()}
 		}
@@ -257,7 +247,7 @@ func (m *Manager) audit(user, msg string) {
 
 // Request 提交封禁申请。同一地址已有待审批或生效中的记录时直接返回该记录。
 func (m *Manager) Request(ip, reason string, ttl time.Duration, incident uint64, user string) (*Item, error) {
-	if m == nil {
+	if m.off() {
 		return nil, ErrDisabled
 	}
 	addr, err := m.check(ip)
@@ -271,14 +261,14 @@ func (m *Manager) Request(ip, reason string, ttl time.Duration, incident uint64,
 	if len([]rune(reason)) > 500 {
 		return nil, errors.New("封禁原因不能超过 500 个字符")
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if ttl <= 0 {
 		ttl = m.opt.Cfg.DefaultTTL
 	}
 	if ttl > m.opt.Cfg.MaxTTL {
 		ttl = m.opt.Cfg.MaxTTL
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, it := range m.items {
 		if it.IP == addr && (it.Status == StatusPending || it.Status == StatusActive) {
 			cp := *it
@@ -314,7 +304,7 @@ func (m *Manager) pruneLocked() {
 
 // Approve 批准申请：生效并开始计时。批准前重新检查保护名单，配置可能在申请后发生变化。
 func (m *Manager) Approve(id uint64, user string) (*Item, error) {
-	if m == nil {
+	if m.off() {
 		return nil, ErrDisabled
 	}
 	m.mu.Lock()
@@ -442,7 +432,7 @@ func (m *Manager) List(limit int) []Item {
 
 // Active 返回生效中的地址（已到期但后台任务还没处理的不算），供防火墙拉取。
 func (m *Manager) Active() []string {
-	if m == nil {
+	if m.off() {
 		return nil
 	}
 	now := m.nowFunc()

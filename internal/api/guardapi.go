@@ -63,6 +63,28 @@ func (s *Server) guardAgentDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// blockSettingsUpdate 启用或停用联动封禁、修改保护名单与封禁时长（管理员），立即生效，不需要重启。
+func (s *Server) blockSettingsUpdate(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Enabled          bool     `json:"enabled"`
+		Protect          []string `json:"protect"`
+		DefaultTTLHours  float64  `json:"default_ttl_hours"`
+		MaxTTLHours      float64  `json:"max_ttl_hours"`
+		AllowSelfApprove bool     `json:"allow_self_approve"`
+	}
+	if !decodeForm(w, r, &f) {
+		return
+	}
+	st, err := s.Block.SetSettings(block.Settings{Enabled: f.Enabled, Protect: f.Protect, AllowSelfApprove: f.AllowSelfApprove,
+		DefaultTTL: time.Duration(f.DefaultTTLHours * float64(time.Hour)), MaxTTL: time.Duration(f.MaxTTLHours * float64(time.Hour))}, s.user(r))
+	s.audit(r, "修改联动封禁设置", map[bool]string{true: "启用", false: "停用"}[f.Enabled], err)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
 // blockAutoUpdate 修改自动封禁的设置（管理员）。
 func (s *Server) blockAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	var f struct {
@@ -89,7 +111,7 @@ func (s *Server) blockAutoUpdate(w http.ResponseWriter, r *http.Request) {
 
 // blockReleaseAuto 一键解除全部生效中的自动封禁（管理员）：误封或检测异常时使用。
 func (s *Server) blockReleaseAuto(w http.ResponseWriter, r *http.Request) {
-	if s.Block == nil {
+	if !s.Block.Enabled() {
 		writeError(w, http.StatusNotFound, block.ErrDisabled.Error())
 		return
 	}

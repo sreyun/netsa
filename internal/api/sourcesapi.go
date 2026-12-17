@@ -230,8 +230,8 @@ func (s *Server) setupCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ---- 联动防护
-	if s.Block == nil {
-		add("block", "联动防护", "联动封禁", "todo", "还没有启用：在配置文件中加入 block.enabled: true 并重启，才能审批或自动封禁攻击来源（“联动防护”页有说明）", "protect")
+	if !s.Block.Enabled() {
+		add("block", "联动防护", "联动封禁", "todo", "还没有启用：在“联动防护”页打开开关，才能审批或自动封禁攻击来源", "protect")
 	} else {
 		st, _ := s.Block.Auto()
 		detail := "已启用，自动封禁为" + map[string]string{"off": "关闭", "observe": "观察", "enforce": "执行"}[st.Mode]

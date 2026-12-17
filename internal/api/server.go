@@ -96,7 +96,7 @@ type Server struct {
 	Trail     *audit.Trail       // 防篡改审计链
 	OIDC      *sso.OIDC          // 单点登录，未配置时为 nil
 	Rules     *rulemgr.Manager   // 页面维护的规则与规则包
-	Block     *block.Manager     // 联动封禁，未启用时为 nil
+	Block     *block.Manager     // 联动封禁（是否启用见 Block.Enabled，可在页面上切换）
 	Guard     *guard.Registry    // 执行代理（netsa guard）的登记与同步状态
 	Shield    *shield.Store      // 虚拟补丁（netsa shield）的模式设置，为 nil 表示不可用
 	Forward   *forward.Forwarder // SIEM 转发，未配置时为 nil
@@ -234,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/block/edl", s.blockEDL)
 	mux.HandleFunc("POST /api/block/{id}/{action}", s.blockAction)
 	mux.HandleFunc("PUT /api/block/auto", s.blockAutoUpdate)
+	mux.HandleFunc("PUT /api/block/settings", s.blockSettingsUpdate)
 	mux.HandleFunc("POST /api/block/release-auto", s.blockReleaseAuto)
 	mux.HandleFunc("GET /api/guard/sync", s.guardSync)
 	mux.HandleFunc("GET /api/guard/agents", s.guardAgents)
@@ -433,7 +434,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 		"proxies":             s.proxyPeers(),
 		"exposure_reach":      s.Exposure.ReachCheck(), "exposure_unreached": s.Exposure.Unreached(), "exposure_learned": s.Exposure.LearnedCount(), "learn": s.Learn != nil, "ai": s.AI.Status(), "exposure_policies": topPolicies(s.Exposure.Policies(), 5),
 		"require_2fa": s.Cfg.Server.Require2FA, "rawlog": s.RawLog != nil, "assets": s.Assets != nil, "audit": s.Trail != nil,
-		"syslog": s.Cfg.Syslog.Enabled, "suppress": s.Suppress != nil, "authscan_active": s.AuthScan.Active(), "whitelist": s.Whitelist.Len(), "auth": s.Auth != nil, "block": s.Block != nil,
+		"syslog": s.Cfg.Syslog.Enabled, "suppress": s.Suppress != nil, "authscan_active": s.AuthScan.Active(), "whitelist": s.Whitelist.Len(), "auth": s.Auth != nil, "block": s.Block.Enabled(),
 		"aiuse": s.AIUse != nil,
 	})
 }

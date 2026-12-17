@@ -966,4 +966,8 @@ body.map-max-open { overflow: hidden; }
 .blk-auto-form input[type=number] { width: 70px; }
 .blk-trig { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
 
-.prot-snippet { white-space: pre; font-size: 12px; padding: 10px; margin: 8px 0; background: rgba(0, 0, 0, .25); border-radius: 6px; }
+.blk-set { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 16px; margin-top: 10px; }
+.blk-set label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.blk-set label.blk-chk { flex-direction: row; align-items: center; gap: 6px; }
+.blk-set .wide { grid-column: 1 / -1; }
+.blk-set textarea { width: 100%; }

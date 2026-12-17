@@ -188,7 +188,7 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   const { id } = await rec.json();
   await openTab(page, 'protect');
   await expect(page.locator('#blockPanel')).toBeVisible();
-  await expect(page.locator('#protOff')).toBeHidden();
+  await expect(page.locator('#blkSetForm [name=enabled]')).toBeChecked();
   await expect(page.locator('#blkAuto')).toContainText('自动封禁');
   await expect(page.locator('#shPanel')).toBeVisible();
   await expect(page.locator('#shTable tbody tr').first()).toBeVisible();
@@ -203,6 +203,16 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   await page.locator(`[data-bk="release"][data-id="${id}"]`).click();
   await expect(page.locator(`[data-bk="release"][data-id="${id}"]`)).toHaveCount(0);
   expect(await (await page.request.get('/api/block/edl')).text()).toBe('\n');
+  // 在页面上停用、再启用联动封禁：立即生效，不需要重启
+  await page.locator('#blkSetForm [name=enabled]').uncheck();
+  await page.locator('#blkSetForm button[type=submit]').click();
+  await expect(page.locator('#blkSetMsg')).toContainText('已保存');
+  await expect(page.locator('#blockPanel')).toBeHidden();
+  expect((await page.request.get('/api/block/edl')).status()).toBe(404);
+  await page.locator('#blkSetForm [name=enabled]').check();
+  await page.locator('#blkSetForm button[type=submit]').click();
+  await expect(page.locator('#blockPanel')).toBeVisible();
+  expect((await page.request.get('/api/block/edl')).status()).toBe(200);
 });
 
 test('规则运营：添加规则后立即命中；改为影子运行后只统计命中、不产生告警', async ({ page }) => {

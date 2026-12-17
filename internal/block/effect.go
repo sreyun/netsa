@@ -32,7 +32,7 @@ func (m *Manager) rebuildActiveLocked() {
 
 // Blocked 判断地址当前是否在生效中的封禁名单里（无锁）。
 func (m *Manager) Blocked(ip string) bool {
-	if m == nil {
+	if m.off() {
 		return false
 	}
 	p := m.active.Load()
@@ -46,7 +46,7 @@ func (m *Manager) Blocked(ip string) bool {
 // Seen 记录封禁生效后来源的一次访问：reached 表示请求到达了业务（没有被拦住）。
 // 由流水线对每个事件调用：来源不在名单中时只是一次无锁的 map 查询。
 func (m *Manager) Seen(ip string, at time.Time, reached bool) {
-	if m == nil {
+	if m.off() {
 		return
 	}
 	p := m.active.Load()
@@ -79,7 +79,7 @@ func (m *Manager) Seen(ip string, at time.Time, reached bool) {
 
 // Leaking 返回生效中、但仍有访问到达业务的封禁数。
 func (m *Manager) Leaking() int {
-	if m == nil {
+	if m.off() {
 		return 0
 	}
 	m.mu.Lock()
@@ -101,7 +101,7 @@ type ActiveItem struct {
 
 // ActiveItems 返回生效中的封禁与到期时间，按地址排序。
 func (m *Manager) ActiveItems() []ActiveItem {
-	if m == nil {
+	if m.off() {
 		return nil
 	}
 	now := m.nowFunc()

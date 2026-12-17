@@ -1478,12 +1478,43 @@ const _incLoader = loaders.incidents;
 // ---------------- 联动封禁 ----------------
 const BLOCK_STATUS = { pending: '待审批', active: '生效中', rejected: '已驳回', released: '已解除', expired: '已到期', observed: '仅记录' };
 const AUTO_MODE = { off: '关闭', observe: '观察（只记录）', enforce: '执行' };
+// 联动封禁设置：启用开关、保护名单与时长在页面上修改（管理员），立即生效
+function renderBlockSettings(r) {
+  const p = $('#blkSetPanel');
+  p.hidden = !canOperate();
+  if (p.hidden) return;
+  const st = r.settings || {};
+  const f = $('#blkSetForm');
+  f.enabled.checked = !!st.enabled;
+  f.default_ttl_hours.value = Math.round((st.default_ttl || 0) / 3.6e12) || 24;
+  f.max_ttl_hours.value = Math.round((st.max_ttl || 0) / 3.6e12) || 720;
+  f.allow_self_approve.checked = !!st.allow_self_approve;
+  f.protect.value = (st.protect || []).join('\n');
+  for (const el of f.elements) el.disabled = !isAdmin();
+  $('#blkSetInfo').textContent = (st.enabled ? '已启用' : '未启用') + (st.changed_by ? ` · ${st.changed_by} 修改于 ${fmtShort(st.changed)}` : st.from_ui ? '' : ' · 当前为配置文件中的设置');
+}
+$('#blkSetForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { enabled: f.enabled.checked, allow_self_approve: f.allow_self_approve.checked,
+    default_ttl_hours: parseFloat(f.default_ttl_hours.value) || 0, max_ttl_hours: parseFloat(f.max_ttl_hours.value) || 0,
+    protect: f.protect.value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) };
+  try {
+    const st = await api('/api/block/settings', 'PUT', body);
+    meta.block = !!st.enabled;
+    setMsg('#blkSetMsg', '已保存，立即生效', true);
+    loadBlockPanel().catch(console.error);
+  } catch (err) { setMsg('#blkSetMsg', err.message); }
+});
+
 async function loadBlockPanel() {
   const panel = $('#blockPanel');
-  $('#protOff').hidden = !!meta.block;
-  panel.hidden = !(meta.block && canOperate());
-  if (panel.hidden) { loadGuardAgents().catch(() => {}); return; }
+  if (!canOperate()) { panel.hidden = true; $('#blkSetPanel').hidden = true; loadGuardAgents().catch(() => {}); return; }
   const r = await api('/api/block');
+  meta.block = !!r.enabled;
+  renderBlockSettings(r);
+  panel.hidden = !meta.block;
+  if (panel.hidden) { loadGuardAgents().catch(() => {}); return; }
   $('#blockInfo').textContent = `待审批 ${num(r.pending)} · 生效中 ${num(r.active)}${r.leaking ? ` · ${num(r.leaking)} 条仍有访问` : ''}${r.webhook_failed ? ` · Webhook 失败 ${num(r.webhook_failed)} 次` : ''}`;
   renderAutoBlock(r);
   loadGuardAgents().catch(console.error);
