@@ -8,58 +8,65 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.1 13.6 12 15 6.9-1.4 12-7.5 12-15V7z' fill='%2336cfc9'/%3E%3C/svg%3E">
 </head>
 <body>
-<header class="topbar">
+<svg class="sprite" aria-hidden="true" focusable="false"><defs><symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></symbol><symbol id="i-assess" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol><symbol id="i-alerts" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></symbol><symbol id="i-attackers" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol><symbol id="i-campaigns" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol><symbol id="i-chains" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol><symbol id="i-surface" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="i-rawlog" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><circle cx="11" cy="13" r="2.5"/><path d="M13 15l2.5 2.5"/></symbol><symbol id="i-incidents" viewBox="0 0 24 24"><path d="M9 3h6v3H9z"/><path d="M8 4.5H5V21h14V4.5h-3"/><path d="M8 12h8M8 16h5"/></symbol><symbol id="i-protect" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 9l6 6M15 9l-6 6"/></symbol><symbol id="i-tuning" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol><symbol id="i-assets" viewBox="0 0 24 24"><path d="M4 4h16v6H4zM4 14h16v6H4z"/><path d="M8 7h.01M8 17h.01"/></symbol><symbol id="i-aiuse" viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></symbol><symbol id="i-reports" viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-6"/><path d="M3 20h18"/></symbol><symbol id="i-sources" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol><symbol id="i-whitelist" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></symbol><symbol id="i-notify" viewBox="0 0 24 24"><path d="M21 3L3 10.5l7 3 3 7.5z"/><path d="M10 13.5L21 3"/></symbol><symbol id="i-learn" viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol><symbol id="i-setup" viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.2 1.2L7.5 5M4 12l1.2 1.2 2.3-2.2M4 18l1.2 1.2 2.3-2.2"/></symbol><symbol id="i-system" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol></defs></svg>
+<aside class="sidebar" id="sidebar" aria-label="导航">
   <div class="brand">
-    <svg viewBox="0 0 32 32" class="logo"><path d="M16 2 4 7v8c0 7.5 5.1 13.6 12 15 6.9-1.4 12-7.5 12-15V7z"/><path d="M11 16l3.5 3.5L21 13" class="tick"/></svg>
-    <div>
-      <div class="title">网络安全态势感知平台</div>
-      <div class="subtitle">流量分析 · 攻击溯源 · 攻击面管理</div>
-    </div>
+    <svg viewBox="0 0 32 32" class="logo" aria-hidden="true"><path d="M16 2 4 7v8c0 7.5 5.1 13.6 12 15 6.9-1.4 12-7.5 12-15V7z"/><path d="M11 16l3.5 3.5L21 13" class="tick"/></svg>
+    <div class="brand-text"><div class="title">态势感知平台</div><div class="subtitle">流量分析 · 攻击溯源 · 攻击面</div></div>
   </div>
-  <!-- 一级菜单按工作场景分组：悬停分组可直接跳转到其中的页面，进入分组后顶栏下方显示该组的二级菜单 -->
-  <nav class="tabs" id="tabs" aria-label="主菜单">
-    <button data-tab="overview" class="active">态势总览</button>
-    <div class="nav-group" data-group="threat" data-label="威胁分析">
-      <button type="button" class="nav-g" aria-haspopup="true">威胁分析<span class="caret" aria-hidden="true">▾</span></button>
-      <div class="nav-menu" role="menu">
-        <button data-tab="attackers" data-label="攻击溯源" role="menuitem"><b>攻击溯源</b><span>攻击源画像、定位与同源关联</span></button>
-        <button data-tab="campaigns" data-label="攻击活动" role="menuitem"><b>攻击活动</b><span>多个攻击源归并的攻击活动与整体处置</span></button>
-        <button data-tab="chains" data-label="资产攻击链路" role="menuitem"><b>资产攻击链路</b><span>按资产串起侦察、利用、突破、控制与横向</span></button>
-        <button data-tab="alerts" data-label="告警事件" role="menuitem"><b>告警事件</b><span>实时告警与归档告警检索</span></button>
-        <button data-tab="rawlog" data-label="日志检索" role="menuitem" class="need-analyst"><b>日志检索</b><span>原始日志回溯与取证导出</span></button>
-        <button data-tab="surface" data-label="攻击面分析" role="menuitem"><b>攻击面分析</b><span>暴露的服务、入口与风险发现</span></button>
+    <nav class="tabs" id="tabs" aria-label="主菜单">
+      <div class="nav-group" data-group="situation" data-label="态势感知">
+        <div class="nav-gt">态势感知</div>
+        <button data-tab="overview" data-label="态势总览" class="active"><svg class="ni" aria-hidden="true"><use href="#i-overview"/></svg><b>态势总览</b><span class="nd">攻击态势、来源地图、实时告警与高威胁攻击源</span></button>
+        <button data-tab="assess" data-label="安全评估"><svg class="ni" aria-hidden="true"><use href="#i-assess"/></svg><b>安全评估</b><span class="nd">安全评分、失陷研判与处置建议</span></button>
       </div>
-    </div>
-    <button data-tab="incidents">事件处置<span class="tab-badge" id="incBadge" hidden></span></button>
-    <div class="nav-group" data-group="risk" data-label="风险管理">
-      <button type="button" class="nav-g" aria-haspopup="true">风险管理<span class="caret" aria-hidden="true">▾</span></button>
-      <div class="nav-menu" role="menu">
-        <button data-tab="assess" data-label="安全评估" role="menuitem"><b>安全评估</b><span>安全评分、失陷研判与处置建议</span></button>
-        <button data-tab="assets" data-label="资产漏洞" role="menuitem"><b>资产漏洞</b><span>资产台账与漏洞关联</span></button>
-        <button data-tab="aiuse" data-label="AI 使用" role="menuitem" class="need-analyst" id="tabAIUse"><b>AI 使用</b><span>员工使用的 AI 服务、数据上传与疑似 AI 服务发现</span></button>
-        <button data-tab="reports" data-label="报表合规" role="menuitem"><b>报表合规</b><span>周报月报与等保 2.0 合规检查</span></button>
+      <div class="nav-group" data-group="threat" data-label="威胁分析">
+        <div class="nav-gt">威胁分析</div>
+        <button data-tab="alerts" data-label="告警事件"><svg class="ni" aria-hidden="true"><use href="#i-alerts"/></svg><b>告警事件</b><span class="nd">实时告警与归档告警检索</span></button>
+        <button data-tab="attackers" data-label="攻击溯源"><svg class="ni" aria-hidden="true"><use href="#i-attackers"/></svg><b>攻击溯源</b><span class="nd">攻击源画像、定位与同源关联</span></button>
+        <button data-tab="campaigns" data-label="攻击活动"><svg class="ni" aria-hidden="true"><use href="#i-campaigns"/></svg><b>攻击活动</b><span class="nd">多个攻击源归并的攻击活动与整体处置</span></button>
+        <button data-tab="chains" data-label="资产攻击链路"><svg class="ni" aria-hidden="true"><use href="#i-chains"/></svg><b>资产攻击链路</b><span class="nd">按资产串起侦察、利用、突破、控制与横向</span></button>
+        <button data-tab="surface" data-label="攻击面分析"><svg class="ni" aria-hidden="true"><use href="#i-surface"/></svg><b>攻击面分析</b><span class="nd">暴露的服务、入口与风险发现</span></button>
+        <button data-tab="rawlog" data-label="日志检索" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-rawlog"/></svg><b>日志检索</b><span class="nd">原始日志回溯与取证导出</span></button>
       </div>
-    </div>
-    <div class="nav-group" data-group="admin" data-label="系统配置">
-      <button type="button" class="nav-g" aria-haspopup="true">系统配置<span class="caret" aria-hidden="true">▾</span></button>
-      <div class="nav-menu nav-menu-end" role="menu">
-        <button data-tab="setup" data-label="上线检查" role="menuitem" class="need-admin" hidden><b>上线检查 <i class="nav-count" id="setupCount" hidden></i></b><span>账号安全、数据接入、告警推送与数据保存的待办</span></button>
-        <button data-tab="protect" data-label="联动防护" role="menuitem" class="need-analyst"><b>联动防护</b><span>自动封禁、执行代理、虚拟补丁与 Suricata 规则</span></button>
-        <button data-tab="sources" data-label="数据源" role="menuitem"><b>数据源</b><span>日志接入、Syslog 发送端与断流</span></button>
-        <button data-tab="whitelist" data-label="白名单" role="menuitem"><b>白名单</b><span>信任的 IP、网段与地址范围，不做攻击检测、不能封禁</span></button>
-        <button data-tab="notify" data-label="告警推送" role="menuitem"><b>告警推送</b><span>钉钉 / 企业微信 / 飞书机器人</span></button>
-        <button data-tab="learn" data-label="自学习" role="menuitem" class="need-analyst"><b>自学习</b><span>研判反馈学习、平台行为基线与合规自检</span></button>
-        <button data-tab="system" data-label="系统管理" role="menuitem" id="tabSystem" hidden><b>系统管理</b><span>账号、API 令牌与操作审计</span></button>
+      <div class="nav-group" data-group="response" data-label="事件响应">
+        <div class="nav-gt">事件响应</div>
+        <button data-tab="incidents" data-label="事件处置"><svg class="ni" aria-hidden="true"><use href="#i-incidents"/></svg><b>事件处置<span class="tab-badge" id="incBadge" hidden></span></b><span class="nd">待处置的安全事件：指派、研判、封禁与关闭</span></button>
+        <button data-tab="protect" data-label="联动防护" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>联动防护</b><span class="nd">封禁审批与自动封禁、执行代理、虚拟补丁与 Suricata 规则</span></button>
+        <button data-tab="tuning" data-label="检测调优"><svg class="ni" aria-hidden="true"><use href="#i-tuning"/></svg><b>检测调优</b><span class="nd">误报抑制、授权扫描登记与诱饵</span></button>
       </div>
-    </div>
-  </nav>
-  <nav class="subnav" id="subnav" aria-label="二级菜单" hidden></nav>
+      <div class="nav-group" data-group="risk" data-label="资产与合规">
+        <div class="nav-gt">资产与合规</div>
+        <button data-tab="assets" data-label="资产漏洞"><svg class="ni" aria-hidden="true"><use href="#i-assets"/></svg><b>资产漏洞</b><span class="nd">资产台账与漏洞关联</span></button>
+        <button data-tab="aiuse" data-label="AI 使用" class="need-analyst" id="tabAIUse"><svg class="ni" aria-hidden="true"><use href="#i-aiuse"/></svg><b>AI 使用</b><span class="nd">员工使用的 AI 服务、数据上传与疑似 AI 服务发现</span></button>
+        <button data-tab="reports" data-label="报表合规"><svg class="ni" aria-hidden="true"><use href="#i-reports"/></svg><b>报表合规</b><span class="nd">周报月报与等保 2.0 合规检查</span></button>
+      </div>
+      <div class="nav-group" data-group="admin" data-label="平台配置">
+        <div class="nav-gt">平台配置</div>
+        <button data-tab="sources" data-label="数据源"><svg class="ni" aria-hidden="true"><use href="#i-sources"/></svg><b>数据源</b><span class="nd">日志接入、Syslog 发送端与断流</span></button>
+        <button data-tab="whitelist" data-label="白名单"><svg class="ni" aria-hidden="true"><use href="#i-whitelist"/></svg><b>白名单</b><span class="nd">信任的 IP、网段与地址范围，不做攻击检测、不能封禁</span></button>
+        <button data-tab="notify" data-label="告警推送"><svg class="ni" aria-hidden="true"><use href="#i-notify"/></svg><b>告警推送</b><span class="nd">钉钉 / 企业微信 / 飞书机器人，推送与报告设置</span></button>
+        <button data-tab="learn" data-label="自学习" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-learn"/></svg><b>自学习</b><span class="nd">研判反馈学习、平台行为基线与合规自检</span></button>
+        <button data-tab="setup" data-label="上线检查" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-setup"/></svg><b>上线检查 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号安全、数据接入、告警推送与数据保存的待办</span></button>
+        <button data-tab="system" data-label="系统管理" id="tabSystem" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>系统管理</b><span class="nd">账号、API 令牌、规则运营与操作审计</span></button>
+      </div>
+    </nav>
+  <button type="button" class="side-collapse" id="sideCollapse" title="收起导航" aria-label="收起导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+</aside>
+<div class="side-mask" id="sideMask" hidden></div>
+<header class="topbar">
+  <button type="button" class="icon-btn nav-toggle" id="navToggle" aria-label="打开导航" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <div class="page-head" id="pageHead">
+    <div class="ph-crumb" id="phGroup"></div>
+    <h1 class="ph-title" id="phTitle">态势总览</h1>
+    <p class="ph-desc" id="phDesc"></p>
+  </div>
   <div class="status">
     <button type="button" class="gs-btn" id="gsOpen" title="全局搜索：IP、事件编号、资产、站点、规则、攻击类型（Ctrl+K 或 /）" aria-haspopup="dialog"><span class="gs-ico" aria-hidden="true">⌕</span><span class="gs-ph">搜索</span><kbd>Ctrl K</kbd></button>
     <span class="threat" id="threatBadge">威胁等级 --</span>
     <span class="live" id="liveDot" title="实时推送连接状态">● 实时</span>
     <span class="clock" id="clock"></span>
-    <button class="icon-btn" id="fullscreen" title="全屏大屏模式">⛶</button>
+    <button class="icon-btn" id="fullscreen" title="大屏模式（全屏，隐藏导航）" aria-label="大屏模式"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
     <div class="user-menu" id="userMenu" hidden>
       <button class="user-btn" id="userBtn" aria-haspopup="true" aria-expanded="false"><span class="user-ico">●</span><span id="userName"></span><span class="user-role" id="userRole"></span> ▾</button>
       <div class="user-drop" id="userDrop" hidden>
@@ -200,7 +207,7 @@
       <label class="muted"><input type="checkbox" id="alAuto" checked> 自动刷新</label>
     </div>
     <div class="drill-bar" id="alDrill" hidden></div>
-    <div class="panel"><div class="al-summary" id="alSummary"></div><div class="table-wrap"><table class="table" id="alTable"></table></div></div>
+    <div class="panel"><div class="al-summary" id="alSummary"></div><div class="table-wrap"><table class="table" id="alTable"></table></div><div class="pager" id="alPager"></div></div>
     </div>
 
     <!-- 历史告警（PostgreSQL 归档） -->
@@ -298,12 +305,16 @@
       <button type="button" class="btn" data-bulk="clear">取消选择</button>
     </div>
     <div class="panel"><div class="table-wrap"><table class="table" id="incTable"></table></div><div class="pager" id="incPager"></div></div>
+  </section>
+
+  <!-- 检测调优：误报抑制、授权扫描、诱饵 -->
+  <section id="tab-tuning" class="tab">
     <div class="panel"><h3>误报抑制规则 <small id="supCount"></small></h3>
       <div class="nt-help">命中抑制规则的攻击不产生告警、不计入攻击统计与威胁评分，只累计抑制次数；可在告警列表或事件详情中对误报的告警点击“标记误报”生成规则。</div>
       <div class="table-wrap"><table class="table" id="supTable"></table></div></div>
     <div class="panel"><h3>授权扫描登记 <small id="asnCount"></small></h3>
       <div class="nt-help">渗透测试、漏洞扫描、等保测评开始前登记扫描源与起止时间：期间这些来源的流量只记录、不告警，不计入攻击统计、威胁评分与自学习，到期自动恢复检测。
-        期间命中的攻击类型与目标按登记汇总，测试结束后可以核对。永久信任的内部扫描器请加入<a href="#tab=whitelist">系统配置 → 白名单</a>。</div>
+        期间命中的攻击类型与目标按登记汇总，测试结束后可以核对。永久信任的内部扫描器请加入<a href="#tab=whitelist">平台配置 → 白名单</a>。</div>
       <form class="asn-form need-analyst" id="asnForm" autocomplete="off" novalidate>
         <input id="asnIP" placeholder="扫描源地址或网段，如 198.51.100.20 或 198.51.100.0/24" aria-label="扫描源地址或网段">
         <label>开始 <input type="datetime-local" id="asnStart" title="留空表示立即开始"></label>
@@ -494,7 +505,7 @@
     <div class="panel"><h3>全局白名单 <small id="wlCount"></small></h3>
       <ul class="nt-help wl-help">
         <li><b>用途</b>：自有监控、内部漏洞扫描器、合作方接口等长期信任的来源。名单内的来源只统计流量，不告警、不计入威胁评分与自学习，也不能被封禁；添加后立即生效，已有告警保留。</li>
-        <li><b>照常检测</b>：攻击名单内服务器的流量、内网主机的 DNS 查询与失陷迹象。临时的渗透测试请用“事件处置 → 授权扫描登记”（到期自动恢复检测）。</li>
+        <li><b>照常检测</b>：攻击名单内服务器的流量、内网主机的 DNS 查询与失陷迹象。临时的渗透测试请用“事件响应 → 检测调优 → 授权扫描登记”（到期自动恢复检测）。</li>
         <li><b>写法</b>：<code>203.0.113.10</code>、<code>10.0.0.0/8</code>、<code>2001:db8::/32</code>、<code>192.168.1.10-50</code>、<code>172.16.*.*</code>；配置文件 <code>detect.whitelist</code> 中的条目只读。</li>
       </ul>
       <form class="asn-form need-admin" id="wlForm" autocomplete="off" novalidate>
@@ -571,7 +582,7 @@
       <div class="toolbar"><span>默认模式</span><span class="seg" id="shDefault"><button type="button" data-m="observe">观察</button><button type="button" data-m="block">拦截</button></span>
         <select id="shFilter"><option value="">全部规则</option><option value="hit">近 7 天有告警</option><option value="block">拦截</option><option value="observe">观察</option><option value="off">已停用</option><option value="custom">单独设置过</option></select>
         <input id="shSearch" placeholder="搜索名称、编号、产品" aria-label="搜索虚拟补丁"><span class="spacer"></span><span class="form-msg" id="shMsg"></span></div>
-      <div class="table-wrap"><table class="table" id="shTable"></table></div></div>
+      <div class="table-wrap"><table class="table" id="shTable"></table></div><div class="pager" id="shPager"></div></div>
   </section>
 
   <section id="tab-setup" class="tab">
@@ -945,6 +956,7 @@ access_log /var/log/nginx/access.log netsa;</pre>
 </div>
 
 <script src="/vendor/echarts.min.js"></script>
+<script src="ui.js"></script>
 <script src="app.js"></script>
 <script src="ops.js"></script>
 <script src="aiuse.js"></script>

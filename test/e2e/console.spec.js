@@ -75,7 +75,7 @@ async function checkNoInjection(page, where, issues) {
   expect.soft(issues, `${where}: 页面错误`).toEqual([]);
 }
 
-const TABS = ['overview', 'attackers', 'alerts', 'rawlog', 'surface', 'incidents', 'assess', 'assets', 'aiuse', 'reports', 'learn', 'notify', 'system', 'sources', 'protect', 'setup'];
+const TABS = ['overview', 'attackers', 'alerts', 'rawlog', 'surface', 'incidents', 'assess', 'assets', 'aiuse', 'reports', 'learn', 'notify', 'system', 'sources', 'protect', 'setup', 'tuning'];
 
 async function openTab(page, tab) {
   await page.evaluate((t) => { location.hash = `#tab=${t}`; }, tab);
@@ -199,8 +199,13 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   await page.locator(`[data-bk="approve"][data-id="${id}"]`).click();
   await expect(page.locator(`[data-bk="release"][data-id="${id}"]`)).toBeVisible();
   expect(await (await page.request.get('/api/block/edl')).text()).toBe('203.0.113.51\n');
-  page.once('dialog', (d) => d.accept('E2E 解除'));
   await page.locator(`[data-bk="release"][data-id="${id}"]`).click();
+  // 应用内对话框：解除原因必填
+  await page.locator('.ui-dialog button[type=submit]').click();
+  await expect(page.locator('.ui-dialog .form-msg')).toContainText('解除原因');
+  await page.locator('.ui-dialog textarea').fill('E2E 解除');
+  await page.locator('.ui-dialog button[type=submit]').click();
+  await expect(page.locator('.ui-dialog')).toHaveCount(0);
   await expect(page.locator(`[data-bk="release"][data-id="${id}"]`)).toHaveCount(0);
   expect(await (await page.request.get('/api/block/edl')).text()).toBe('\n');
   // 在页面上停用、再启用联动封禁：立即生效，不需要重启
@@ -213,6 +218,37 @@ test('封禁：申请、审批、下发名单、解除', async ({ page }) => {
   await page.locator('#blkSetForm button[type=submit]').click();
   await expect(page.locator('#blockPanel')).toBeVisible();
   expect((await page.request.get('/api/block/edl')).status()).toBe(200);
+});
+
+test('应用内对话框：叠在模态框上时 Esc 只关闭对话框，Tab 焦点留在对话框内；必填与提示', async ({ page }) => {
+  await login(page);
+  await openTab(page, 'notify');
+  await page.click('#ntAdd');
+  await expect(page.locator('#ntModal')).toBeVisible();
+  // 在模态框之上打开确认对话框
+  const res = page.evaluate(() => ui.confirm('确认测试', { title: '叠加对话框' }));
+  await expect(page.locator('.ui-dialog')).toBeVisible();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement.closest('.ui-dialog'))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  expect(await res).toBe(false);
+  await expect(page.locator('.ui-dialog')).toHaveCount(0);
+  await expect(page.locator('#ntModal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#ntModal')).toBeHidden();
+  // 输入对话框：必填校验、回车提交
+  const v = page.evaluate(() => ui.prompt('', '', { title: '必填测试', label: '原因', required: true }));
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.ui-dialog .form-msg')).toContainText('原因');
+  await page.locator('.ui-dialog input').fill('E2E 原因');
+  await page.keyboard.press('Enter');
+  expect(await v).toBe('E2E 原因');
+  // 提示：文字按纯文本显示
+  await page.evaluate(() => ui.toast('<b>纯文本</b>', 'err'));
+  await expect(page.locator('.toast-err').last()).toContainText('<b>纯文本</b>');
+  await expect(page.locator('.toast b')).toHaveCount(0);
 });
 
 test('推送与报告设置：在页面上修改后立即生效', async ({ page }) => {
@@ -236,16 +272,15 @@ test('规则运营：添加规则后立即命中；改为影子运行后只统�
   await login(page);
   await openTab(page, 'system');
   await expect(page.locator('#ruleTable')).toContainText('还没有自定义规则');
-  const answers = ['e2e-rule', 'E2E 规则', 'e2e-unique-marker', 'uri', 'medium', '', ''];
-  const onDialog = (d) => {
-    // 新规则会询问是否先影子运行：这里选“取消”（立即生效），其余对话框依次填写
-    if (d.type() === 'confirm' && d.message().includes('影子运行')) return d.dismiss();
-    return d.accept(answers.shift() ?? '');
-  };
-  page.on('dialog', onDialog);
   await page.click('#ruleAdd');
+  // 规则表单：一个对话框填写全部字段；不勾选“先影子运行”（立即生效）
+  const dlg = page.locator('.ui-dialog');
+  await dlg.locator('[name=id]').fill('e2e-rule');
+  await dlg.locator('[name=name]').fill('E2E 规则');
+  await dlg.locator('[name=pattern]').fill('e2e-unique-marker');
+  await dlg.locator('[name=shadow]').uncheck();
+  await dlg.locator('button[type=submit]').click();
   await expect(page.locator('#ruleTable')).toContainText('e2e-rule');
-  page.off('dialog', onDialog);
   // 按钮文字只看这条规则（“改为影子运行”本身含有“影子运行”，不能用整张表的文字判断状态）
   await expect(page.locator('[data-rule-shadow="e2e-rule"]')).toHaveText('改为影子运行');
   await expect(page.locator('#ruleTable')).toContainText('生效');
@@ -258,9 +293,8 @@ test('规则运营：添加规则后立即命中；改为影子运行后只统�
     return JSON.stringify((await d.json()).rules);
   }, { timeout: 15_000 }).toContain('e2e-rule');
   // 改为影子运行：确认后之后的命中只记在“状态”一列
-  const accept = (d) => d.accept();
-  page.on('dialog', accept);
   await page.locator('[data-rule-shadow="e2e-rule"]').click();
+  await page.locator('.ui-dialog button[type=submit]').click();
   // 等切换真正完成再写日志：表格在保存成功后才重新渲染；接口在与换用新引擎相同的锁内读取规则状态
   await expect(page.locator('[data-rule-shadow="e2e-rule"]')).toHaveText('转为正式');
   await expect(page.locator('#ruleTable')).toContainText('影子运行 ·');
@@ -268,7 +302,6 @@ test('规则运营：添加规则后立即命中；改为影子运行后只统�
     const r = await page.request.get('/api/rules/managed');
     return ((await r.json()).rules || []).find((x) => x.id === 'e2e-rule')?.shadow;
   }, { timeout: 15_000 }).toBe(true);
-  page.off('dialog', accept);
   await sendLogs([logLine('203.0.113.61', 'GET', '/e2e-unique-marker', 404, 100, 'Mozilla/5.0', 'app.test')]);
   await expect.poll(async () => {
     const r = await page.request.get('/api/rules/managed');

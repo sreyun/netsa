@@ -11,14 +11,14 @@ function closeModal(id) {
   if (id === 'tfModal' && tfForced) return; // 强制绑定双因素时不能关闭
   $('#' + id).hidden = true;
 }
-const anyModalOpen = () => [...OPS_MODALS, 'pwModal', 'userModal', 'ntModal'].some((id) => !$('#' + id).hidden);
+const anyModalOpen = () => !!document.querySelector('.ui-mask') || [...OPS_MODALS, 'pwModal', 'userModal', 'ntModal'].some((id) => !$('#' + id).hidden);
 document.addEventListener('click', (e) => {
   const c = e.target.closest('[data-close]');
   if (c) closeModal(c.dataset.close);
 });
 // 捕获阶段处理 Esc：先关闭最上层的运营对话框，不再关闭其下的溯源抽屉
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || document.querySelector('.ui-mask')) return; // 应用内对话框在最上层，由它自己处理
   const id = [...OPS_MODALS].reverse().find((m) => !$('#' + m).hidden);
   if (!id) return;
   e.stopImmediatePropagation();
@@ -149,37 +149,38 @@ $('#incBulk').addEventListener('click', async (e) => {
   if (act === 'ai') {
     try {
       const r = await api('/api/incidents/ai-batch', 'POST', { ids });
-      alert(`已加入研判队列 ${r.queued} 个事件（队列中共 ${r.pending} 个）。后台每分钟最多研判 ${r.per_tick} 个，受每小时调用上限限制，结论写入各事件的处置记录。`);
+      ui.toast(`已加入研判队列 ${r.queued} 个事件（队列中共 ${r.pending} 个）。后台每分钟最多研判 ${r.per_tick} 个，受每小时调用上限限制，结论写入各事件的处置记录`, 'info');
       inc.sel.clear();
-    } catch (err) { alert(err.message); }
+    } catch (err) { ui.toast(err.message, 'err'); }
     loadIncidents().catch(console.error);
     return;
   }
   const body = {};
   if (act === 'assign') {
     const names = (await loadAssignees()).map((a) => a.name);
-    const who = prompt(`指派给（可选：${names.join('、') || '无可指派账号'}；留空取消指派）`, me.user);
-    if (who === null) return;
-    body.assignee = who.trim();
+    const f = await ui.form({ title: `指派 ${ids.length} 个事件`, ok: '指派',
+      fields: [{ name: 'who', label: '负责人', type: 'select', value: names.includes(me.user) ? me.user : (names[0] || ''), options: [['', '（取消指派）'], ...names.map((n) => [n, n])] }] });
+    if (!f) return;
+    body.assignee = f.who;
   } else {
     body.status = act;
     const closing = act !== 'investigating';
-    const note = prompt(closing ? `将 ${ids.length} 个事件标记为“${STATUS[act]}”，请填写处置说明（必填）：` : `开始处置 ${ids.length} 个事件，可填写备注：`, '');
+    const note = await ui.prompt('', '', { title: closing ? `将 ${ids.length} 个事件标记为“${STATUS[act]}”` : `开始处置 ${ids.length} 个事件`,
+      label: closing ? '处置说明' : '备注（可选）', multiline: true, required: closing, ok: closing ? STATUS[act] : '开始处置' });
     if (note === null) return;
-    if (closing && !note.trim()) { alert('关闭事件必须填写处置说明'); return; }
     body.note = note.trim();
     if (act === 'investigating' && !body.assignee) body.assignee = me.user || undefined;
   }
   try {
     await api('/api/incidents/bulk', 'POST', { ...body, ids });
     inc.sel.clear();
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
   loadIncidents().catch(console.error);
 });
 
 async function openIncident(id) {
   let d;
-  try { d = await api('/api/incidents/' + id); } catch (e) { alert(e.message); return; }
+  try { d = await api('/api/incidents/' + id); } catch (e) { ui.toast(e.message, 'err'); return; }
   inc.cur = d;
   if (currentTab !== 'incidents' && !$('#drawer').classList.contains('open')) { /* 从告警列表打开：保持当前页面 */ }
   $('#incTitle').innerHTML = `事件 #${d.id} ${badge(d.severity)} ${statusChip(d.status)}${d.overdue ? ' <b class="lv-critical">已超时</b>' : ''}`;
@@ -241,15 +242,17 @@ $('#incBody').addEventListener('click', (e) => {
 $('#incBody').addEventListener('click', async (e) => {
   if (e.target.id !== 'incBlock') return;
   const d = inc.cur;
-  const reason = prompt(`申请封禁 ${d.key}，请填写原因（审批人会看到）：`, `事件 #${d.id} ${d.title}`);
-  if (reason === null) return;
-  const hours = prompt('封禁时长（小时），到期自动解除：', '24');
-  if (hours === null) return;
+  const f = await ui.form({ title: `申请封禁 ${d.key}`, ok: '提交申请', message: '提交后由管理员审批，批准后同步到执行代理与防火墙，到期自动解除。',
+    fields: [
+      { name: 'reason', label: '封禁原因（审批人会看到）', type: 'textarea', value: `事件 #${d.id} ${d.title}`, required: true, maxlength: 500 },
+      { name: 'hours', label: '封禁时长（小时）', type: 'number', value: '24', min: 1, required: true },
+    ] });
+  if (!f) return;
   try {
-    const it = await api('/api/block', 'POST', { ip: d.key, reason, ttl_hours: parseFloat(hours) || 0, incident_id: d.id });
-    alert(it.status === 'active' ? `${it.ip} 已在封禁中` : `已提交封禁申请 #${it.id}，等待管理员审批`);
+    const it = await api('/api/block', 'POST', { ip: d.key, reason: f.reason.trim(), ttl_hours: parseFloat(f.hours) || 0, incident_id: d.id });
+    ui.toast(it.status === 'active' ? `${it.ip} 已在封禁中` : `已提交封禁申请 #${it.id}，等待管理员审批`);
     loadBlockPanel().catch(console.error);
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
 });
 // AI 研判：结论写入处置记录并在对话框中展示（模型输出按纯文本展示）
 const AI_VERDICT = { attack: ['真实攻击', 'lv-high'], false_positive: ['疑似误报', 'nt-on'], uncertain: ['无法判断', 'muted'] };
@@ -371,8 +374,8 @@ async function loadSuppressions() {
 }
 $('#supTable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-sup]');
-  if (!b || !confirm('确定删除该抑制规则？之后同类命中将重新产生告警。')) return;
-  try { await api('/api/suppressions/' + encodeURIComponent(b.dataset.sup), 'DELETE'); } catch (err) { alert(err.message); }
+  if (!b || !(await ui.confirm('确定删除该抑制规则？之后同类命中将重新产生告警。', { danger: true, ok: '删除' }))) return;
+  try { await api('/api/suppressions/' + encodeURIComponent(b.dataset.sup), 'DELETE'); } catch (err) { ui.toast(err.message, 'err'); }
   loadSuppressions().catch(console.error);
 });
 
@@ -432,8 +435,8 @@ document.addEventListener('click', (e) => {
 });
 $('#wlTable').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-wl-del]');
-  if (!del || !confirm('确定删除该白名单？之后这些来源将重新检测。')) return;
-  try { await api('/api/whitelist/' + encodeURIComponent(del.dataset.wlDel), 'DELETE'); } catch (err) { alert(err.message); }
+  if (!del || !(await ui.confirm('确定删除该白名单？之后这些来源将重新检测。', { danger: true, ok: '删除' }))) return;
+  try { await api('/api/whitelist/' + encodeURIComponent(del.dataset.wlDel), 'DELETE'); } catch (err) { ui.toast(err.message, 'err'); }
   loadWhitelist().catch(console.error);
 });
 
@@ -473,10 +476,10 @@ $('#asnTable').addEventListener('click', async (e) => {
   const end = e.target.closest('[data-asn-end]');
   const del = e.target.closest('[data-asn-del]');
   try {
-    if (end && confirm('确定结束该登记？之后该来源的扫描将重新产生告警。')) await api(`/api/authscans/${encodeURIComponent(end.dataset.asnEnd)}/end`, 'POST', {});
-    else if (del && confirm('确定删除该登记及期间的统计？')) await api('/api/authscans/' + encodeURIComponent(del.dataset.asnDel), 'DELETE');
+    if (end && (await ui.confirm('确定结束该登记？之后该来源的扫描将重新产生告警。', { danger: true, ok: '结束登记' }))) await api(`/api/authscans/${encodeURIComponent(end.dataset.asnEnd)}/end`, 'POST', {});
+    else if (del && (await ui.confirm('确定删除该登记及期间的统计？', { danger: true, ok: '删除' }))) await api('/api/authscans/' + encodeURIComponent(del.dataset.asnDel), 'DELETE');
     else return;
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
   loadAuthScans().catch(console.error);
 });
 
@@ -518,8 +521,8 @@ $('#dcyForm').addEventListener('submit', async (e) => {
 });
 $('#dcyTable').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-dcy-del]');
-  if (!del || !confirm('确定删除该诱饵？之后访问它不再告警。')) return;
-  try { await api('/api/deception/' + encodeURIComponent(del.dataset.dcyDel), 'DELETE'); } catch (err) { alert(err.message); }
+  if (!del || !(await ui.confirm('确定删除该诱饵？之后访问它不再告警。', { danger: true, ok: '删除' }))) return;
+  try { await api('/api/deception/' + encodeURIComponent(del.dataset.dcyDel), 'DELETE'); } catch (err) { ui.toast(err.message, 'err'); }
   loadDeception().catch(console.error);
 });
 
@@ -604,13 +607,13 @@ $('#sndAllow').addEventListener('change', async (e) => {
   let include = false;
   if (on) {
     const unreg = (snd.rep?.senders || []).filter((s) => !s.rule_id && s.parsed > 0).length;
-    if (!confirm('开启后只接收已登记（允许）的发送端的日志，其余来源的数据报被丢弃、连接被断开。确定开启？')) { e.target.checked = false; return; }
-    include = unreg > 0 && confirm(`当前有 ${unreg} 个未登记但正在发送日志的发送端。是否把近 24 小时内活跃的发送端自动登记为允许（分组“自动登记”）？\n选择“取消”则只保留已登记的发送端。`);
-  } else if (!confirm('关闭后将接收任何来源的 syslog 日志（被“阻止”的发送端除外）。确定关闭？')) { e.target.checked = true; return; }
+    if (!(await ui.confirm('开启后只接收已登记（允许）的发送端的日志，其余来源的数据报被丢弃、连接被断开。确定开启？'))) { e.target.checked = false; return; }
+    include = unreg > 0 && (await ui.confirm(`当前有 ${unreg} 个未登记但正在发送日志的发送端。是否把近 24 小时内活跃的发送端自动登记为允许（分组“自动登记”）？`, { title: '登记活跃发送端', ok: '自动登记', cancel: '只保留已登记的' }));
+  } else if (!(await ui.confirm('关闭后将接收任何来源的 syslog 日志（被“阻止”的发送端除外）。确定关闭？', { danger: true, ok: '关闭白名单' }))) { e.target.checked = true; return; }
   try {
     const r = await api('/api/syslog/policy', 'PUT', { allowlist: on, include_active: include });
-    if (r.added) alert(`已自动登记 ${r.added} 个活跃发送端`);
-  } catch (err) { alert(err.message); }
+    if (r.added) ui.toast(`已自动登记 ${r.added} 个活跃发送端`);
+  } catch (err) { ui.toast(err.message, 'err'); }
   loadSenders().catch(console.error);
 });
 function openSender(rule, ip, action) {
@@ -635,8 +638,8 @@ $('#sndAdd').addEventListener('click', () => openSender(null));
   if (!b) return;
   if (b.dataset.snd === 'edit') { openSender(snd.rep.rules.find((x) => x.id === b.dataset.id)); return; }
   if (b.dataset.snd === 'reg') { openSender(null, b.dataset.ip, 'allow'); return; }
-  if (b.dataset.snd === 'block' && confirm(`确定阻止 ${b.dataset.ip}？之后该来源发送的日志将被直接丢弃。`)) {
-    try { await api('/api/syslog/senders', 'POST', { cidr: b.dataset.ip, action: 'block', note: '在发送端列表中阻止' }); } catch (err) { alert(err.message); }
+  if (b.dataset.snd === 'block' && (await ui.confirm(`确定阻止 ${b.dataset.ip}？之后该来源发送的日志将被直接丢弃。`, { danger: true, ok: '阻止' }))) {
+    try { await api('/api/syslog/senders', 'POST', { cidr: b.dataset.ip, action: 'block', note: '在发送端列表中阻止' }); } catch (err) { ui.toast(err.message, 'err'); }
     loadSenders().catch(console.error);
   }
 }));
@@ -654,7 +657,7 @@ $('#sndForm').addEventListener('submit', (e) => {
   });
 });
 $('#sndDel').addEventListener('click', async () => {
-  if (!snd.editing || !confirm('确定删除该登记？开启白名单时，该发送端的日志将被拒绝。')) return;
+  if (!snd.editing || !(await ui.confirm('确定删除该登记？开启白名单时，该发送端的日志将被拒绝。', { danger: true, ok: '删除' }))) return;
   try {
     await api('/api/syslog/senders/' + encodeURIComponent(snd.editing), 'DELETE');
     closeModal('sndModal');
@@ -831,7 +834,7 @@ $('#avTable').addEventListener('change', async (e) => {
   const sel = e.target.closest('select[data-vi]');
   if (!sel) return;
   const v = av.list[+sel.dataset.vi];
-  try { await api('/api/vulns/' + encodeURIComponent(v.id), 'PUT', { status: sel.value }); } catch (err) { alert(err.message); }
+  try { await api('/api/vulns/' + encodeURIComponent(v.id), 'PUT', { status: sel.value }); } catch (err) { ui.toast(err.message, 'err'); }
   loadAssets().catch(console.error);
 });
 $('#avTable').addEventListener('click', (e) => {
@@ -878,7 +881,7 @@ $('#assetForm').addEventListener('submit', (e) => {
   });
 });
 $('#asDel').addEventListener('click', async () => {
-  if (!av.editing || !confirm('确定删除该资产？资产上的漏洞记录保留。')) return;
+  if (!av.editing || !(await ui.confirm('确定删除该资产？资产上的漏洞记录保留。', { danger: true, ok: '删除' }))) return;
   try { await api('/api/assets/' + encodeURIComponent(av.editing), 'DELETE'); closeModal('assetModal'); } catch (err) { setMsg('#asMsg', err.message); return; }
   loadAssets().catch(console.error);
 });
@@ -953,10 +956,10 @@ async function loadReports() {
   if (isAdmin()) loadCompliance().catch(console.error);
 }
 $('#rpOpen').addEventListener('click', () => window.open('/api/reports/periodic?' + new URLSearchParams({ ...rpQuery(), format: 'html' }), '_blank', 'noopener'));
-$('#rpMail').addEventListener('click', () => {
-  if (!confirm('立即生成当前报告并发送给配置的收件人？')) return;
+$('#rpMail').addEventListener('click', async () => {
+  if (!(await ui.confirm('立即生成当前报告并发送给配置的收件人？', { title: '发送报告邮件', ok: '发送' }))) return;
   ntBusy($('#rpMail'), async () => {
-    try { const r = await api('/api/reports/email', 'POST', rpQuery()); alert(`已发送：${r.title}`); } catch (err) { alert('发送失败：' + err.message); }
+    try { const r = await api('/api/reports/email', 'POST', rpQuery()); ui.toast(`已发送：${r.title}`); } catch (err) { ui.toast('发送失败：' + err.message, 'err'); }
   });
 });
 const CP = { pass: ['符合', 'nt-on'], partial: ['部分符合', 'nt-warn'], fail: ['不符合', 'lv-critical'], na: ['不适用', 'muted'] };
@@ -975,7 +978,7 @@ async function loadCompliance(force) {
       <td class="nowrap"><b class="${cls}">${esc(lbl)}</b></td><td>${esc(it.evidence)}${it.advice ? `<div class="cp-adv">整改：${esc(it.advice)}</div>` : ''}</td></tr>`;
   }).join('')}</tbody>`;
 }
-$('#cpRefresh').addEventListener('click', () => ntBusy($('#cpRefresh'), () => loadCompliance(true).catch((e) => alert(e.message))));
+$('#cpRefresh').addEventListener('click', () => ntBusy($('#cpRefresh'), () => loadCompliance(true).catch((e) => ui.toast(e.message, 'err'))));
 $('#cpOpen').addEventListener('click', () => window.open('/api/compliance/mlps?format=html', '_blank', 'noopener'));
 
 // ---------------- 双因素认证 ----------------
@@ -1038,7 +1041,7 @@ $('#tfForm').addEventListener('submit', (e) => {
         me.two_factor = false;
         tfForced = false;
         closeModal('tfModal');
-        alert('已关闭双因素认证');
+        ui.toast('已关闭双因素认证');
         return;
       }
       const r = await api('/api/auth/2fa/enable', 'POST', { code });
@@ -1118,8 +1121,8 @@ $('#tokForm').addEventListener('submit', (e) => {
 });
 $('#tokTable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-tok]');
-  if (!b || !confirm(`确定吊销令牌「${b.dataset.name}」？使用该令牌的系统将立即无法访问。`)) return;
-  try { await api('/api/auth/tokens/' + encodeURIComponent(b.dataset.tok), 'DELETE'); } catch (err) { alert(err.message); }
+  if (!b || !(await ui.confirm(`确定吊销令牌「${b.dataset.name}」？使用该令牌的系统将立即无法访问。`, { danger: true, ok: '吊销' }))) return;
+  try { await api('/api/auth/tokens/' + encodeURIComponent(b.dataset.tok), 'DELETE'); } catch (err) { ui.toast(err.message, 'err'); }
   loadTokens().catch(console.error);
 });
 
@@ -1320,15 +1323,15 @@ async function loadLearn() {
   $('#lnLog').innerHTML = `<thead><tr><th>时间</th><th>类型</th><th>操作人</th><th>说明</th></tr></thead><tbody>${r.changes.map((c) => `<tr><td class="nowrap muted">${esc(fmtShort(c.time))}</td>
       <td class="nowrap">${esc(LN_CHANGE[c.kind] || c.kind)}</td><td class="nowrap">${esc(c.user)}</td><td>${esc(c.detail)}</td></tr>`).join('') || empty(4, '暂无记录')}</tbody>`;
 }
-$('#tab-learn').addEventListener('click', (e) => {
+$('#tab-learn').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-ln]');
   if (!b) return;
   const act = b.dataset.ln;
-  if (act === 'apply' && !confirm('采纳后将创建一条误报抑制规则，之后符合条件的命中不再告警。确定采纳？')) return;
-  if (act === 'pin' && !confirm(`锁定后${(b.dataset.rule || '').startsWith('feed:') ? '该情报源' : '该规则'}不参与自动校准（已下调的立即恢复原等级）。确定锁定？`)) return;
+  if (act === 'apply' && !(await ui.confirm('采纳后将创建一条误报抑制规则，之后符合条件的命中不再告警。确定采纳？'))) return;
+  if (act === 'pin' && !(await ui.confirm(`锁定后${(b.dataset.rule || '').startsWith('feed:') ? '该情报源' : '该规则'}不参与自动校准（已下调的立即恢复原等级）。确定锁定？`))) return;
   const url = b.dataset.id ? `/api/learn/suggestions/${encodeURIComponent(b.dataset.id)}/${act}` : `/api/learn/rules/${encodeURIComponent(b.dataset.rule)}/${act}`;
   ntBusy(b, async () => {
-    try { await api(url, 'POST', {}); } catch (err) { alert(err.message); }
+    try { await api(url, 'POST', {}); } catch (err) { ui.toast(err.message, 'err'); }
     loadLearn().catch(console.error);
   });
 });
@@ -1369,7 +1372,7 @@ $('#lpForm').addEventListener('submit', (e) => {
 // 密钥只提交、不回显：留空表示保持原值；更换模型地址的主机时服务端要求重新填写，防止密钥被发到新地址
 async function openAIForm() {
   let r;
-  try { r = await api('/api/ai/settings'); } catch (err) { alert(err.message); return; }
+  try { r = await api('/api/ai/settings'); } catch (err) { ui.toast(err.message, 'err'); return; }
   const v = r.settings;
   $('#aiEnabled').checked = v.enabled;
   $('#aiBase').value = v.base_url || '';
@@ -1425,8 +1428,8 @@ $('#aiListBtn').addEventListener('click', () => {
 });
 $('#lnAIEdit').addEventListener('click', openAIForm);
 $('#aiClear').addEventListener('change', (e) => { $('#aiKey').disabled = e.target.checked; });
-$('#aiDesens').addEventListener('change', (e) => {
-  if (!e.target.checked && !confirm('关闭脱敏后，内网地址、口令与个人信息将原样发送给模型，只适用于完全在内网部署的模型。确定关闭？')) e.target.checked = true;
+$('#aiDesens').addEventListener('change', async (e) => {
+  if (!e.target.checked && !(await ui.confirm('关闭脱敏后，内网地址、口令与个人信息将原样发送给模型，只适用于完全在内网部署的模型。', { title: '关闭脱敏', ok: '关闭脱敏', danger: true }))) e.target.checked = true;
 });
 $('#aiForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1436,7 +1439,7 @@ $('#aiForm').addEventListener('submit', (e) => {
     try {
       const r = await api('/api/ai/settings', 'PUT', f);
       meta.ai = r.status; // 事件详情中的“AI 研判”按钮随之显示 / 隐藏
-      if (r.warning) alert('配置已生效，但' + r.warning);
+      if (r.warning) ui.toast('配置已生效，但' + r.warning, 'warn');
       closeModal('aiModal');
       loadLearn().catch(console.error);
     } catch (err) { setMsg('#aiMsg', err.message); }
@@ -1460,7 +1463,8 @@ $('#aiTestBtn').addEventListener('click', () => {
 // ---------------- 调度 ----------------
 Object.assign(loaders, {
   learn: () => loadLearn().catch(console.error),
-  incidents: () => Promise.all([loadIncidents(), loadSuppressions(), loadAuthScans(), loadDeception()]).catch(console.error),
+  incidents: () => loadIncidents().catch(console.error),
+  tuning: () => Promise.all([loadSuppressions(), loadAuthScans(), loadDeception()]).catch(console.error),
   whitelist: () => loadWhitelist().catch(console.error),
   assets: () => loadAssets().catch(console.error),
   reports: () => loadReports().catch(console.error),
@@ -1537,13 +1541,16 @@ $('#blockTable').addEventListener('click', async (e) => {
   const act = b.dataset.bk;
   let body = {};
   if (act !== 'approve') {
-    const note = prompt(act === 'reject' ? '驳回原因：' : '解除原因：', '');
+    const ip = b.closest('tr')?.querySelector('.mono')?.textContent || '';
+    const note = await ui.prompt('', '', { title: act === 'reject' ? `驳回封禁申请 ${ip}` : `解除封禁 ${ip}`, label: act === 'reject' ? '驳回原因' : '解除原因',
+      multiline: true, required: true, ok: act === 'reject' ? '驳回' : '解除封禁', danger: act === 'release',
+      help: act === 'release' ? '解除后该地址会从执行代理与防火墙的名单中移除' : '' });
     if (note === null) return;
     body = { note };
   }
   try {
     await api(`/api/block/${b.dataset.id}/${act}`, 'POST', body);
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
   loadBlockPanel().catch(console.error);
 });
 
@@ -1570,11 +1577,11 @@ function renderAutoBlock(r) {
     const body = { mode: segVal('#blkMode', 'm'), ttl_hours: +$('#blkTTL').value, max_per_hour: +$('#blkMax').value,
       triggers: $$('#blkAuto .blk-trig input').filter((c) => c.checked).map((c) => c.value) };
     if (!body.triggers.length) { setMsg('#blkMsg', '至少选择一个触发条件'); return; }
-    if (body.mode === 'enforce' && a.mode !== 'enforce' && !confirm('切换为“执行”后，满足条件的攻击来源会被直接封禁，不再等待审批。建议先用“观察”模式运行一段时间确认没有误封。确定切换？')) return;
+    if (body.mode === 'enforce' && a.mode !== 'enforce' && !(await ui.confirm('切换为“执行”后，满足条件的攻击来源会被直接封禁，不再等待审批。建议先用“观察”模式运行一段时间确认没有误封。确定切换？'))) return;
     try { await api('/api/block/auto', 'PUT', body); setMsg('#blkMsg', '已保存', true); loadBlockPanel().catch(console.error); } catch (err) { setMsg('#blkMsg', err.message); }
   });
   $('#blkReleaseAuto').onclick = async () => {
-    if (!confirm('立即解除全部生效中的自动封禁？')) return;
+    if (!(await ui.confirm('立即解除全部生效中的自动封禁？', { danger: true, ok: '全部解除' }))) return;
     try { const res = await api('/api/block/release-auto', 'POST'); setMsg('#blkMsg', `已解除 ${res.released} 条`, true); loadBlockPanel().catch(console.error); } catch (err) { setMsg('#blkMsg', err.message); }
   };
 }
@@ -1591,8 +1598,8 @@ async function loadGuardAgents() {
 }
 $('#gdTable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-gd]');
-  if (!b || !confirm(`删除执行代理「${b.dataset.gd}」的登记？仍在运行的代理下次同步时会重新出现。`)) return;
-  try { await api('/api/guard/agents/' + encodeURIComponent(b.dataset.gd), 'DELETE'); } catch (err) { alert(err.message); }
+  if (!b || !(await ui.confirm(`删除执行代理「${b.dataset.gd}」的登记？仍在运行的代理下次同步时会重新出现。`, { danger: true, ok: '删除' }))) return;
+  try { await api('/api/guard/agents/' + encodeURIComponent(b.dataset.gd), 'DELETE'); } catch (err) { ui.toast(err.message, 'err'); }
   loadGuardAgents().catch(console.error);
 });
 
@@ -1631,35 +1638,40 @@ async function loadRuleOps() {
   $('#intTable').innerHTML = `<thead><tr><th>对接项</th><th>状态</th><th>详情</th></tr></thead><tbody>${items.join('')}</tbody>`;
 }
 const ruleOps = { rules: [] };
-function promptRule(cur) {
-  const id = prompt('规则 ID（字母、数字、下划线、点、短横线）：', cur?.id || '');
-  if (!id) return null;
-  const name = prompt('规则名称：', cur?.name || '');
-  if (name === null) return null;
-  const pattern = prompt('匹配表达式（RE2 正则）：', cur?.pattern || '');
-  if (!pattern) return null;
-  const target = prompt('匹配范围（uri / path / ua / referer / any）：', cur?.target || 'uri');
-  if (target === null) return null;
-  const severity = prompt('等级（info / low / medium / high / critical）：', cur?.severity || 'medium');
-  if (severity === null) return null;
-  const category = prompt('攻击分类（分类决定等级底线，可留空）：', cur?.category || '');
-  if (category === null) return null;
-  // 新规则默认先影子运行；修改已有规则时保持原来的状态
-  const shadow = cur ? !!cur.shadow : confirm('先影子运行这条规则吗？\n影子运行只统计命中、不产生告警，在“状态”一列查看命中情况，确认效果后再转为正式。\n\n确定：影子运行；取消：立即生效');
-  return { id: id.trim(), name, pattern, target: target.trim(), severity: severity.trim(), category: category.trim(), shadow, methods: cur?.methods, only_failed: cur?.only_failed };
+// 规则编辑：一个表单填写全部字段；新规则默认先影子运行，修改已有规则时保持原来的状态
+async function promptRule(cur) {
+  const f = await ui.form({
+    title: cur ? `修改规则 ${cur.id}` : '添加检测规则', ok: '下一步', wide: true,
+    fields: [
+      { name: 'id', label: '规则 ID', value: cur?.id || '', required: true, mono: true, help: '字母、数字、下划线、点、短横线；同名覆盖',
+        validate: (v) => (/^[\w.-]{1,64}$/.test(v.trim()) ? '' : '规则 ID 只能包含字母、数字、下划线、点、短横线') },
+      { name: 'name', label: '规则名称', value: cur?.name || '', required: true },
+      { name: 'pattern', label: '匹配表达式（RE2 正则）', value: cur?.pattern || '', required: true, mono: true, maxlength: 2000 },
+      { name: 'target', label: '匹配范围', type: 'select', value: cur?.target || 'uri',
+        options: [['uri', 'URI（路径与参数）'], ['path', '路径'], ['ua', 'User-Agent'], ['referer', 'Referer'], ['any', '以上任意']] },
+      { name: 'severity', label: '等级', type: 'select', value: cur?.severity || 'medium',
+        options: [['info', '提示'], ['low', '低危'], ['medium', '中危'], ['high', '高危'], ['critical', '严重']] },
+      { name: 'category', label: '攻击分类', value: cur?.category || '', help: '分类决定等级底线，可留空' },
+      ...(cur ? [] : [{ name: 'shadow', label: '先影子运行：只统计命中、不产生告警，确认效果后再转为正式', type: 'checkbox', value: true }]),
+      { name: 'sample', label: '试运行样本（可留空）', value: '', mono: true, placeholder: '/index.php?id=1', help: '保存前先用一条请求验证是否命中' },
+    ],
+  });
+  if (!f) return null;
+  return { id: f.id.trim(), name: f.name.trim(), pattern: f.pattern, target: f.target, severity: f.severity, category: f.category.trim(),
+    shadow: cur ? !!cur.shadow : f.shadow, methods: cur?.methods, only_failed: cur?.only_failed, sample: f.sample.trim() };
 }
-async function saveRule(rule) {
-  const sample = prompt('输入一条样本先试运行（可留空跳过），例如 /index.php?id=1：', '');
+async function saveRule(r) {
+  const { sample, ...rule } = r;
   if (sample) {
     const t = await api('/api/rules/test', 'POST', { ...rule, sample });
-    if (!confirm(t.matched ? `样本命中：${t.evidence}\n\n确定保存？` : '样本没有命中这条规则，仍要保存吗？')) return;
+    if (!(await ui.confirm(t.matched ? `样本命中：${t.evidence}` : '样本没有命中这条规则，仍要保存吗？', { title: t.matched ? '试运行：命中' : '试运行：未命中', ok: '保存规则' }))) return;
   }
   await api('/api/rules/managed', 'POST', rule);
 }
 $('#ruleAdd').addEventListener('click', async () => {
-  const rule = promptRule(null);
+  const rule = await promptRule(null);
   if (!rule) return;
-  try { await saveRule(rule); loadRuleOps().catch(console.error); } catch (err) { alert(err.message); }
+  try { await saveRule(rule); loadRuleOps().catch(console.error); } catch (err) { ui.toast(err.message, 'err'); }
 });
 $('#ruleTable').addEventListener('click', async (e) => {
   const ed = e.target.closest('[data-rule-edit]');
@@ -1670,25 +1682,25 @@ $('#ruleTable').addEventListener('click', async (e) => {
       const cur = ruleOps.rules.find((x) => x.id === sh.dataset.ruleShadow);
       if (!cur) return;
       const next = !cur.shadow;
-      if (!confirm(next ? `把规则 ${cur.id} 改为影子运行？之后只统计命中，不再产生告警。` : `把规则 ${cur.id} 转为正式？之后的命中会产生告警并计入统计。`)) return;
+      if (!(await ui.confirm(next ? `把规则 ${cur.id} 改为影子运行？之后只统计命中，不再产生告警。` : `把规则 ${cur.id} 转为正式？之后的命中会产生告警并计入统计。`))) return;
       const { source, updated, by, ...rule } = cur;
       await api('/api/rules/managed', 'POST', { ...rule, shadow: next });
     } else if (ed) {
-      const rule = promptRule(ruleOps.rules.find((x) => x.id === ed.dataset.ruleEdit));
+      const rule = await promptRule(ruleOps.rules.find((x) => x.id === ed.dataset.ruleEdit));
       if (rule) await saveRule(rule);
-    } else if (del && confirm(`删除规则 ${del.dataset.ruleDel}？`)) {
+    } else if (del && (await ui.confirm(`删除规则 ${del.dataset.ruleDel}？`, { danger: true, ok: '删除' }))) {
       await api(`/api/rules/managed/${encodeURIComponent(del.dataset.ruleDel)}`, 'DELETE');
     } else return;
     loadRuleOps().catch(console.error);
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
 });
 $('#packTable').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-pack-del]');
-  if (!del || !confirm(`卸载规则包 ${del.dataset.packDel}？其中的规则将不再生效。`)) return;
+  if (!del || !(await ui.confirm(`卸载规则包 ${del.dataset.packDel}？其中的规则将不再生效。`, { danger: true, ok: '卸载' }))) return;
   try {
     await api(`/api/rules/packs/${encodeURIComponent(del.dataset.packDel)}`, 'DELETE');
     loadRuleOps().catch(console.error);
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
 });
 // 从本地文件读取内容：规则包和 Sigma 规则都可能很长，不适合粘贴到输入框
 function pickFile(accept) {
@@ -1705,9 +1717,9 @@ $('#rulePack').addEventListener('click', async () => {
   if (text === null) return;
   try {
     const st = await api('/api/rules/packs', 'POST', JSON.parse(text));
-    alert(`已安装规则包 ${st.name}（序号 ${st.serial}，${st.rules} 条规则）`);
+    ui.toast(`已安装规则包 ${st.name}（序号 ${st.serial}，${st.rules} 条规则）`);
     loadRuleOps().catch(console.error);
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
 });
 $('#ruleSigma').addEventListener('click', async () => {
   const text = await pickFile('.yml,.yaml');
@@ -1715,13 +1727,15 @@ $('#ruleSigma').addEventListener('click', async () => {
   try {
     const pre = await api('/api/rules/sigma', 'POST', { yaml: text, apply: false });
     const skipped = (pre.skipped || []).slice(0, 10).map((s) => `· ${s.title}：${s.reason}`).join('\n');
-    if (!(pre.rules || []).length) { alert(`没有可以转换的规则。\n${skipped}`); return; }
-    if (!confirm(`可以转换 ${pre.rules.length} 条，跳过 ${(pre.skipped || []).length} 条。\n${skipped}\n\n确定导入？`)) return;
-    const shadow = confirm('导入的规则先影子运行吗？影子运行只统计命中、不产生告警，确认效果后再逐条转为正式。\n\n确定：影子运行；取消：立即生效');
+    if (!(pre.rules || []).length) { ui.alert(`没有可以转换的规则。\n${skipped}`, { title: '导入 Sigma 规则' }); return; }
+    const f = await ui.form({ title: '导入 Sigma 规则', ok: '导入', message: `可以转换 ${pre.rules.length} 条，跳过 ${(pre.skipped || []).length} 条。${skipped ? '\n\n' + skipped : ''}`,
+      fields: [{ name: 'shadow', type: 'checkbox', value: true, label: '先影子运行：只统计命中、不产生告警，确认效果后再逐条转为正式' }] });
+    if (!f) return;
+    const shadow = f.shadow;
     const res = await api('/api/rules/sigma', 'POST', { yaml: text, apply: true, shadow });
-    alert(`已导入 ${res.applied} 条规则${shadow ? '（影子运行）' : ''}`);
+    ui.toast(`已导入 ${res.applied} 条规则${shadow ? '（影子运行）' : ''}`);
     loadRuleOps().catch(console.error);
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
 });
 
 loaders.incidents = () => {

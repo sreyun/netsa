@@ -82,7 +82,7 @@ curl -s http://127.0.0.1:8080/healthz          # {"status":"ok",...}，processed
 docker compose logs netsa | grep 初始密码       # 管理员 admin 的初始密码，首次登录后须修改
 ```
 
-登录后打开“系统配置 → 上线检查”，逐项处理初始密码、双因素认证、HTTPS、数据接入、告警推送与备份；“数据源 → 数据质量”会指出解析失败与缺少的日志字段。
+登录后打开“平台配置 → 上线检查”，逐项处理初始密码、双因素认证、HTTPS、数据接入、告警推送与备份；“数据源 → 数据质量”会指出解析失败与缺少的日志字段。
 
 **5. 升级与回滚**：修改 `.env` 中 `NETSA_IMAGE` 的版本号后 `docker compose pull && docker compose up -d`；回滚改回原版本号即可。升级前备份、内网离线安装、从源码构建见[部署指南](docs/deployment.md)。
 

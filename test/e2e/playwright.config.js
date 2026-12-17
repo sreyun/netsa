@@ -5,6 +5,7 @@ const port = process.env.NETSA_E2E_PORT || '18099';
 
 module.exports = defineConfig({
   testDir: '.',
+  testIgnore: ['shots/**'], // 页面截图单独运行（shots/shots.config.js）
   timeout: 60_000,
   workers: 1, // 用例按顺序操作同一个实例
   fullyParallel: false,

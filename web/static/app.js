@@ -62,7 +62,7 @@ function setOffline(on) {
 
 // 对话框：打开时记住原焦点、Tab 键在对话框内循环，关闭后焦点回到打开前的元素
 const focusables = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])';
-const openDialog = () => [...document.querySelectorAll('.modal-mask')].find((m) => !m.hidden)
+const openDialog = () => document.querySelector('.ui-mask') || [...document.querySelectorAll('.modal-mask')].reverse().find((m) => !m.hidden)
   || (document.getElementById('drawer').classList.contains('open') ? document.getElementById('drawer') : null);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return;
@@ -281,60 +281,85 @@ function switchTab(tab) {
   const loading = loaders[tab]?.();
   // 等浏览器完成新标签页的布局后再校正尺寸；只处理可见图表，隐藏的图表保持原尺寸
   requestAnimationFrame(() => requestAnimationFrame(resizeCharts));
+  if (SEC_NAV.has(tab)) Promise.resolve(loading).then(() => setTimeout(() => secNav(tab), 300));
   return Promise.resolve(loading); // 需要在数据加载后定位的调用方（如预填表单后滚动到表单）可以等待
 }
 
-// 导航分组：一级菜单为“态势总览 / 威胁分析 / 事件处置 / 风险管理 / 系统配置”，分组悬停展开下拉可直达；
-// 进入分组后顶栏下方显示该组的二级菜单。点击分组本身回到该组最近访问的页面。
-const navLast = {};
-const navKids = (g) => $$('.nav-menu [data-tab]', g).filter((b) => !b.hidden); // 当前角色可见的页面
+// 区块导航：超过三屏的页面在顶部列出各面板标题，点击滚动到对应面板（面板标题来自页面本身，按纯文本显示）
+const SEC_NAV = new Set(['assess', 'reports', 'learn', 'protect', 'tuning', 'system', 'sources', 'notify']);
+let secSeq = 0;
+function secNav(tab) {
+  const sec = $('#tab-' + tab);
+  if (!sec) return;
+  const panels = $$(':scope > .panel, :scope > .grid-2 > .panel, :scope > .grid-3 > .panel', sec).filter((p) => !p.hidden && $(':scope > h3', p));
+  let nav = $(':scope > .sec-nav', sec);
+  if (panels.length < 3) { if (nav) nav.hidden = true; return; }
+  if (!nav) {
+    nav = document.createElement('nav');
+    nav.className = 'sec-nav';
+    nav.setAttribute('aria-label', '页面区块');
+    sec.prepend(nav);
+    nav.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-sec]');
+      if (b) document.getElementById(b.dataset.sec)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+  nav.hidden = false;
+  nav.replaceChildren(...panels.map((p) => {
+    if (!p.id) p.id = `sec-${tab}-${++secSeq}`;
+    const h = $(':scope > h3', p);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.sec = p.id;
+    b.textContent = (h.firstChild?.nodeType === 3 ? h.firstChild.textContent : h.textContent).trim();
+    return b;
+  }));
+}
+
+// 导航（左侧，按工作场景分组）：当前页高亮，顶栏显示“分组 › 页面”与一句话说明；分组内都无权访问时隐藏分组。
+// 导航可收起为图标栏（记住选择）；手机宽度下为抽屉，选择页面后自动收起。
 function renderNav(tab) {
   let cur = null;
   $$('#tabs .nav-group').forEach((g) => {
-    const kids = navKids(g);
-    g.hidden = kids.length === 0; // 组内页面都无权访问时隐藏整个分组
-    const on = kids.some((b) => b.dataset.tab === tab);
-    g.classList.toggle('active', on);
-    if (on) cur = g;
+    const kids = $$('[data-tab]', g).filter((b) => !b.hidden);
+    g.hidden = kids.length === 0;
+    const b = kids.find((x) => x.dataset.tab === tab);
+    if (b) cur = { g, b };
   });
-  const sub = $('#subnav');
-  const nav = $('#tabs');
-  if (!cur) {
-    sub.hidden = true;
-    revealIn(nav, $(`#tabs > [data-tab="${tab}"]`));
-    return;
-  }
-  navLast[cur.dataset.group] = tab;
-  sub.hidden = false;
-  sub.innerHTML = `<span class="subnav-title">${esc(cur.dataset.label)}</span>` + navKids(cur).map((b) => `<button type="button" data-sub="${esc(b.dataset.tab)}"`
-    + ` class="${b.dataset.tab === tab ? 'active' : ''}"${b.dataset.tab === tab ? ' aria-current="page"' : ''}>${esc(b.dataset.label)}</button>`).join('');
-  revealIn(nav, cur);
-  revealIn(sub, $('.active', sub));
-}
-// revealIn 在可横向滚动的菜单（手机宽度）中把当前项滚动到中间，只滚动菜单本身，不移动页面
-function revealIn(box, el) {
-  if (!el || box.scrollWidth <= box.clientWidth) return;
-  const d = el.getBoundingClientRect().left - box.getBoundingClientRect().left;
-  box.scrollLeft += d - (box.clientWidth - el.offsetWidth) / 2;
-}
-$$('#tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
-  switchTab(b.dataset.tab);
-  const g = b.closest('.nav-group');
-  if (g) { g.classList.add('nav-closed'); b.blur(); } // 选择后收起下拉，鼠标移出后恢复
-}));
-$$('#tabs .nav-group').forEach((g) => {
-  $('.nav-g', g).addEventListener('click', () => {
-    const kids = navKids(g);
-    const last = navLast[g.dataset.group];
-    switchTab(kids.some((b) => b.dataset.tab === last) ? last : kids[0].dataset.tab);
+  $$('#tabs [data-tab]').forEach((b) => {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
-  g.addEventListener('mouseleave', () => g.classList.remove('nav-closed'));
-  g.addEventListener('keydown', (e) => { if (e.key === 'Escape') { g.classList.add('nav-closed'); $('.nav-g', g).focus(); } });
-  g.addEventListener('focusin', (e) => { if (!g.contains(e.relatedTarget)) g.classList.remove('nav-closed'); }); // 键盘重新进入分组时恢复下拉
+  if (!cur) return;
+  $('#phGroup').textContent = cur.g.dataset.label;
+  $('#phTitle').textContent = cur.b.dataset.label;
+  $('#phDesc').textContent = $('.nd', cur.b)?.textContent || '';
+  document.title = cur.b.dataset.label + ' · 网络安全态势感知平台';
+}
+function setNavOpen(on) {
+  document.body.classList.toggle('nav-open', on);
+  $('#sideMask').hidden = !on;
+  $('#navToggle').setAttribute('aria-expanded', String(on));
+}
+$$('#tabs [data-tab]').forEach((b) => {
+  // 收起为图标栏时只剩图标：悬停提示与读屏用页面名称
+  b.title = b.dataset.label;
+  b.setAttribute('aria-label', b.dataset.label);
+  b.addEventListener('click', () => {
+    switchTab(b.dataset.tab);
+    setNavOpen(false);
+  });
 });
-$('#subnav').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-sub]');
-  if (b) switchTab(b.dataset.sub);
+$('#navToggle').addEventListener('click', () => setNavOpen(!document.body.classList.contains('nav-open')));
+$('#sideMask').addEventListener('click', () => setNavOpen(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNavOpen(false); });
+try { if (localStorage.getItem('netsa.nav') === 'mini') { document.body.classList.add('nav-mini'); $('#sideCollapse').title = '展开导航'; } } catch (_) { /* 隐私模式 */ }
+matchMedia('(min-width: 1101px)').addEventListener('change', (e) => { if (e.matches) setNavOpen(false); });
+$('#sideCollapse').addEventListener('click', () => {
+  const mini = document.body.classList.toggle('nav-mini');
+  try { localStorage.setItem('netsa.nav', mini ? 'mini' : ''); } catch (_) { /* 隐私模式 */ }
+  $('#sideCollapse').title = mini ? '展开导航' : '收起导航';
+  setTimeout(resizeCharts, 220);
 });
 
 // ---------------- 下钻 ----------------
@@ -1115,6 +1140,12 @@ document.addEventListener('visibilitychange', syncStream);
 // ---------------- 攻击溯源 ----------------
 let atkOffset = 0;
 const ATK_PAGE = 50;
+// 单元格内的标签最多显示 3 个，其余折叠为“+N”（悬停显示全部），表格行不被标签撑高
+function chipList(items, max = 3) {
+  const list = items || [];
+  const shown = list.slice(0, max).map((x) => `<span class="chip">${esc(x)}</span>`).join('');
+  return shown + (list.length > max ? `<span class="chip more" title="${esc(list.slice(max).join('、'))}">+${list.length - max}</span>` : '');
+}
 async function loadAttackers() {
   const q = new URLSearchParams({ ...drillParams('attackers'), q: $('#atkSearch').value, level: $('#atkLevel').value, sort: $('#atkSort').value, limit: ATK_PAGE, offset: atkOffset });
   const r = await api('/api/attackers?' + q);
@@ -1126,8 +1157,8 @@ async function loadAttackers() {
     <td class="nowrap">${a.asn ? 'AS' + a.asn : '-'}</td>
     <td class="nowrap">${esc(a.net_type || '-')}</td>
     <td class="nowrap">${esc(CONF[a.confidence] || '-')}</td>
-    <td><div class="cell-chips wide">${(a.categories || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div></td>
-    <td><div class="cell-chips">${(a.phases || []).map((p) => `<span class="chip">${esc(PHASE[p] || p)}</span>`).join('')}</div></td>
+    <td><div class="cell-chips wide">${chipList(a.categories)}</div></td>
+    <td><div class="cell-chips">${chipList((a.phases || []).map((p) => PHASE[p] || p))}</div></td>
     <td class="num">${num(a.attacks)}${a.successes ? `<div class="res-success" style="font-size:12px">${a.successes} 次疑似成功</div>` : ''}</td>
     <td class="nowrap muted">${esc(fmtShort(a.last_seen))}</td></tr>`).join('');
   $('#atkTable').innerHTML = `<thead><tr><th>来源 IP</th><th>威胁评分</th><th>等级</th><th>归属地 / 运营商</th><th>ASN</th><th>网络类型</th><th>定位置信度</th><th>攻击类型</th><th>攻击阶段</th><th class="num">攻击次数</th><th>最近活动</th></tr></thead><tbody>${rows || empty(11)}</tbody>`;
@@ -1157,14 +1188,21 @@ async function loadAlerts() {
   const rt = sum.retained || {}, hits = sum.hits || {};
   $('#alSummary').innerHTML = `当前保留告警 <b>${num(sum.retained_total)}</b> 条（严重 ${num(rt.critical || 0)} · 高危 ${num(rt.high || 0)} · 中危 ${num(rt.medium || 0)} · 低危 ${num(rt.low || 0)}），`
     + `攻击命中共 <b>${num(sum.hits_total)}</b> 次（严重 ${num(hits.critical || 0)} · 高危 ${num(hits.high || 0)} · 中危 ${num(hits.medium || 0)}）。`
-    + `<span class="muted">同一 IP 同一规则 ${esc(fmtDur(sum.window))}内最多记录 ${sum.per_rule} 条告警，其余重复命中只累加计数；最多保留最近 ${num(sum.max_alerts)} 条。当前列表最多显示 300 条。</span>`;
+    + `<span class="muted">同一 IP 同一规则 ${esc(fmtDur(sum.window))}内最多记录 ${sum.per_rule} 条告警，其余重复命中只累加计数；最多保留最近 ${num(sum.max_alerts)} 条。当前列表显示最近 300 条，每页 50 条。</span>`;
   // 内容没有变化时不重建表格：每 5 秒重建几百行会造成明显卡顿，也会打断阅读
   const sig = JSON.stringify([list, drillState.alerts, canOperate()]);
   if (sig === alertSig) return;
   alertSig = sig;
   alertRows = list;
+  renderAlertRows();
+}
+// 告警列表每页 50 条（一次渲染几百行会很长、也会卡顿），分页在前端完成
+const alPg = { page: 0 };
+function renderAlertRows() {
+  const list = alertRows;
+  const { from, to } = ui.pager($('#alPager'), alPg, list.length, 50, () => { renderAlertRows(); $('#alTable').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   const ops = canOperate();
-  const rows = list.map((a, i) => `<tr>
+  const rows = list.slice(from, to).map((a, j) => { const i = from + j; return `<tr>
     <td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)}</td>
     <td><b>${esc(a.name)}</b><div class="muted">${esc(a.category)} · ${esc(PHASE[a.phase] || a.phase)}</div></td>
     <td>${ipLink(a.src_ip)}<div class="muted">${esc(a.location || '')}</div></td>
@@ -1172,7 +1210,7 @@ async function loadAlerts() {
     <td>${resTag(a.result, a.proven)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
     <td class="nowrap">${a.incident_id ? `<button type="button" class="btn link" data-al="inc" data-i="${i}" title="打开所属的安全事件">事件 #${a.incident_id}</button>` : ''}
       ${ops ? `<button type="button" class="btn" data-al="fp" data-i="${i}" title="生成误报抑制规则，之后同类命中不再告警">标记误报</button>` : ''}
-      ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`).join('');
+      ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`; }).join('');
   const none = drillState.alerts && meta.archive ? '内存中没有符合条件的告警（只保留最近的告警），可点击上方“在归档库中查询”查看更早的告警' : '暂无符合条件的告警';
   $('#alTable').innerHTML = `<thead><tr><th>时间</th><th>等级</th><th>攻击类型</th><th>来源</th><th>目标</th><th>结果研判</th><th>证据 / 载荷</th><th>处置</th></tr></thead><tbody>${rows || empty(8, none)}</tbody>`;
 }
@@ -1196,8 +1234,8 @@ $('#alTable').addEventListener('click', (e) => {
   else if (b.dataset.al === 'raw') openRawlogAround(a.src_ip, a.time);
 });
 let alDebounce;
-$('#alSearch').addEventListener('input', () => { clearTimeout(alDebounce); alDebounce = setTimeout(loadAlerts, 300); });
-['#alSev', '#alCat', '#alResult', '#alKind'].forEach((s) => $(s).addEventListener('change', loadAlerts));
+$('#alSearch').addEventListener('input', () => { clearTimeout(alDebounce); alDebounce = setTimeout(() => { alPg.page = 0; loadAlerts(); }, 300); });
+['#alSev', '#alCat', '#alResult', '#alKind'].forEach((s) => $(s).addEventListener('change', () => { alPg.page = 0; loadAlerts(); }));
 
 // ---------------- 历史告警（PostgreSQL 归档，可选） ----------------
 let alMode = 'live';
@@ -1386,10 +1424,10 @@ $('#hsSummary').addEventListener('click', (e) => {
   else $('#hsRule').value = c.dataset.hrule;
   loadHistory(true);
 });
-$('#hsExport').addEventListener('click', () => {
+$('#hsExport').addEventListener('click', async () => {
   if (!hsCheck()) return;
   const total = hs.stats?.total ?? 0;
-  if (total > 200000 && !confirm(`符合条件的告警共 ${num(total)} 条，单次最多导出最近的 20 万条。继续导出？`)) return;
+  if (total > 200000 && !(await ui.confirm(`符合条件的告警共 ${num(total)} 条，单次最多导出最近的 20 万条。继续导出？`))) return;
   const a = document.createElement('a');
   a.href = '/api/archive/export?' + hsParams();
   a.download = '';
@@ -2034,7 +2072,7 @@ $('#ntForm').addEventListener('submit', (e) => {
     try {
       const ed = ntState.editing;
       const r = ed ? await api('/api/alert/robots/' + encodeURIComponent(ed.id), 'PUT', f) : await api('/api/alert/robots', 'POST', f);
-      if (r.warning) alert('配置已生效，但' + r.warning);
+      if (r.warning) ui.toast('配置已生效，但' + r.warning, 'warn');
       closeRobotForm();
       loadNotify().catch(console.error);
     } catch (err) { ntMsg(err.message); }
@@ -2067,7 +2105,7 @@ $('#ntTable').addEventListener('click', async (e) => {
       case 'test':
         await ntBusy(b, async () => {
           const res = await api(path + '/test', 'POST');
-          alert(res.ok ? `测试消息已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`);
+          ui.toast(res.ok ? `测试消息已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`, res.ok ? 'ok' : 'err');
         });
         break;
       case 'toggle':
@@ -2076,17 +2114,17 @@ $('#ntTable').addEventListener('click', async (e) => {
       case 'report':
         await ntBusy(b, async () => {
           const res = await api(path + '/report', 'POST');
-          alert(res.ok ? `安全日报已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`);
+          ui.toast(res.ok ? `安全日报已发送到「${r.name}」，请在群中查看。` : `发送到「${r.name}」失败：${res.error}`, res.ok ? 'ok' : 'err');
         });
         break;
       case 'del':
-        if (!confirm(`确定删除机器人「${r.name}」？删除后将不再向该群推送告警。`)) return;
-        { const res = await api(path, 'DELETE'); if (res && res.warning) alert('已删除，但' + res.warning + '，重启后会恢复，请检查数据目录是否可写'); }
+        if (!(await ui.confirm(`确定删除机器人「${r.name}」？删除后将不再向该群推送告警。`, { danger: true, ok: '删除' }))) return;
+        { const res = await api(path, 'DELETE'); if (res && res.warning) await ui.alert('已删除，但' + res.warning + '，重启后会恢复，请检查数据目录是否可写', { title: '删除未能保存' }); }
         break;
       default:
         return;
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
   loadNotify().catch(console.error);
 });
 
@@ -2252,8 +2290,8 @@ $('#userTable').addEventListener('change', async (e) => {
   const name = sel.dataset.name;
   const u = users.find((x) => x.name === name);
   if (!u || sel.value === u.role) return;
-  if (!confirm(`确定将「${name}」设为${ROLE[sel.value]}？该账号需重新登录后生效。`)) { sel.value = u.role; return; }
-  try { await api('/api/auth/users/' + encodeURIComponent(name), 'PUT', { role: sel.value }); } catch (err) { alert(err.message); }
+  if (!(await ui.confirm(`确定将「${name}」设为${ROLE[sel.value]}？该账号需重新登录后生效。`))) { sel.value = u.role; return; }
+  try { await api('/api/auth/users/' + encodeURIComponent(name), 'PUT', { role: sel.value }); } catch (err) { ui.toast(err.message, 'err'); }
   loadSystem().catch(console.error);
 });
 $('#userTable').addEventListener('click', async (e) => {
@@ -2266,15 +2304,15 @@ $('#userTable').addEventListener('click', async (e) => {
   try {
     if (b.dataset.uact === 'reset') { openUserForm('reset', name); return; }
     if (b.dataset.uact === 'reset2fa') {
-      if (!confirm(`确定重置「${name}」的双因素认证？其身份验证器绑定与恢复码将被清除，已登录的会话立即失效。`)) return;
+      if (!(await ui.confirm(`确定重置「${name}」的双因素认证？其身份验证器绑定与恢复码将被清除，已登录的会话立即失效。`, { danger: true, ok: '重置' }))) return;
       await api(path, 'PUT', { reset_2fa: true });
     }
     if (b.dataset.uact === 'del') {
-      if (!confirm(`确定删除账号「${name}」？其已登录的会话将立即失效。`)) return;
+      if (!(await ui.confirm(`确定删除账号「${name}」？其已登录的会话将立即失效。`, { danger: true, ok: '删除' }))) return;
       await api(path, 'DELETE');
       if (name === me.user) { goLogin(); return; }
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { ui.toast(err.message, 'err'); }
   loadSystem().catch(console.error);
 });
 
@@ -2395,7 +2433,7 @@ function chStepHTML(v, i) {
 
 async function openChain(id) {
   let c;
-  try { c = await api('/api/chains/detail?asset=' + encodeURIComponent(id)); } catch (e) { alert(e.message || '没有该资产的攻击记录'); return; }
+  try { c = await api('/api/chains/detail?asset=' + encodeURIComponent(id)); } catch (e) { ui.toast(e.message || '没有该资产的攻击记录', 'err'); return; }
   chainCur = c;
   if (!chainDefs.length) chainDefs = c.stages.map((s) => ({ id: s.id, name: s.name, desc: s.desc }));
   if (miniChart) { miniChart.dispose(); miniChart = null; }
@@ -2444,7 +2482,7 @@ $('#drawerBody').addEventListener('click', (e) => {
     return;
   }
   const asn = e.target.closest('[data-asn-ip]');
-  if (asn) { // 预填授权扫描登记表单（事件处置页），由分析员确认时间窗后提交
+  if (asn) { // 预填授权扫描登记表单（检测调优页），由分析员确认时间窗后提交
     const name = chainCur.name;
     const ip = asn.dataset.asnIp;
     closeDrawer();
@@ -2452,8 +2490,8 @@ $('#drawerBody').addEventListener('click', (e) => {
     $('#asnNote').value = `内部漏洞扫描（资产攻击链路：${name}）`;
     $('#asnMsg').textContent = '已预填扫描源，请确认时间窗与说明后提交';
     $('#asnMsg').className = 'form-msg ok';
-    // 事件列表在表单上方异步加载，加载完再定位，否则表单会被挤出可视区域
-    switchTab('incidents').catch(() => {}).finally(() => {
+    // 表单上方的误报抑制列表异步加载，加载完再定位，否则表单会被挤出可视区域
+    switchTab('tuning').catch(() => {}).finally(() => {
       $('#asnForm').scrollIntoView({ block: 'center' });
       $('#asnEnd').focus({ preventScroll: true });
     });

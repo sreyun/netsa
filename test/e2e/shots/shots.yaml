@@ -1,0 +1,38 @@
+# 页面截图专用（流水线中生成演示日志后启动，截取每个页面供界面评审）。账号只用于测试实例。
+server:
+  listen: "127.0.0.1:18098"
+  username: admin
+  password: "E2e-admin-pass-1"
+home:
+  name: "上海数据中心"
+  lat: 31.23
+  lon: 121.47
+sources:
+  - { name: nginx, type: auto, paths: ["demo-logs/access.log"], from_beginning: true, host: www.example.com }
+  - { name: ufw, type: auto, paths: ["demo-logs/ufw.log"], from_beginning: true }
+  - { name: fortigate, type: auto, paths: ["demo-logs/fortigate.log"], from_beginning: true }
+  - { name: ssh, type: auth, paths: ["demo-logs/auth.log"], from_beginning: true }
+  - { name: dns, type: dns, paths: ["demo-logs/dns.log"], from_beginning: true }
+  - { name: edr, type: edr, paths: ["demo-logs/process.log"], from_beginning: true }
+  - { name: zeek, type: zeek, paths: ["demo-logs/zeek_ssl.log"], from_beginning: true }
+geo:
+  reverse_dns: false
+  online:
+    enabled: false
+detect:
+  rules_file: ../../../../configs/rules.example.yaml
+intel:
+  blocklists:
+    - name: 演示威胁情报
+      path: ../../../../configs/demo-intel.txt
+block:
+  enabled: true
+storage:
+  snapshot: ""
+rawlog:
+  enabled: true
+  dir: state/rawlog
+audit:
+  dir: state/audit
+deception:
+  paths: ["/backup.zip", "/old/*"]
