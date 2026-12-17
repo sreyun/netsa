@@ -5,6 +5,7 @@ set -eu
 NETSA=${1:?用法: shield-test.sh <netsa 程序>}
 T=$(mktemp -d)
 mkdir -p "$T/shield" "$T/logs"
+chmod 755 "$T" "$T/shield"   # OpenResty 的工作进程以 nobody 运行：目录必须对它可读（mktemp 建的目录是 700）
 PORT=18187
 
 echo '== 导出虚拟补丁（默认拦截）'

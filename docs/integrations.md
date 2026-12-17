@@ -192,6 +192,8 @@ access_by_lua_block { require("netsa_shield").access() }
 
 3. 重载一次 OpenResty（`docker exec openresty nginx -s reload`）。之后规则与名单的变化自动生效。
 
+目录与其中的文件必须对 nginx 的工作进程（通常是 nobody 或 www-data）可读，否则错误日志中会出现 `module 'netsa_shield' not found`，规则不会生效（请求照常放行）。
+
 离线环境（没有平台连接）可以直接导出：`netsa guard -export-shield /etc/nginx/netsa -shield-mode observe`。
 
 接口：`GET /api/shield`（规则与模式）、`PUT /api/shield`（默认模式，管理员）、`PUT /api/shield/rules/{id}`（单条规则的模式，空值表示跟随默认，管理员）。
