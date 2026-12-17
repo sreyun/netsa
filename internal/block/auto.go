@@ -30,10 +30,10 @@ const StatusObserved = "observed"
 
 // 自动封禁的触发条件。
 const (
-	TriggerProven    = "proven_success"    // 有第二份证据的攻击成功
-	TriggerDecoy     = "decoy"             // 命中诱饵
+	TriggerProven    = "proven_success"     // 有第二份证据的攻击成功
+	TriggerDecoy     = "decoy"              // 命中诱饵
 	TriggerBrute     = "bruteforce_success" // 暴力破解成功
-	TriggerConfirmed = "confirmed_repeat"  // 已确认的攻击者再次发起高危攻击
+	TriggerConfirmed = "confirmed_repeat"   // 已确认的攻击者再次发起高危攻击
 )
 
 // TriggerNames 是触发条件的说明。
@@ -70,9 +70,9 @@ type AutoState struct {
 
 // AutoStats 是最近一小时的自动封禁统计。
 type AutoStats struct {
-	LastHour  int `json:"last_hour"`  // 最近一小时自动生效的封禁数
-	Throttled int `json:"throttled"`  // 超过每小时上限、只记录未执行的次数（本次启动以来）
-	Observed  int `json:"observed"`   // 观察模式下记录的地址数（最近 24 小时）
+	LastHour  int `json:"last_hour"` // 最近一小时自动生效的封禁数
+	Throttled int `json:"throttled"` // 超过每小时上限、只记录未执行的次数（本次启动以来）
+	Observed  int `json:"observed"`  // 观察模式下记录的地址数（最近 24 小时）
 }
 
 // NormalizeMode 校验模式。
