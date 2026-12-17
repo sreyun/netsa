@@ -32,12 +32,23 @@ const (
 
 func liveStatus(st string) bool { return st == "tailing" || st == "waiting" || st == "listening" }
 
+// DefaultSilence 返回数据源断流告警的默认阈值，0 表示关闭。
+func (m *Manager) DefaultSilence() time.Duration { return time.Duration(m.defSilence.Load()) }
+
+// SetDefaultSilence 修改断流告警的默认阈值（页面修改后立即生效），同时作用于没有单独设置阈值的 syslog 发送端。
+func (m *Manager) SetDefaultSilence(d time.Duration) {
+	m.defSilence.Store(int64(d))
+	if m.Senders != nil {
+		m.Senders.SetDefaultSilence(d)
+	}
+}
+
 // CheckSilence 每分钟调用一次：实时数据源（跟踪中的文件、syslog 监听）超过阈值没有新日志时返回断流通知，恢复后返回恢复通知；
 // 按分组判断：一个配置的数据源通配符匹配到的所有文件（如 {host} 匹配到的每个站点）合并为一组，任一文件有新日志即视为正常，
 // 访问量很小的站点长时间没有日志不会逐个告警。
 // 一分钟内解析失败率超过一半时返回解析异常通知（通常是日志格式被修改，检测随之失效）。默认阈值为 DefaultSilence（0 表示默认关闭）。
 func (m *Manager) CheckSilence(now time.Time) []SourceNotice {
-	def := m.DefaultSilence
+	def := m.DefaultSilence()
 	type agg struct {
 		lines, failed int64
 		silence       time.Duration
@@ -114,7 +125,7 @@ func (m *Manager) CheckSilence(now time.Time) []SourceNotice {
 
 // silenceView 返回分组的断流状态（供状态页展示）。
 func (m *Manager) silenceView(group string, own time.Duration) (string, bool, time.Time) {
-	d := m.DefaultSilence
+	d := m.DefaultSilence()
 	if own >= 0 {
 		d = own
 	}

@@ -18,7 +18,7 @@ func (s *Server) visibility(r *http.Request) store.Visibility {
 		Intel: len(s.Cfg.Intel.Blocklists),
 		HTTPS: s.Cfg.Server.TLSCert != "" || r != nil && (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) ||
 			// 后台任务没有请求：配置的访问地址是 https:// 时，平台位于 HTTPS 反向代理之后（与页面上的判断口径一致）
-			r == nil && strings.HasPrefix(strings.ToLower(s.Cfg.Alert.BaseURL), "https://"),
+			r == nil && strings.HasPrefix(strings.ToLower(s.ops().BaseURL), "https://"),
 		AllowNetworks: len(s.Cfg.Server.AllowNetworks) > 0,
 		Require2FA:    s.Cfg.Server.Require2FA,
 		Decoys:        s.Deception.Count(),

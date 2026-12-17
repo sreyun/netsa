@@ -112,9 +112,8 @@ func (s *Server) sendReport(w http.ResponseWriter, r *http.Request) {
 }
 
 // RunBackground 执行后台任务直到 ctx 结束：每小时记录一次安全评分（启动 2 分钟后先记录一次），
-// 每天在 alert.report_time 向勾选了“接收日报”的机器人推送安全日报。
+// 每天在日报时间（页面“推送与报告设置”或 alert.report_time）向勾选了“接收日报”的机器人推送安全日报。
 func (s *Server) RunBackground(ctx context.Context) {
-	reportAt := strings.TrimSpace(s.Cfg.Alert.ReportTime)
 	lastReport := ""
 	lastScore := time.Time{}
 	first := time.NewTimer(2 * time.Minute)
@@ -145,6 +144,7 @@ func (s *Server) RunBackground(ctx context.Context) {
 				lastScore = time.Now()
 				s.Store.RecordScore(s.Store.Assess(s.visibility(nil)))
 			}
+			reportAt := s.ops().ReportTime // 页面修改后下一分钟生效
 			if reportAt == "" || reportAt == "off" || now.Format("15:04") != reportAt || lastReport == now.Format("2006-01-02") {
 				return
 			}

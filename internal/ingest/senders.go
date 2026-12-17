@@ -219,6 +219,30 @@ type Senders struct {
 	now        func() time.Time
 }
 
+// SetDefaultSilence 修改默认断流阈值，没有单独设置阈值的发送端随之生效。
+func (s *Senders) SetDefaultSilence(d time.Duration) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.defSil == d {
+		return
+	}
+	s.defSil = d
+	// 复制后替换：旧的规则快照可能正在被并发读取
+	for _, list := range [][]*SenderRule{s.cfgRules, s.uiRules} {
+		for i, r := range list {
+			if sil, err := config.ParseSilence(r.Silence, d); err == nil {
+				cp := *r
+				cp.silence = sil
+				list[i] = &cp
+			}
+		}
+	}
+	s.rebuildLocked()
+}
+
 // NewSenders 根据 syslog 配置创建发送端管理器；path 为空时界面登记的发送端只保存在内存中。
 // defSilence 为断流告警的默认阈值（alert.source_silence），0 表示默认关闭。
 func NewSenders(cfg config.SyslogConfig, path string, defSilence time.Duration) (*Senders, error) {
@@ -618,8 +642,8 @@ func (st *senderStat) view(now time.Time) SenderView {
 func (s *Senders) Report() SenderReport {
 	now := s.now()
 	var rep SenderReport
-	rep.RateLimit, rep.Silence = s.rateLimit, silenceText(s.defSil)
 	s.mu.RLock()
+	rep.RateLimit, rep.Silence = s.rateLimit, silenceText(s.defSil)
 	rep.Allowlist, rep.Forced = s.allowlistLocked(), s.forced
 	list := make([]*senderStat, 0, len(s.stats))
 	for _, st := range s.stats {

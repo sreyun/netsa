@@ -189,8 +189,8 @@ func (s *Server) BuildCompliance(req *http.Request) *ComplianceReport {
 	add(L, "8.1.4.3 安全审计 c)", "应对审计记录进行保护，定期备份，避免受到未预期的删除、修改或覆盖等",
 		pick3(trailOK, false), trailText, "保持审计链启用并定期在“系统管理 → 审计”中校验完整性、导出备份")
 	add(L, "8.1.4.3 安全审计 d)", "应对审计进程进行保护，防止未经授权的中断",
-		pick3(s.Ingest.DefaultSilence > 0 && t.Auth > 0, s.Ingest.DefaultSilence > 0),
-		fmt.Sprintf("数据源断流告警：%s；可识别“安全日志被清除”等审计中断行为（需接入 Windows 安全事件）", silenceText(s.Ingest.DefaultSilence)),
+		pick3(s.Ingest.DefaultSilence() > 0 && t.Auth > 0, s.Ingest.DefaultSilence() > 0),
+		fmt.Sprintf("数据源断流告警：%s；可识别“安全日志被清除”等审计中断行为（需接入 Windows 安全事件）", silenceText(s.Ingest.DefaultSilence())),
 		"配置 alert.source_silence 并接入主机安全事件日志")
 	add(L, "8.1.4.4 入侵防范 e)", "应能发现可能存在的已知漏洞，并在经过充分测试评估后，及时修补漏洞",
 		vulnStatus(s), vulnText(s), "定期导入漏洞扫描结果（资产与漏洞 → 导入），修复核心资产上的高危漏洞后标记为已修复")
@@ -205,8 +205,8 @@ func (s *Server) BuildCompliance(req *http.Request) *ComplianceReport {
 	add(L, "8.1.5.4 集中管控 a)", "应划分出特定的管理区域，对分布在网络中的安全设备或安全组件进行管控",
 		pick3(v.AllowNetworks, false), "管理访问来源限制（server.allow_networks）："+onOff(v.AllowNetworks), "配置 server.allow_networks 只允许运维管理网段访问平台")
 	add(L, "8.1.5.4 集中管控 c)", "应对网络链路、安全设备、网络设备和服务器等的运行状况进行集中监测",
-		pick3(s.Ingest.DefaultSilence > 0 && senders > 0 && silentSenders == 0, s.Ingest.DefaultSilence > 0),
-		fmt.Sprintf("数据源断流告警 %s；syslog 发送端 %d 个，当前断流 %d 个；提供 /metrics 监控指标", silenceText(s.Ingest.DefaultSilence), senders, silentSenders),
+		pick3(s.Ingest.DefaultSilence() > 0 && senders > 0 && silentSenders == 0, s.Ingest.DefaultSilence() > 0),
+		fmt.Sprintf("数据源断流告警 %s；syslog 发送端 %d 个，当前断流 %d 个；提供 /metrics 监控指标", silenceText(s.Ingest.DefaultSilence()), senders, silentSenders),
 		"在“数据源 → Syslog 发送端”中登记设备并设置断流阈值，处理断流的设备")
 	add(L, "8.1.5.4 集中管控 d)", "应对分散在各个设备上的审计数据进行收集汇总和集中分析，并保证审计记录的留存时间符合法律法规要求",
 		pick3(len(stats) > 0 && retention, len(stats) > 0), fmt.Sprintf("数据源 %d 个、syslog 发送端 %d 个；%s", len(stats), senders, retentionText),

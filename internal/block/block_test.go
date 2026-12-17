@@ -25,15 +25,19 @@ func newManager(t *testing.T, cfg config.BlockConfig) *Manager {
 }
 
 func TestDisabled(t *testing.T) {
+	// 未启用时也返回管理器（可以在页面上随时启用），各操作返回 ErrDisabled 或空结果
 	m, err := New(Options{})
-	if m != nil || err != nil {
-		t.Fatal("未启用应返回 nil")
+	if m == nil || err != nil || m.Enabled() {
+		t.Fatalf("未启用应返回未启用的管理器: %v", err)
 	}
-	if _, err := m.Request("203.0.113.1", "x", 0, 0, "a"); !errors.Is(err, ErrDisabled) {
-		t.Fatal(err)
-	}
-	if m.Active() != nil || m.List(1) != nil || m.Tick() != 0 {
-		t.Fatal("nil 方法应安全")
+	var nilM *Manager
+	for _, x := range []*Manager{m, nilM} {
+		if _, err := x.Request("203.0.113.1", "x", 0, 0, "a"); !errors.Is(err, ErrDisabled) {
+			t.Fatal(err)
+		}
+		if len(x.Active()) != 0 || len(x.List(1)) != 0 || x.Tick() != 0 || x.Blocked("203.0.113.1") {
+			t.Fatal("未启用时方法应安全")
+		}
 	}
 }
 

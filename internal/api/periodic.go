@@ -329,7 +329,7 @@ func human(n int64) string {
 }
 
 func (s *Server) emailInfo() map[string]any {
-	rc := s.Cfg.Report
+	rc := s.ops()
 	info := map[string]any{"configured": rc.SMTP.Host != "" && rc.SMTP.From != "", "recipients": len(rc.Recipients)}
 	if _, _, ok, _ := config.ParseWeekly(rc.Weekly); ok {
 		info["weekly"] = rc.Weekly
@@ -360,7 +360,7 @@ func (s *Server) periodicReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) smtpConfig() mailer.Config {
-	c := s.Cfg.Report.SMTP
+	c := s.ops().SMTP
 	pw := c.Password
 	if pw == "" {
 		pw = os.Getenv("NETSA_SMTP_PASSWORD")
@@ -371,7 +371,7 @@ func (s *Server) smtpConfig() mailer.Config {
 // SendPeriodReport 生成并通过邮件发送报告，返回报告标题。
 func (s *Server) SendPeriodReport(kind, rng string, to []string) (string, error) {
 	if len(to) == 0 {
-		to = s.Cfg.Report.Recipients
+		to = s.ops().Recipients
 	}
 	rep := s.BuildPeriodReport(kind, rng)
 	var b strings.Builder
@@ -401,16 +401,16 @@ func (s *Server) reportEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	// 配置问题直接说明（此前按发信失败返回 502，看起来像是邮件服务器故障）
 	if !s.smtpConfig().Enabled() {
-		writeError(w, http.StatusBadRequest, "未配置邮件服务器（report.smtp.host / from）")
+		writeError(w, http.StatusBadRequest, "未配置发信服务器：请在“告警推送 → 推送与报告设置”中填写")
 		return
 	}
-	if len(orDefault(f.To, s.Cfg.Report.Recipients)) == 0 {
-		writeError(w, http.StatusBadRequest, "没有收件人：请在 report.recipients 中配置，或在请求中填写 to")
+	if len(orDefault(f.To, s.ops().Recipients)) == 0 {
+		writeError(w, http.StatusBadRequest, "没有收件人：请在“告警推送 → 推送与报告设置”中填写，或在请求中填写 to")
 		return
 	}
 	extendDeadline(w, 2*time.Minute)
 	title, err := s.SendPeriodReport(f.Period, f.Range, f.To)
-	s.audit(r, "发送安全报告邮件", title+" → "+strings.Join(orDefault(f.To, s.Cfg.Report.Recipients), ","), err)
+	s.audit(r, "发送安全报告邮件", title+" → "+strings.Join(orDefault(f.To, s.ops().Recipients), ","), err)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -430,9 +430,9 @@ func sevTotal(t PeriodTotals) int64 {
 	return t.Sev[model.SevMedium] + t.Sev[model.SevHigh] + t.Sev[model.SevCritical]
 }
 
-// scheduleReports 按 report.weekly / report.monthly 定时发送上一自然周 / 月的报告（未配置邮件服务器或收件人时不发送）。
+// scheduleReports 按周报 / 月报发送时间（页面设置或 report.weekly / report.monthly）定时发送上一自然周 / 月的报告（未配置邮件服务器或收件人时不发送）。
 func (s *Server) scheduleReports(now time.Time) {
-	rc := s.Cfg.Report
+	rc := s.ops()
 	if rc.SMTP.Host == "" || len(rc.Recipients) == 0 {
 		return
 	}

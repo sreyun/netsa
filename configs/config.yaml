@@ -307,6 +307,7 @@ exposure:
 # 告警推送（威胁等级提升至高危及以上、疑似攻击成功时推送）
 # 告警推送：钉钉 / 企业微信 / 飞书群机器人，推荐直接在大屏“告警推送”页面添加（可测试、可分别选择推送等级）。
 # 下列配置文件方式适合批量部署或私有化部署的机器人地址。
+# 访问地址、去重窗口、日报时间与断流阈值请在“告警推送 → 推送与报告设置”中修改（立即生效，优先于这里）。
 alert:
   base_url: ""          # 大屏访问地址（如 https://soc.example.com），设置后告警消息附带“查看溯源详情”链接
   dedup_window: 10m     # 同一 IP、同一规则、同一研判结果在该时间内只推送一次
@@ -360,8 +361,8 @@ rawlog:
   max_size_gb: 0        # 总容量上限，超过时从最早的日期开始清理；0 不限制
   attacks_only: false   # 只留存命中攻击规则的事件（节省空间，但无法回溯正常访问）
 
-# 联动防护（页面“系统配置 → 联动防护”）：审批或自动封禁攻击来源，名单由执行代理 netsa guard 同步到服务器的
-# nftables / nginx，或由防火墙拉取 /api/block/edl。启用后默认只有人工审批，自动封禁在页面上从“观察”开始。
+# 联动防护：请在页面“系统配置 → 联动防护”中启用并设置（立即生效，不需要重启），这里只是第一次启动的默认值。
+# 名单由执行代理 netsa guard 同步到服务器的 nftables / nginx，或由防火墙拉取 /api/block/edl。
 # 说明见 docs/integrations.md「联动封禁」。
 block:
   enabled: false
@@ -375,6 +376,7 @@ audit:
   retention_days: 180   # 0 表示永久保留
 
 # 周报 / 月报：在“报表合规”页随时查看与打印（另存为 PDF）；配置发信服务器后按计划自动发送邮件（报告附 HTML 文件）。
+# 收件人与发信服务器请在“告警推送 → 推送与报告设置”中填写（立即生效，优先于这里）。
 report:
   recipients: []        # 例如 [soc@example.com, ciso@example.com]
   weekly: "mon 09:00"   # 每周一 9 点发送上一自然周的周报；off 关闭
@@ -383,7 +385,7 @@ report:
     host: ""            # 例如 smtp.exmail.qq.com
     port: 465
     username: ""
-    password: ""        # 也可通过环境变量 NETSA_SMTP_PASSWORD 提供
+    password: ""        # 建议在页面上填写；旧部署的环境变量 NETSA_SMTP_PASSWORD 仍然有效
     from: ""            # 例如 "netsa <soc@example.com>"
     tls: ""             # ssl / starttls / none；为空时 465 端口为 ssl，其余为 starttls
 

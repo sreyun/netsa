@@ -28,7 +28,7 @@ x-logging: &logging
 services:
   netsa:
     # 默认跟随最新发布版本；生产环境建议在 .env 中固定版本便于回滚，例如
-    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.20.1
+    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.21.0
     # 内网环境改为私有仓库地址；从源码构建的镜像同样通过该变量指定（docs/deployment.md「从源码构建镜像」）
     image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
     container_name: netsa
@@ -59,7 +59,7 @@ services:
       NETSA_ARCHIVE_DSN: ${NETSA_ARCHIVE_DSN:-}
       # 周报月报发信口令；NETSA_AI_API_KEY 仅兼容旧部署，模型密钥请在页面「自学习 → 外部模型」中配置
       NETSA_AI_API_KEY: ${NETSA_AI_API_KEY:-}
-      NETSA_SMTP_PASSWORD: ${NETSA_SMTP_PASSWORD:-}
+      NETSA_SMTP_PASSWORD: ${NETSA_SMTP_PASSWORD:-} # 仅兼容旧部署：发信服务器与口令请在页面「告警推送 → 推送与报告设置」中填写
 
     # ---- 端口：冒号左侧是宿主机端口，可在 .env 中修改；右侧固定为 8080 / 5514，与 configs/docker.yaml 一致。
     #  - 放在 HTTPS 反向代理（nginx、1Panel、宝塔）之后时，建议 NETSA_HTTP_PORT=127.0.0.1:8080，只允许本机代理访问；

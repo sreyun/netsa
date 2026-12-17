@@ -197,8 +197,11 @@ func (m *Manager) SetAuto(mode string, ttl time.Duration, perHour int, triggers 
 	if ttl <= 0 {
 		ttl = defaultAutoTTL
 	}
-	if ttl > m.opt.Cfg.MaxTTL {
-		return AutoState{}, fmt.Errorf("自动封禁时长不能超过 %s（block.max_ttl）", m.opt.Cfg.MaxTTL)
+	m.mu.Lock()
+	maxTTL := m.opt.Cfg.MaxTTL
+	m.mu.Unlock()
+	if ttl > maxTTL {
+		return AutoState{}, fmt.Errorf("自动封禁时长不能超过封禁时长上限 %s", maxTTL)
 	}
 	if perHour <= 0 || perHour > 1000 {
 		return AutoState{}, errors.New("每小时上限应在 1~1000 之间")
@@ -245,7 +248,7 @@ func (m *Manager) autoCountLocked(now time.Time) int {
 // 不能封禁的地址（内网、保护名单、白名单）、已经封禁或已记录的地址、未开启的触发条件都返回 nil。
 // 由流水线的告警回调调用，只做内存操作与一次小文件写入（受每小时上限约束）。
 func (m *Manager) AutoBlock(ip, trigger, reason string, incident uint64) *Item {
-	if m == nil {
+	if m.off() {
 		return nil
 	}
 	m.mu.Lock()

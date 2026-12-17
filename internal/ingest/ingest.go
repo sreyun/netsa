@@ -160,8 +160,8 @@ type Manager struct {
 	AutoTime bool
 	// Senders 管理 syslog 发送端（登记、白名单、限速与画像）；为空时 StartSyslog 创建一个不限制的默认实例
 	Senders *Senders
-	// DefaultSilence 为数据源断流告警的默认阈值（alert.source_silence），0 表示关闭
-	DefaultSilence time.Duration
+	// defSilence 为数据源断流告警的默认阈值（页面设置或 alert.source_silence），0 表示关闭
+	defSilence atomic.Int64
 	// Checkpoints 保存文件数据源的读取断点（checkpoint.go）：重启后从上次读到的位置继续，为空时按原来的规则从末尾开始
 	Checkpoints *Checkpoints
 	// batches 是文件数据源送入处理队列、还没处理完的批次（以第一条事件标识，tracker.go）：读取断点只越过处理完的日志

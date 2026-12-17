@@ -205,3 +205,50 @@ segInit('#shDefault', async (b) => {
   loadShield().catch(console.error);
 });
 loaders.protect = () => Promise.all([loadBlockPanel(), loadShield()]).catch(console.error);
+
+// ---- 推送与报告设置（管理员）：详情链接地址、去重窗口、日报时间、断流阈值、周报 / 月报与发信服务器
+async function loadOpsSettings() {
+  const p = $('#opsPanel');
+  p.hidden = !isAdmin();
+  if (p.hidden) return;
+  const o = await api('/api/settings/ops');
+  const f = $('#opsForm');
+  const sm = o.smtp || {};
+  f.base_url.value = o.base_url || '';
+  f.dedup_window.value = o.dedup_window || '';
+  f.report_time.value = o.report_time || '';
+  f.source_silence.value = o.source_silence || '';
+  f.weekly.value = o.weekly || '';
+  f.monthly.value = o.monthly || '';
+  f.recipients.value = (o.recipients || []).join('\n');
+  f.smtp_host.value = sm.host || '';
+  f.smtp_port.value = sm.port || '';
+  f.smtp_tls.value = sm.tls || '';
+  f.smtp_from.value = sm.from || '';
+  f.smtp_username.value = sm.username || '';
+  f.smtp_password.value = '';
+  f.smtp_password.placeholder = sm.password_set ? '已设置，留空表示不修改' : '未设置';
+  f.clear_password.checked = false;
+  f.smtp_insecure.checked = !!sm.insecure_skip_verify;
+  $('#opsInfo').textContent = o.changed_by ? `${o.changed_by} 修改于 ${fmtShort(o.changed)}` : (o.from_ui ? '' : '当前为配置文件中的设置');
+}
+$('#opsForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    base_url: f.base_url.value.trim(), dedup_window: f.dedup_window.value.trim(), report_time: f.report_time.value.trim(),
+    source_silence: f.source_silence.value.trim(), weekly: f.weekly.value.trim(), monthly: f.monthly.value.trim(),
+    recipients: f.recipients.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean),
+    smtp: { host: f.smtp_host.value.trim(), port: parseInt(f.smtp_port.value, 10) || 0, tls: f.smtp_tls.value, from: f.smtp_from.value.trim(),
+      username: f.smtp_username.value.trim(), password: f.smtp_password.value, insecure_skip_verify: f.smtp_insecure.checked },
+    clear_password: f.clear_password.checked,
+  };
+  try {
+    await api('/api/settings/ops', 'PUT', body);
+    setMsg('#opsMsg', '已保存，立即生效', true);
+    loadOpsSettings().catch(console.error);
+    loadNotify().catch(console.error);
+  } catch (err) { setMsg('#opsMsg', err.message); }
+});
+const _ntLoaderOps = loaders.notify;
+loaders.notify = () => { loadOpsSettings().catch(console.error); return _ntLoaderOps?.(); };
