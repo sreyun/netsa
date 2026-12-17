@@ -171,6 +171,54 @@ systemctl daemon-reload && systemctl enable --now netsa-guard
 
 各代理的同步状态在“事件处置 → 联动封禁 → 执行代理”中查看：已同步、名单未更新、同步出错（附错误）、失联（超过 5 分钟没有同步）。
 
+### 虚拟补丁 netsa shield（OpenResty / nginx）
+
+在 Web 服务器上、请求到达业务之前拦截**已知漏洞接口**（国产 OA、中间件等 261 个签名）与**高危攻击特征**（SQL 注入、命令执行、目录穿越、反序列化等内置的高危 / 严重规则），同时按封禁名单拒绝来源。需要 OpenResty，或编译了 lua-nginx-module 的 nginx（1Panel、宝塔的 OpenResty 都可以）。
+
+- **先观察再拦截**：默认模式是观察：命中只写入 Web 服务器的错误日志（`netsa-shield observe rule=…`），请求照常到达业务，netsa 仍按访问日志检测。“事件处置 → 虚拟补丁”列出每条规则近 7 天的告警、疑似成功与误报，多个来源命中且没有误报的会提示“可以考虑拦截”；逐条切换为拦截（返回 403），或把默认模式改为拦截；
+- **不会拖垮业务**：任何内部错误都放行请求并记录日志；规则与名单从文件读取，每 5 秒检查一次新版本，不需要重载 nginx；
+- **口径**：匹配前把 URI 解码两次并转为小写，路径合并重复的 `/`、去掉 `;参数`，与 netsa 的检测一致。只看请求本身（拦截发生在响应之前），所以只下发不依赖响应结果的规则。
+
+接入步骤（以 1Panel 为例，OpenResty 容器内的 `/usr/local/openresty/nginx/conf` 对应宿主机 `/opt/1panel/apps/openresty/openresty/conf`）：
+
+1. 执行代理加上 shield 执行方式：`-backend nft,shield -shield-dir /opt/1panel/apps/openresty/openresty/conf/netsa`；
+2. 在 OpenResty 的 nginx.conf 的 http 段加入（路径写容器内的路径）：
+
+```nginx
+lua_package_path "/usr/local/openresty/nginx/conf/netsa/?.lua;;";
+init_worker_by_lua_block { require("netsa_shield").init("/usr/local/openresty/nginx/conf/netsa/netsa-shield.json") }
+access_by_lua_block { require("netsa_shield").access() }
+```
+
+3. 重载一次 OpenResty（`docker exec openresty nginx -s reload`）。之后规则与名单的变化自动生效。
+
+离线环境（没有平台连接）可以直接导出：`netsa guard -export-shield /etc/nginx/netsa -shield-mode observe`。
+
+接口：`GET /api/shield`（规则与模式）、`PUT /api/shield`（默认模式，管理员）、`PUT /api/shield/rules/{id}`（单条规则的模式，空值表示跟随默认，管理员）。
+
+### 网络入侵检测（Suricata 规则）
+
+执行代理的 `suricata` 执行方式把同一套虚拟补丁与封禁名单转换为 Suricata 规则（SID 从 9100000 起），写入规则文件并让 Suricata 重新加载：
+
+```bash
+netsa guard -server https://soc.example.com -token-file /etc/netsa-guard/token -backend suricata \
+  -suricata-rules /etc/suricata/rules/netsa.rules -suricata-reload "suricatasc -c reload-rules"
+```
+
+在 suricata.yaml 的 `rule-files` 中加入 `netsa.rules`，探针的 `eve.json` 照常接入 netsa（数据源类型 auto）。观察模式的规则为 `alert`，拦截模式为 `drop`（只在 Suricata 以 IPS 模式运行时生效）。适合放在核心交换机的镜像口，补上只靠防火墙会话日志看不到载荷、看不清横向移动的缺口。离线导出：`netsa guard -export-suricata netsa.rules`。
+
+### 网站目录文件监控
+
+执行代理加上 `-watch /var/www,/opt/site` 后，每分钟扫描网站目录中的脚本文件（`.php`、`.jsp`、`.aspx` 等，`-watch-ext` 可改），新出现或被修改的上报平台：
+
+| 情况 | 告警 |
+|---|---|
+| 新脚本带有常见 WebShell 特征（执行请求参数、eval 解码内容、冰蝎 / 哥斯拉类加密 Shell、Java / .NET 执行系统命令等） | 严重：网站目录出现带 WebShell 特征的脚本 |
+| 新脚本没有已知特征 | 高危：网站目录出现新的脚本文件（请核对是否为正常发布） |
+| 已有脚本被修改 | 中危：网站目录中的脚本被修改 |
+
+第一次扫描只建立基线；基线保存在本机，代理重启后与之比较，不会漏掉停机期间的变化。只读取文件，不修改、不隔离。上报需要**运营分析员**以上权限的令牌（只拉取名单的代理用只读令牌即可）。告警的来源是被保护的服务器本身，不会触发自动封禁。
+
 ### 封禁效果确认
 
 封禁生效两分钟后（留给执行端拉取名单的时间），平台继续看这个来源的日志：Web 请求被拒绝（403 / 444 / 429）、防火墙丢弃计为“已拦截”，请求仍然到达业务（正常响应、防火墙放行、登录尝试）计为“仍有访问”。封禁列表的“效果”一列显示这两个数；仍有访问通常是执行代理没有运行、防火墙没有拉取名单，或者流量绕过了执行端（另一个入口、CDN 回源），需要检查。
