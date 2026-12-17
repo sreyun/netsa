@@ -228,6 +228,7 @@ test('应用内对话框：叠在模态框上时 Esc 只关闭对话框，Tab �
   // 在模态框之上打开确认对话框
   const res = page.evaluate(() => ui.confirm('确认测试', { title: '叠加对话框' }));
   await expect(page.locator('.ui-dialog')).toBeVisible();
+  await expect(page.locator('.ui-dialog button[type=submit]')).toBeFocused();
   for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => !!document.activeElement.closest('.ui-dialog'))).toBe(true);
@@ -240,6 +241,8 @@ test('应用内对话框：叠在模态框上时 Esc 只关闭对话框，Tab �
   await expect(page.locator('#ntModal')).toBeHidden();
   // 输入对话框：必填校验、回车提交
   const v = page.evaluate(() => ui.prompt('', '', { title: '必填测试', label: '原因', required: true }));
+  // 等对话框渲染并聚焦后再按键（evaluate 要等对话框关闭才返回，不能 await）
+  await expect(page.locator('.ui-dialog input')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('.ui-dialog .form-msg')).toContainText('原因');
   await page.locator('.ui-dialog input').fill('E2E 原因');
