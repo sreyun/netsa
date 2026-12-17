@@ -33,6 +33,7 @@ import (
 	"netsa/internal/exposure"
 	"netsa/internal/forward"
 	"netsa/internal/geo"
+	"netsa/internal/guard"
 	"netsa/internal/ingest"
 	"netsa/internal/intel"
 	"netsa/internal/learn"
@@ -41,6 +42,7 @@ import (
 	"netsa/internal/playbook"
 	"netsa/internal/rawlog"
 	"netsa/internal/rulemgr"
+	"netsa/internal/shield"
 	"netsa/internal/srcui"
 	"netsa/internal/sso"
 	"netsa/internal/store"
@@ -95,6 +97,8 @@ type Server struct {
 	OIDC      *sso.OIDC          // 单点登录，未配置时为 nil
 	Rules     *rulemgr.Manager   // 页面维护的规则与规则包
 	Block     *block.Manager     // 联动封禁，未启用时为 nil
+	Guard     *guard.Registry    // 执行代理（netsa guard）的登记与同步状态
+	Shield    *shield.Store      // 虚拟补丁（netsa shield）的模式设置，为 nil 表示不可用
 	Forward   *forward.Forwarder // SIEM 转发，未配置时为 nil
 	Playbooks *playbook.Engine   // 处置剧本，未配置时为 nil
 	Intel     *intel.DB          // 情报库
@@ -229,6 +233,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/block", s.blockRequest)
 	mux.HandleFunc("GET /api/block/edl", s.blockEDL)
 	mux.HandleFunc("POST /api/block/{id}/{action}", s.blockAction)
+	mux.HandleFunc("PUT /api/block/auto", s.blockAutoUpdate)
+	mux.HandleFunc("POST /api/block/release-auto", s.blockReleaseAuto)
+	mux.HandleFunc("GET /api/guard/sync", s.guardSync)
+	mux.HandleFunc("GET /api/guard/agents", s.guardAgents)
+	mux.HandleFunc("DELETE /api/guard/agents/{name}", s.guardAgentDelete)
+	mux.HandleFunc("POST /api/guard/events", s.guardEvents)
+	mux.HandleFunc("GET /api/shield", s.shieldRules)
+	mux.HandleFunc("PUT /api/shield", s.shieldDefault)
+	mux.HandleFunc("PUT /api/shield/rules/{id}", s.shieldRuleMode)
 	mux.HandleFunc("GET /api/integrations", s.integrations)
 	mux.HandleFunc("GET /api/admin/backup", s.adminBackup)
 	mux.HandleFunc("POST /api/incidents/bulk", s.incidentUpdate)

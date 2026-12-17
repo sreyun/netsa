@@ -28,11 +28,16 @@ func (f robotForm) robot() alert.Robot {
 }
 
 func decodeForm(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeFormMax(w, r, v, 16<<10)
+}
+
+// decodeFormMax 与 decodeForm 相同，请求体上限为 limit 字节（批量上报使用）。
+func decodeFormMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "请求体必须为 JSON")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误")

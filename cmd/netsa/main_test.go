@@ -9,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"netsa/internal/block"
 	"netsa/internal/config"
+	"netsa/internal/deception"
+	"netsa/internal/model"
 	"netsa/internal/rulemgr"
 )
 
@@ -157,5 +160,27 @@ func TestBuildWithIntegrations(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "rules-managed.json"), []byte("{bad"), 0o600)
 	if _, err := build(cfg); err == nil {
 		t.Fatal("规则文件损坏应报错")
+	}
+}
+
+// 自动封禁的触发条件：诱饵、暴力破解成功、有证据的成功、已确认的攻击者再次高危攻击；已撤销的告警不触发。
+func TestAutoBlockTrigger(t *testing.T) {
+	cases := []struct {
+		al   model.Alert
+		want string
+	}{
+		{model.Alert{SrcIP: "203.0.113.1", Category: deception.Category, Name: "诱饵"}, block.TriggerDecoy},
+		{model.Alert{SrcIP: "203.0.113.1", RuleID: "auth-brute-ok"}, block.TriggerBrute},
+		{model.Alert{SrcIP: "203.0.113.1", Proven: true, Result: model.ResultSuccess, Severity: model.SevCritical}, block.TriggerProven},
+		{model.Alert{SrcIP: "203.0.113.1", Proven: true, Result: model.ResultSuccess, Severity: model.SevMedium}, ""},
+		{model.Alert{SrcIP: "203.0.113.1", Result: model.ResultSuccess, Severity: model.SevCritical}, ""},
+		{model.Alert{SrcIP: "203.0.113.1", Learned: 1, Severity: model.SevHigh}, block.TriggerConfirmed},
+		{model.Alert{SrcIP: "203.0.113.1", Category: deception.Category, Retracted: "x"}, ""},
+		{model.Alert{SrcIP: "203.0.113.1", Kind: model.KindProcess, Proven: true, Result: model.ResultSuccess, Severity: model.SevCritical}, ""},
+	}
+	for i, c := range cases {
+		if got, _ := autoBlockTrigger(&c.al); got != c.want {
+			t.Fatalf("第 %d 个: %q，期望 %q", i, got, c.want)
+		}
 	}
 }

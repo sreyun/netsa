@@ -174,6 +174,7 @@ go build -o bin/netsa ./cmd/netsa
 | [安全评估与失陷研判](docs/detection.md#安全评估与失陷研判) | 七个维度打分并给出 A~E 总评与 P0~P3 处置建议；C2 心跳、恶意 TLS 指纹、攻击载荷落地、[被攻击后回连](docs/detection.md#防火墙与-web-日志联动被攻击后回连)；MITRE ATT&CK 矩阵 |
 | [自学习与 AI 研判](docs/self-learning.md) | 规则级、目标级与情报源准确率自动校准；从日志学习内网网段、攻击源、攻击活动、[参数正常取值与站点产品](docs/self-learning.md#参数的正常取值与站点产品)；[自我纠错闭环](docs/self-learning.md#自我纠错闭环)：客观核实、纠错回溯（停用规则不再计入评分与排行）、撤销纠错、自动归档；AI 研判支持 OpenAI 兼容与 Anthropic 接口 |
 | [AI 使用统计](docs/ai-usage.md) | 按 DNS、TLS 握手（SNI）与会话日志统计员工使用的 AI 服务（内置 70 多个境内外对话、编程、模型接口、AI 搜索、模型下载服务）、使用者与部门、上传量与境外上传；服务目录按单位制度设定允许 / 受限 / 禁止；发现目录之外的疑似 AI 服务（API 中转站）与内网自建的模型接口；周报月报附摘要 |
+| [联动防护](docs/integrations.md#联动封禁) | [自动封禁](docs/integrations.md#自动封禁)（先观察再执行、每小时上限、一键解除）；执行代理 `netsa guard` 把名单同步到服务器的 nftables / ipset / nginx；[虚拟补丁](docs/integrations.md#虚拟补丁-netsa-shieldopenresty--nginx)在 OpenResty 中拦截已知漏洞接口与高危攻击；同一套规则下发为 [Suricata 规则](docs/integrations.md#网络入侵检测suricata-规则)；[网站目录文件监控](docs/integrations.md#网站目录文件监控)发现 WebShell 落地；封禁后按日志确认是否真的拦住 |
 | [事件处置与推送](docs/operations.md#事件处置与误报抑制) | 告警自动聚合为事件，指派、处置时限与超时提醒；误报抑制；[授权扫描登记](docs/detection.md#授权扫描登记)；[钉钉 / 企业微信 / 飞书推送](docs/operations.md#告警推送钉钉--企业微信--飞书)；导出 nginx、iptables、ipset 等封禁列表 |
 | [留存、合规与审计](docs/operations.md#原始日志留存与检索) | 原始日志按小时压缩留存，哈希链防篡改；[PostgreSQL 长期归档](docs/operations.md#告警归档可选postgresql)（可选）；周报月报、等保 2.0 自查；[三种角色、双因素认证与防篡改审计链](docs/operations.md#登录账号与审计)；Prometheus 指标 |
 

@@ -958,3 +958,10 @@ body.map-max-open { overflow: hidden; }
 
 .wl-help { margin: 0 0 10px; padding-left: 18px; line-height: 1.8; }
 .wl-help li { margin: 2px 0; }
+
+/* 自动封禁 */
+.blk-auto { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid rgba(80, 110, 170, .25); border-radius: 6px; }
+.blk-auto-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.blk-auto-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; font-size: 13px; }
+.blk-auto-form input[type=number] { width: 70px; }
+.blk-trig { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }

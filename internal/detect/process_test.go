@@ -164,3 +164,21 @@ func TestVersionedProcessNames(t *testing.T) {
 		t.Fatalf("php-fpm8.2 启动 python3.11: %+v", hits)
 	}
 }
+
+// 执行代理的文件监控：带 WebShell 特征的新脚本为严重，没有特征的为高危（需核对），被修改的为中危。
+func TestFIMDetection(t *testing.T) {
+	e, _ := NewEngine("", 0)
+	ev := func(change, markers string) []model.Hit {
+		return e.Inspect(&model.Event{Kind: model.KindProcess, SrcIP: "10.0.0.5", Host: "web-1", SubjectHost: true,
+			Proc: &model.ProcInfo{Op: "fim", Target: "/var/www/upload/x.php", Access: change, CommandLine: markers}})
+	}
+	if h := hasRule(ev("created", "执行请求参数"), "fim-webshell"); h == nil || h.Severity != model.SevCritical || !h.Proven {
+		t.Fatalf("带特征: %+v", h)
+	}
+	if h := hasRule(ev("created", ""), "fim-script"); h == nil || h.Severity != model.SevHigh || h.Proven {
+		t.Fatalf("新脚本: %+v", h)
+	}
+	if h := hasRule(ev("modified", ""), "fim-script"); h == nil || h.Severity != model.SevMedium {
+		t.Fatalf("被修改: %+v", h)
+	}
+}

@@ -69,6 +69,10 @@ type Item struct {
 	Decided     time.Time     `json:"decided,omitzero"`
 	Expires     time.Time     `json:"expires,omitzero"`
 	Closed      time.Time     `json:"closed,omitzero"`
+	// Auto 表示自动封禁（按 Trigger 触发，无需审批）；Effect 是生效后观察到的访问（已拦截 / 仍有访问）
+	Auto    bool    `json:"auto,omitempty"`
+	Trigger string  `json:"trigger,omitempty"`
+	Effect  *Effect `json:"effect,omitempty"`
 }
 
 // Options 是封禁管理的参数。
@@ -99,9 +103,14 @@ type Manager struct {
 	failed  atomic.Int64
 	nowFunc func() time.Time
 
-	mu    sync.Mutex
-	items map[uint64]*Item
-	next  uint64
+	active atomic.Pointer[map[string]uint64] // 生效中的地址 → 记录编号（热路径无锁查询）
+
+	mu        sync.Mutex
+	items     map[uint64]*Item
+	next      uint64
+	auto      AutoState
+	throttled int  // 超过每小时上限、只记录未执行的自动封禁次数
+	dirty     bool // 效果统计有变化，等待下一次 Tick 保存
 }
 
 // New 创建封禁管理器并加载记录。未启用时返回 nil（方法对 nil 返回 ErrDisabled 或空结果）。
@@ -140,6 +149,10 @@ func New(opt Options) (*Manager, error) {
 			return nil, err
 		}
 	}
+	if err := m.initAuto(); err != nil {
+		return nil, err
+	}
+	m.rebuildActiveLocked()
 	return m, nil
 }
 
@@ -205,6 +218,7 @@ func (m *Manager) ReleaseMatching(match func(ip string) bool, user, note string)
 		n++
 	}
 	if n > 0 {
+		m.rebuildActiveLocked()
 		if err := m.saveLocked(); err != nil {
 			log.Printf("[block] 保存封禁记录失败: %v", err)
 		}
@@ -320,6 +334,7 @@ func (m *Manager) Approve(id uint64, user string) (*Item, error) {
 	}
 	now := m.nowFunc()
 	it.Status, it.DecidedBy, it.Decided, it.Expires = StatusActive, user, now, now.Add(it.TTL)
+	m.rebuildActiveLocked()
 	if err := m.saveLocked(); err != nil {
 		log.Printf("[block] 保存封禁记录失败: %v", err)
 	}
@@ -368,6 +383,7 @@ func (m *Manager) Release(id uint64, user, note string) (*Item, error) {
 		return nil, ErrState
 	}
 	it.Status, it.Closed, it.Note = StatusReleased, m.nowFunc(), note
+	m.rebuildActiveLocked()
 	if err := m.saveLocked(); err != nil {
 		log.Printf("[block] 保存封禁记录失败: %v", err)
 	}
@@ -395,6 +411,10 @@ func (m *Manager) Tick() int {
 		}
 	}
 	if n > 0 {
+		m.rebuildActiveLocked()
+	}
+	if n > 0 || m.dirty {
+		m.dirty = false
 		if err := m.saveLocked(); err != nil {
 			log.Printf("[block] 保存封禁记录失败: %v", err)
 		}

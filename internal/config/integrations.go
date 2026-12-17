@@ -147,6 +147,21 @@ type BlockConfig struct {
 	WebhookTokenEnv string `yaml:"webhook_token_env"`
 	// AllowSelfApprove 允许申请人批准自己的申请（只有一位管理员时使用）
 	AllowSelfApprove bool `yaml:"allow_self_approve"`
+	// Auto 自动封禁：高置信度的攻击不用等人审批（页面“事件处置 → 联动封禁”中的设置优先）
+	Auto AutoBlockConfig `yaml:"auto"`
+}
+
+// AutoBlockConfig 是自动封禁的设置。
+type AutoBlockConfig struct {
+	// Mode 为 off（默认，关闭）/ observe（观察：只记录本来会封禁的地址，不下发）/ enforce（执行）
+	Mode string `yaml:"mode"`
+	// TTL 自动封禁的时长（默认 24h，不超过 max_ttl）
+	TTL time.Duration `yaml:"ttl"`
+	// MaxPerHour 每小时最多自动封禁的地址数（默认 30），超过的只记录不执行
+	MaxPerHour int `yaml:"max_per_hour"`
+	// Triggers 触发条件，为空表示全部：proven_success（有证据的攻击成功）、decoy（命中诱饵）、
+	// bruteforce_success（暴力破解成功）、confirmed_repeat（已确认的攻击者再次发起高危攻击）
+	Triggers []string `yaml:"triggers"`
 }
 
 // TicketConfig 是一个工单系统（tickets 段）。

@@ -48,6 +48,8 @@ type Pipeline struct {
 	Notifier    *alert.Notifier
 	EnrichLevel model.Severity
 	OnAlert     func(*model.Alert)
+	// BlockSeen 在每个入站事件后调用（可为空）：联动封禁据此确认封禁是否生效（来源的请求是否仍然到达业务）
+	BlockSeen func(ip string, at time.Time, reached bool)
 	// OnIntranetLearned 在自学习从防火墙日志识别出新的内网网段后调用（用于按新网段刷新已有攻击源的归属地）
 	OnIntranetLearned func(prefix string)
 	Suppress          *suppress.Manager  // 误报抑制规则（可为空）
@@ -356,6 +358,9 @@ func (p *Pipeline) publish(evs []*model.Event, hits [][]model.Hit, results []sto
 	var late []detect.Late
 	for i, res := range results {
 		ev := evs[i]
+		if p.BlockSeen != nil && !ev.Outbound && !ev.Aux && !ev.Replay && ev.SrcIP != "" {
+			p.BlockSeen(ev.SrcIP, ev.Time, reachedService(ev))
+		}
 		if ev.Outbound && len(res.Alerts) == 0 { // 出站流量只有外连威胁情报地址时才产生告警
 			continue
 		}
@@ -730,4 +735,26 @@ func (p *Pipeline) learnIntranet(ev *model.Event) {
 	if p.OnIntranetLearned != nil {
 		p.OnIntranetLearned(pfx)
 	}
+}
+
+// reachedService 判断一个入站事件是否到达了业务（没有被拦住）：Web 请求被拒绝（403 / 444 / 429）、
+// 防火墙丢弃或拒绝视为已拦截，其余（Web 正常响应、防火墙放行、认证尝试）视为到达。
+func reachedService(ev *model.Event) bool {
+	switch ev.Kind {
+	case model.KindWeb:
+		switch ev.Status {
+		case 403, 444, 429, 0:
+			return false
+		}
+		return true
+	case model.KindFirewall:
+		a := strings.ToLower(ev.Action)
+		for _, w := range []string{"deny", "drop", "block", "reject", "discard"} {
+			if strings.Contains(a, w) {
+				return false
+			}
+		}
+		return true
+	}
+	return true
 }

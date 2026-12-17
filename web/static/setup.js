@@ -145,3 +145,64 @@ function renderRuleQuality() {
 $('#rqOnly').addEventListener('change', renderRuleQuality);
 const _loadLearn = loaders.learn;
 loaders.learn = () => { const p = _loadLearn?.(); loadRuleQuality().catch(console.error); return p; };
+
+// ---------------- 虚拟补丁（netsa shield） ----------------
+const SH_MODE = { observe: '观察', block: '拦截', off: '停用' };
+let shData = null;
+let shStats = {};
+async function loadShield() {
+  const panel = $('#shPanel');
+  panel.hidden = !(meta.block && canOperate());
+  if (panel.hidden) return;
+  const [r, q] = await Promise.all([api('/api/shield'), api('/api/rules/quality').catch(() => ({ rules: [] }))]);
+  shData = r;
+  shStats = {};
+  for (const x of q.rules || []) shStats[x.rule] = x;
+  segSet('#shDefault', 'm', r.default);
+  $$('#shDefault button').forEach((b) => { b.disabled = !isAdmin(); });
+  const c = r.counts || {};
+  $('#shInfo').textContent = `共 ${num((r.rules || []).length)} 条：拦截 ${num(c.block || 0)} · 观察 ${num(c.observe || 0)} · 停用 ${num(c.off || 0)}`;
+  renderShield();
+}
+function renderShield() {
+  if (!shData) return;
+  const f = $('#shFilter').value;
+  const kw = $('#shSearch').value.trim().toLowerCase();
+  const list = (shData.rules || []).filter((x) => {
+    const st = shStats[x.id];
+    if (f === 'hit' && !st) return false;
+    if (f === 'custom' && !x.custom) return false;
+    if (['block', 'observe', 'off'].includes(f) && x.mode !== f) return false;
+    return !kw || `${x.id} ${x.name} ${x.vendor || ''} ${x.ref || ''}`.toLowerCase().includes(kw);
+  });
+  // 有告警的排在前面：最值得决定的规则
+  list.sort((a, b) => ((shStats[b.id] || {}).alerts || 0) - ((shStats[a.id] || {}).alerts || 0) || a.id.localeCompare(b.id));
+  const admin = isAdmin();
+  const rows = list.slice(0, 200).map((x) => {
+    const st = shStats[x.id];
+    const evid = st ? `${num(st.alerts)} 条告警${st.success ? ` · <span class="lv-critical">疑似成功 ${num(st.success)}</span>` : ''}${st.fp ? ` · <span class="lv-medium">误报 ${num(st.fp)}</span>` : ''}` : '<span class="muted">-</span>';
+    const hint = st && !st.fp && x.mode === 'observe' && (st.sources >= 3 || st.success) ? '<div class="nt-on" style="font-size:12px">可以考虑拦截：多个来源命中且没有误报</div>' : '';
+    const sel = admin ? `<select data-sh="${esc(x.id)}">${['', 'observe', 'block', 'off'].map((m) => `<option value="${m}" ${(x.custom ? x.mode : '') === m ? 'selected' : ''}>${m ? SH_MODE[m] : `跟随默认（${SH_MODE[shData.default]}）`}</option>`).join('')}</select>`
+      : esc(SH_MODE[x.mode] || x.mode);
+    return `<tr><td><b>${esc(x.name || x.id)}</b><div class="muted mono">${esc(x.id)}</div></td><td>${x.kind === 'path' ? '漏洞接口' : '攻击特征'}</td><td>${badge(x.severity)}</td>
+      <td>${evid}${hint}</td><td class="nowrap">${sel}</td></tr>`;
+  }).join('');
+  $('#shTable').innerHTML = `<thead><tr><th>规则</th><th>类型</th><th>等级</th><th>近 7 天</th><th>模式</th></tr></thead><tbody>${rows || empty(5, '没有符合条件的规则')}</tbody>`
+    + (list.length > 200 ? `<tfoot><tr><td colspan="5" class="muted">共 ${num(list.length)} 条，只显示前 200 条，请用搜索或筛选缩小范围</td></tr></tfoot>` : '');
+}
+$('#shFilter').addEventListener('change', renderShield);
+$('#shSearch').addEventListener('input', renderShield);
+$('#shTable').addEventListener('change', async (e) => {
+  const s = e.target.closest('[data-sh]');
+  if (!s) return;
+  if (s.value === 'block' && !confirm('切换为拦截后，命中这条规则的请求会直接返回 403。确定？')) { renderShield(); return; }
+  try { await api('/api/shield/rules/' + encodeURIComponent(s.dataset.sh), 'PUT', { mode: s.value }); setMsg('#shMsg', '已保存，执行代理下次同步时生效', true); } catch (err) { setMsg('#shMsg', err.message); }
+  loadShield().catch(console.error);
+});
+segInit('#shDefault', async (b) => {
+  if (b.dataset.m === 'block' && !confirm('默认模式改为拦截后，所有没有单独设置的规则都会直接拦截命中的请求。建议先逐条切换。确定？')) { loadShield().catch(console.error); return; }
+  try { await api('/api/shield', 'PUT', { mode: b.dataset.m }); setMsg('#shMsg', '已保存', true); } catch (err) { setMsg('#shMsg', err.message); }
+  loadShield().catch(console.error);
+});
+const _incLoaderSh = loaders.incidents;
+loaders.incidents = () => { const p = _incLoaderSh?.(); loadShield().catch(console.error); return p; };
