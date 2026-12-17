@@ -147,7 +147,7 @@ type BlockConfig struct {
 	WebhookTokenEnv string `yaml:"webhook_token_env"`
 	// AllowSelfApprove 允许申请人批准自己的申请（只有一位管理员时使用）
 	AllowSelfApprove bool `yaml:"allow_self_approve"`
-	// Auto 自动封禁：高置信度的攻击不用等人审批（页面“事件处置 → 联动封禁”中的设置优先）
+	// Auto 自动封禁：高置信度的攻击不用等人审批（页面“系统配置 → 联动防护”中的设置优先）
 	Auto AutoBlockConfig `yaml:"auto"`
 }
 

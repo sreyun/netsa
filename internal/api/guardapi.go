@@ -16,10 +16,6 @@ import (
 // guardSync 是执行代理（netsa guard）拉取封禁名单的接口：返回生效中的地址与到期时间，同时记录代理上报的状态。
 // 只需要只读令牌；名单本身就是 /api/block/edl 的内容。
 func (s *Server) guardSync(w http.ResponseWriter, r *http.Request) {
-	if s.Block == nil {
-		writeError(w, http.StatusNotFound, block.ErrDisabled.Error())
-		return
-	}
 	q := r.URL.Query()
 	applied, _ := strconv.Atoi(q.Get("applied"))
 	st := guard.Status{Name: q.Get("name"), Version: q.Get("version"), Backends: q.Get("backends"), Applied: applied, List: q.Get("list"), Error: q.Get("error")}

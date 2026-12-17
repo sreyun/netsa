@@ -10,14 +10,17 @@ import (
 	"netsa/internal/block"
 	"netsa/internal/config"
 	"netsa/internal/guard"
+	"netsa/internal/shield"
 )
 
 // 执行代理同步接口：返回生效中的地址与版本，并登记代理状态；自动封禁的设置与一键解除。
 func TestGuardAndAutoBlockAPI(t *testing.T) {
 	s, _ := testServer(t, "", "")
+	s.Shield, _ = shield.New("")
 	h := s.Handler()
-	if rec := get(h, "/api/guard/sync?name=web-1"); rec.Code != 404 {
-		t.Fatalf("未启用联动封禁时应返回 404: %d", rec.Code)
+	// 没有启用联动封禁时名单为空，虚拟补丁、Suricata 规则与文件监控照常同步
+	if rec := get(h, "/api/guard/sync?name=web-1&shield=1"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":[]`) || !strings.Contains(rec.Body.String(), `"shield"`) {
+		t.Fatalf("未启用联动封禁时应返回空名单与虚拟补丁: %d %s", rec.Code, rec.Body.String()[:min(300, len(rec.Body.String()))])
 	}
 	var err error
 	s.Block, err = block.New(block.Options{Cfg: config.BlockConfig{Enabled: true}, Path: filepath.Join(t.TempDir(), "block.json")})

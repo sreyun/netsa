@@ -965,3 +965,5 @@ body.map-max-open { overflow: hidden; }
 .blk-auto-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; font-size: 13px; }
 .blk-auto-form input[type=number] { width: 70px; }
 .blk-trig { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+
+.prot-snippet { white-space: pre; font-size: 12px; padding: 10px; margin: 8px 0; background: rgba(0, 0, 0, .25); border-radius: 6px; }

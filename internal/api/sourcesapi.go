@@ -229,6 +229,20 @@ func (s *Server) setupCheck(w http.ResponseWriter, r *http.Request) {
 		add("base_url", "告警推送", "告警中的详情链接", "ok", "告警消息附带 "+info.BaseURL+" 的详情链接", "alerts")
 	}
 
+	// ---- 联动防护
+	if s.Block == nil {
+		add("block", "联动防护", "联动封禁", "todo", "还没有启用：在配置文件中加入 block.enabled: true 并重启，才能审批或自动封禁攻击来源（“联动防护”页有说明）", "protect")
+	} else {
+		st, _ := s.Block.Auto()
+		detail := "已启用，自动封禁为" + map[string]string{"off": "关闭", "observe": "观察", "enforce": "执行"}[st.Mode]
+		add("block", "联动防护", "联动封禁", "ok", detail, "protect")
+	}
+	if n := len(s.Guard.List()); n == 0 {
+		add("guard", "联动防护", "执行代理", "info", "还没有执行代理：在被保护的服务器上运行 netsa guard，名单才会同步到 nftables / nginx（或由防火墙拉取 /api/block/edl）", "protect")
+	} else {
+		add("guard", "联动防护", "执行代理", "ok", "已有 "+itoa(n)+" 个执行代理", "protect")
+	}
+
 	// ---- 数据保存
 	if cfg.Storage.Snapshot == "" {
 		add("snapshot", "数据保存", "状态保存", "warn", "没有配置 storage.snapshot：重启后统计、事件与处置记录都会丢失", "")
