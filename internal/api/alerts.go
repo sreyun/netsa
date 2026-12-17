@@ -27,7 +27,9 @@ func (f robotForm) robot() alert.Robot {
 	return alert.Robot{Name: f.Name, Type: f.Type, URL: f.URL, Secret: f.Secret, Levels: f.Levels, Enabled: f.Enabled, Report: f.Report, Mode: f.Mode}
 }
 
-func decodeForm(w http.ResponseWriter, r *http.Request, v any) bool { return decodeFormMax(w, r, v, 16<<10) }
+func decodeForm(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeFormMax(w, r, v, 16<<10)
+}
 
 // decodeFormMax 与 decodeForm 相同，请求体上限为 limit 字节（批量上报使用）。
 func decodeFormMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
