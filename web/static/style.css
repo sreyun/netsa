@@ -1134,3 +1134,14 @@ html:fullscreen .sidebar, html:fullscreen .nav-toggle { display: none; }
 /* 地图铺满时，应用内对话框与提示仍在最上层 */
 body:has(.map-max) .ui-mask { z-index: 950; }
 body:has(.map-max) .toast-stack { z-index: 960; }
+/* 顶栏在窄屏下：标题可省略，右侧状态区让出空间，不与标题重叠 */
+.page-head { overflow: hidden; }
+.ph-title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.status { min-width: 0; }
+@media (max-width: 560px) {
+  .topbar { gap: 8px; padding: 8px 10px; }
+  #fullscreen, #userName, .user-role, .gs-btn kbd { display: none; }
+  .gs-btn { padding: 0 8px; }
+  .threat { height: 24px; padding: 0 6px; font-size: 11px; white-space: nowrap; }
+  .status { gap: 6px; }
+}

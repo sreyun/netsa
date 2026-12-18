@@ -558,7 +558,7 @@
 
   <!-- 数据源 -->
   <section id="tab-protect" class="tab">
-    <div class="panel" id="blkSetPanel" hidden><h3>联动封禁 <small id="blkSetInfo"></small></h3>
+    <div class="panel" id="blkSetPanel" hidden><h3>封禁设置 <small id="blkSetInfo"></small></h3>
       <div class="nt-help">联动防护把检测结果变成拦截：审批或自动封禁攻击来源，名单由执行代理同步到服务器的 nftables / nginx，或由防火墙拉取
         <code>/api/block/edl</code>。内网地址、白名单与下方保护名单中的地址永不封禁。设置保存后立即生效，不需要重启；停用后名单立即清空，记录保留。</div>
       <form id="blkSetForm" class="blk-set">
@@ -569,7 +569,7 @@
         <label class="wide">保护名单：永不封禁的地址或网段，每行一个（业务出口、合作方、监控）<textarea name="protect" rows="3" class="mono" placeholder="203.0.113.0/24"></textarea></label>
         <div class="wide"><button class="btn" type="submit">保存</button> <span id="blkSetMsg" class="form-msg"></span></div>
       </form></div>
-    <div class="panel" id="blockPanel" hidden><h3>联动封禁 <small id="blockInfo"></small></h3>
+    <div class="panel" id="blockPanel" hidden><h3>封禁名单与审批 <small id="blockInfo"></small></h3>
       <div class="nt-help">分析员提交申请、管理员审批后生效，到期自动解除；高置信度的攻击可以自动封禁（先用“观察”模式确认没有误封）。
         名单由执行代理 <code>netsa guard</code> 同步到服务器的 nftables / nginx，或由防火墙拉取 <code>/api/block/edl</code>。内网地址、保护名单与白名单永不封禁。</div>
       <div class="blk-auto" id="blkAuto"></div>
