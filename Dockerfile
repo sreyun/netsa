@@ -15,7 +15,10 @@ ARG VERSION=""
 # 编译用的 Go 工具链固定到含最新安全修复的补丁版本：基础镜像（及各地镜像站）更新常比 Go 发布晚几天，
 # 镜像里的 Go 更旧时由 go 命令经 GOPROXY 下载指定版本，二进制不带已修复的标准库漏洞。Go 发布新的安全补丁时同步修改
 ARG GO_TOOLCHAIN=go1.27.5
-ENV GOPROXY=${GOPROXY} CGO_ENABLED=0 GOTOOLCHAIN=${GO_TOOLCHAIN}
+# 校验数据库用 Go 官方的国内地址（与 sum.golang.org 内容相同，境外也可访问）：国内构建机连不上 sum.golang.org，
+# 下载工具链与依赖时的校验会超时
+ARG GOSUMDB=sum.golang.google.cn
+ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB} CGO_ENABLED=0 GOTOOLCHAIN=${GO_TOOLCHAIN}
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
