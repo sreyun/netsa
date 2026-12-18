@@ -85,8 +85,8 @@ test('页面截图', async ({ browser }) => {
 
 // README 截图：1600 宽，按页面内容裁取高度，保存到 OUT/readme（文件名与 docs/images 一致，可直接替换）
 const README = [
-  ['overview', 'overview', 1180], ['assess', 'assess', 1000], ['surface', 'surface', 1000], ['incidents', 'incidents', 900],
-  ['learn', 'learn', 1300], ['campaigns', 'campaigns', 1000], ['chains', 'chains', 1000], ['protect', 'protect', 1000],
+  ['overview', 'overview', 1000], ['assess', 'assess', 1000], ['surface', 'surface', 1000], ['incidents', 'incidents', 900],
+  ['learn', 'learn', 1000], ['campaigns', 'campaigns', 1000], ['chains', 'chains', 1000], ['protect', 'protect', 1000],
   ['alerts', 'alerts', 1000], ['sources', 'sources', 1000],
 ];
 test('README 截图', async ({ browser }) => {
