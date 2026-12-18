@@ -82,3 +82,47 @@ test('页面截图', async ({ browser }) => {
   await m.close();
   fs.writeFileSync(path.join(OUT, 'errors.txt'), errors.join('\n'));
 });
+
+// README 截图：1600 宽，按页面内容裁取高度，保存到 OUT/readme（文件名与 docs/images 一致，可直接替换）
+const README = [
+  ['overview', 'overview', 1180], ['assess', 'assess', 1000], ['surface', 'surface', 1000], ['incidents', 'incidents', 900],
+  ['learn', 'learn', 1300], ['campaigns', 'campaigns', 1000], ['chains', 'chains', 1000], ['protect', 'protect', 1000],
+  ['alerts', 'alerts', 1000], ['sources', 'sources', 1000],
+];
+test('README 截图', async ({ browser }) => {
+  const dir = path.join(OUT, 'readme');
+  fs.mkdirSync(dir, { recursive: true });
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  page.on('dialog', (d) => d.dismiss().catch(() => {}));
+  await login(page);
+  await page.waitForTimeout(15_000);
+  for (const [tab, name, h] of README) {
+    await page.evaluate((x) => { location.hash = `#tab=${x}`; }, tab);
+    await page.waitForTimeout(4000);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: path.join(dir, name + '.png'), fullPage: true, clip: { x: 0, y: 0, width: 1600, height: h } });
+  }
+  // 全局搜索
+  await page.evaluate(() => { location.hash = '#tab=overview'; });
+  await page.waitForTimeout(3000);
+  await page.click('#gsOpen');
+  await page.fill('#gsInput', '扫描');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(dir, 'search.png') });
+  await page.keyboard.press('Escape');
+  // 全屏攻击地图（不支持浏览器全屏时铺满窗口）
+  await page.click('#mapFull');
+  await page.waitForTimeout(4000);
+  await page.screenshot({ path: path.join(dir, 'map.png') });
+  await page.keyboard.press('Escape');
+  await ctx.close();
+
+  // 手机
+  const m = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const mp = await m.newPage();
+  await login(mp);
+  await mp.waitForTimeout(4000);
+  await mp.screenshot({ path: path.join(dir, 'mobile.png') });
+  await m.close();
+});

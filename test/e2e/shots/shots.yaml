@@ -16,6 +16,8 @@ sources:
   - { name: edr, type: edr, paths: ["demo-logs/process.log"], from_beginning: true }
   - { name: zeek, type: zeek, paths: ["demo-logs/zeek_ssl.log"], from_beginning: true }
 geo:
+  ip2region_v4: ../../../../data/ip2region_v4.xdb
+  ip2region_v6: ../../../../data/ip2region_v6.xdb
   reverse_dns: false
   online:
     enabled: false
