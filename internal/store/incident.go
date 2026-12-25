@@ -74,13 +74,15 @@ type Incident struct {
 	Severity         model.Severity `json:"severity"`
 	Status           string         `json:"status"`
 	Assignee         string         `json:"assignee,omitempty"`
-	Alerts           int            `json:"alerts"`                      // 生成的告警条数（受 detect.alerts_per_rule 节流）
-	Hits             int            `json:"hits"`                        // 命中次数：含被规则节流、未生成告警的重复命中
-	Muted            int            `json:"muted"`                       // 其中未生成告警的命中数（Hits - Alerts）
-	Success          int            `json:"success"`                     // 疑似攻击成功（只凭 2xx 或有证据）的告警数
-	SuccessAt        map[int64]int  `json:"success_at,omitempty"`        // 按分钟记录的疑似成功命中数（用于联动消减近 60 分钟计数）
-	DismissedEvicted int            `json:"dismissed_evicted,omitempty"` // 已被人工核查且随后从告警环形缓冲区淘汰的疑似成功告警数
-	Proven           int            `json:"proven,omitempty"`            // 其中有第二份证据（响应码之外）的告警数
+	Alerts           int            `json:"alerts"`                       // 生成的告警条数（受 detect.alerts_per_rule 节流）
+	Hits             int            `json:"hits"`                         // 命中次数：含被规则节流、未生成告警的重复命中
+	Muted            int            `json:"muted"`                        // 其中未生成告警的命中数（Hits - Alerts）
+	Success          int            `json:"success"`                      // 疑似攻击成功（只凭 2xx 或有证据）的告警数
+	SuccessAt        map[int64]int  `json:"success_at,omitempty"`         // 按分钟记录的疑似成功命中数（用于联动消减近 60 分钟计数）
+	DismissedEvicted int            `json:"dismissed_evicted,omitempty"`  // 已被人工核查且随后从告警环形缓冲区淘汰的疑似成功告警数
+	DismissedMuted   int            `json:"dismissed_muted,omitempty"`    // 活跃事件全部可见疑似成功告警核查完毕时锁定的节流合并消减数
+	DismissedMutedAt map[int64]int  `json:"dismissed_muted_at,omitempty"` // 上述锁定节流消减的按分钟分布
+	Proven           int            `json:"proven,omitempty"`             // 其中有第二份证据（响应码之外）的告警数
 	Categories       map[string]int `json:"categories"`
 	Phases           map[string]int `json:"phases"`
 	Rules            map[string]int `json:"rules"`       // 规则 → 命中次数（含被节流的重复命中）
@@ -397,11 +399,11 @@ func (s *Store) evictIncidentsLocked() {
 		return list[a].Updated.Before(list[b].Updated)
 	})
 	for _, victim := range list[:len(list)-maxIncidents*9/10] {
-		// 淘汰已关闭事件（或含已淘汰核查记录的活跃事件）前保留其消减计数，避免淘汰后大屏数字反弹
+		// 淘汰已关闭事件（或含已淘汰核查记录/锁定节流消减的活跃事件）前保留其消减计数，避免淘汰后大屏数字反弹
 		if !victim.active() && victim.Success > 0 {
 			s.dismissedSuccess += int64(victim.Success)
-		} else if victim.active() && victim.DismissedEvicted > 0 {
-			s.dismissedSuccess += int64(min(victim.DismissedEvicted, victim.Success))
+		} else if victim.active() && (victim.DismissedEvicted > 0 || victim.DismissedMuted > 0) {
+			s.dismissedSuccess += int64(min(victim.DismissedEvicted+victim.DismissedMuted, victim.Success))
 		}
 		delete(s.incidents, victim.ID)
 		if s.incByKey[victim.Key] == victim.ID {

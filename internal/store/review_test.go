@@ -292,17 +292,115 @@ func TestReviewAllSuccessResidualAndUndo(t *testing.T) {
 		t.Fatalf("WAL 恢复后应保持清零: success=%d recent=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.Compromised)
 	}
 
-	// 撤销上次核销：残留的 13 次与近期 3 次应恢复
+	// 撤销上次核销：不仅恢复残留 13 次与近期 3 次，同时重新打开被联动关闭的 2 个事件，恢复为全部 15 次、近期 4 次、失陷资产同步恢复
 	undoRes, err := s2.UndoSuccessClear(res.ClearID, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if undoRes.SuccessPending != 13 || undoRes.RecentSuccess != 3 {
-		t.Fatalf("撤销核销后残留计数应恢复: %+v", undoRes)
+	if undoRes.SuccessPending != 15 || undoRes.RecentSuccess != 4 || len(undoRes.Incidents) != 2 {
+		t.Fatalf("撤销核销后应完整恢复事件与残留计数: %+v", undoRes)
+	}
+	if o := s2.Overview(); o.Totals.Success != 15 || o.RecentSuccess != 4 || o.Compromised == 0 {
+		t.Fatalf("撤销核销后总览与失陷资产应恢复: success=%d recent=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.Compromised)
 	}
 	// 重复撤销应报 ErrNoClearRecord
 	if _, err := s2.UndoSuccessClear(res.ClearID, "alice"); err != ErrNoClearRecord {
 		t.Fatalf("重复撤销应返回 ErrNoClearRecord: %v", err)
+	}
+}
+
+// 活跃事件全部可见告警核查完毕（锁定历史节流消减）后，同一事件再出现 1 次新疑似成功：
+// 历史已消减的 4 次节流命中不应复活，大屏应精准显示 1。
+func TestNewAttackAfterAllAlertsReviewedDoesNotResurrectOldMuted(t *testing.T) {
+	s := New(1000, 1000, 2, 24*time.Hour)
+	base := time.Now().Add(-20 * time.Minute).Truncate(time.Minute)
+	var alerts []*model.Alert
+	for i := 0; i < 6; i++ {
+		r := s.Record(
+			&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.95", Host: "app.example.com", Method: "GET", URI: "/x?i=" + itoa(i), Status: 200, Bytes: int64(2100 + i*193), Time: base.Add(time.Duration(i) * time.Second)},
+			[]model.Hit{{RuleID: "sqli-lock", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+		)
+		alerts = append(alerts, r.Alerts...)
+	}
+	if len(alerts) != 2 {
+		t.Fatalf("应生成 2 条告警: %d", len(alerts))
+	}
+	// 不关闭事件，把 2 条可见告警都核查排除
+	if _, err := s.ReviewAlerts([]uint64{alerts[0].ID, alerts[1].ID}, "alice", AlertReviewUpdate{Review: ReviewExcluded, LinkIncident: false}); err != nil {
+		t.Fatal(err)
+	}
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 || o.Compromised != 0 {
+		t.Fatalf("全部核查后应清零: success=%d recent=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.Compromised)
+	}
+	// 15 分钟后（超过节流窗口，但仍在同一事件 24h 内）新来 1 次疑似成功攻击
+	s.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.95", Host: "app.example.com", Method: "GET", URI: "/x?new=1", Status: 200, Bytes: 4999, Time: base.Add(15 * time.Minute)},
+		[]model.Hit{{RuleID: "sqli-lock", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "new"}},
+	)
+	if o := s.Overview(); o.Totals.Success != 1 || o.RecentSuccess != 1 {
+		t.Fatalf("新攻击不应复活旧节流，大屏应精准显示 1: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+}
+
+// 按真实分钟桶核销近期残留：旧桶滑出近 60 分钟窗口后，未来新来的疑似成功攻击绝不会被旧核销吞掉。
+func TestClearBucketsDoNotSwallowFutureAttacks(t *testing.T) {
+	s := New(1000, 1000, 5, 24*time.Hour)
+	t0 := time.Now().Add(-70 * time.Minute).Truncate(time.Minute)
+	// t0 发生 5 次残留疑似成功，t0+50m 有一条正常流量推进 maxTime
+	s.Record(&model.Event{Kind: model.KindWeb, SrcIP: "198.51.100.1", Host: "app.example.com", Method: "GET", URI: "/", Status: 200, Time: t0}, nil)
+	s.mu.Lock()
+	s.totals.Success += 5
+	s.buckets[t0.Unix()/60].Success += 5
+	s.mu.Unlock()
+	s.Record(&model.Event{Kind: model.KindWeb, SrcIP: "198.51.100.1", Host: "app.example.com", Method: "GET", URI: "/", Status: 200, Time: t0.Add(50 * time.Minute)}, nil)
+	if o := s.Overview(); o.Totals.Success != 5 || o.RecentSuccess != 5 {
+		t.Fatalf("核销前应为 5: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+	if _, err := s.ReviewAllSuccess(AlertQuery{}, "alice", AlertReviewUpdate{Review: ReviewExcluded}); err != nil {
+		t.Fatal(err)
+	}
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 {
+		t.Fatalf("核销后应清零: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+	// 推进到 t0+65m（t0 已滑出 60 分钟窗口）：新发生 2 次真实疑似成功，绝不能被之前的核销吞掉
+	tFuture := t0.Add(65 * time.Minute)
+	for i := 0; i < 2; i++ {
+		s.Record(
+			&model.Event{Kind: model.KindWeb, SrcIP: "198.51.100." + itoa(80+i), Host: "app.example.com", Method: "GET", URI: "/new" + itoa(i), Status: 200, Bytes: int64(3300 + i*211), Time: tFuture},
+			[]model.Hit{{RuleID: "r-new", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+		)
+	}
+	if o := s.Overview(); o.Totals.Success != 2 || o.RecentSuccess != 2 {
+		t.Fatalf("未来新攻击不应被旧核销吞掉，应为 2: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+}
+
+// 每日安全日报、Prometheus 指标与攻击溯源列表的待核查疑似成功数均与消减联动保持一致。
+func TestDailyMetricsAndAttackerPendingConsistency(t *testing.T) {
+	s := newTestStore()
+	now := time.Now().Add(-5 * time.Minute).Truncate(time.Minute)
+	r := s.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.99", Host: "app.example.com", Method: "GET", URI: "/p", Status: 200, Bytes: 4100, Time: now},
+		[]model.Hit{{RuleID: "r1", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+	)
+	if d := s.DailySummary(24 * time.Hour); d.Success != 1 || d.DismissedSuccess != 0 {
+		t.Fatalf("消减前日报不符: %+v", d)
+	}
+	if _, err := s.ReviewAlerts([]uint64{r.Alerts[0].ID}, "alice", AlertReviewUpdate{Review: ReviewResolved, LinkIncident: true}); err != nil {
+		t.Fatal(err)
+	}
+	if d := s.DailySummary(24 * time.Hour); d.Success != 0 || d.DismissedSuccess != 1 {
+		t.Fatalf("消减后日报应同步扣减: %+v", d)
+	}
+	if m := s.Metrics(); m.SuccessPending != 0 || m.RecentSuccess != 0 || m.SuccessDismissed != 1 {
+		t.Fatalf("Metrics 应同步反映消减: %+v", m)
+	}
+	list, _ := s.Attackers(AttackerQuery{Search: "203.0.113.99"})
+	if len(list) != 1 || list[0].Successes != 1 || list[0].SuccessPending != 0 {
+		t.Fatalf("攻击溯源列表 SuccessPending 应为 0: %+v", list)
+	}
+	if det := s.IPDetail("203.0.113.99"); det == nil || det.Summary.SuccessPending != 0 {
+		t.Fatalf("IP 详情 SuccessPending 应为 0: %+v", det)
 	}
 }
 

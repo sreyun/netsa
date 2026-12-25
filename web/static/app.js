@@ -385,14 +385,14 @@ $('#sideCollapse').addEventListener('click', () => {
 // 条件显示在列表上方的“下钻条件”栏中，可一键清除或返回态势总览。
 const drillState = { attackers: null, alerts: null };
 // drillTo 打开目标列表。params 为附加到接口的筛选参数，label 为条件说明，native 为列表自带的筛选控件取值。
-function drillTo(tab, { params = {}, label = '', native = {} } = {}) {
+function drillTo(tab, { params = {}, label = '', native = {}, clearNative = false } = {}) {
   exitMapFull(); // 从全屏地图下钻：先退出全屏，目标页面才能显示
   if (tab === 'attackers') {
     $('#atkSearch').value = native.q || '';
     $('#atkLevel').value = native.level || '';
     $('#atkSort').value = native.sort || 'score';
     atkOffset = 0;
-    drillState.attackers = label ? { params, label } : null;
+    drillState.attackers = label ? { params, label, clearNative } : null;
   } else if (tab === 'alerts') {
     setAlertMode('live');
     fillAlertFilters();
@@ -407,7 +407,7 @@ function drillTo(tab, { params = {}, label = '', native = {} } = {}) {
     $('#alKind').value = native.kind || '';
     alPg.page = 0;
     alSel.clear();
-    drillState.alerts = label ? { params, label } : null;
+    drillState.alerts = label ? { params, label, clearNative } : null;
   }
   renderDrillBars();
   closeDrawer();
@@ -432,7 +432,15 @@ const drillParams = (tab) => (drillState[tab] ? drillState[tab].params : {});
   const tab = id === '#atkDrill' ? 'attackers' : 'alerts';
   if (b.dataset.drill === 'back') { switchTab('overview'); return; }
   if (b.dataset.drill === 'history') { openHistoryFromDrill(); return; }
+  const prev = drillState[tab];
   drillState[tab] = null;
+  if (tab === 'alerts' && prev?.clearNative) {
+    $('#alResult').value = '';
+    $('#alHandled').value = '';
+    syncAlHandled();
+    alPg.page = 0;
+    alSel.clear();
+  }
   renderDrillBars();
   if (tab === 'attackers') { atkOffset = 0; loadAttackers().catch(console.error); } else loadAlerts().catch(console.error);
 }));
@@ -442,8 +450,14 @@ document.addEventListener('click', (e) => {
   if (!k) return;
   const [tab, arg] = k.dataset.go.split(':');
   if (tab === 'attackers') drillTo('attackers', { native: { level: arg } });
-  else if (tab === 'alerts' && arg === 'success') drillTo('alerts', { native: { result: 'success', handled: '0' }, label: '疑似攻击成功（待核查）' });
-  else if (tab === 'alerts') drillTo('alerts', { native: { result: arg } });
+  else if (tab === 'alerts' && arg === 'success') {
+    const allCleared = lastOverview && (lastOverview.totals?.success || 0) === 0 && (lastOverview.success_dismissed || 0) > 0;
+    drillTo('alerts', {
+      native: { result: 'success', handled: allCleared ? '1' : '0' },
+      label: allCleared ? '疑似攻击成功（已消减 / 已处置）' : '疑似攻击成功（待核查）',
+      clearNative: true,
+    });
+  } else if (tab === 'alerts') drillTo('alerts', { native: { result: arg } });
   else switchTab(tab);
 });
 const fmtHM = (sec) => { const p = timeParts(new Date(sec * 1000)); return `${p.mo}-${p.d} ${p.h}:${p.mi}`; };
@@ -1190,7 +1204,9 @@ async function loadAttackers() {
     <td class="nowrap">${esc(CONF[a.confidence] || '-')}</td>
     <td><div class="cell-chips wide">${chipList(a.categories)}</div></td>
     <td><div class="cell-chips">${chipList((a.phases || []).map((p) => PHASE[p] || p))}</div></td>
-    <td class="num">${num(a.attacks)}${a.successes ? `<div class="res-success" style="font-size:12px">${a.successes} 次疑似成功</div>` : ''}</td>
+    <td class="num">${num(a.attacks)}${a.successes ? (a.success_pending > 0
+      ? `<div class="res-success" style="font-size:12px">${num(a.success_pending)} 次疑似成功${a.success_pending < a.successes ? ` <span class="muted">（共 ${num(a.successes)}）</span>` : ''}</div>`
+      : `<div class="succ-done" title="该来源的 ${num(a.successes)} 次疑似成功均已通过事件处置或核查消减">疑似成功 ${num(a.successes)} 次（已消减）</div>`) : ''}</td>
     <td class="nowrap muted">${esc(fmtShort(a.last_seen))}</td></tr>`).join('');
   $('#atkTable').innerHTML = `<thead><tr><th>来源 IP</th><th>威胁评分</th><th>等级</th><th>归属地 / 运营商</th><th>ASN</th><th>网络类型</th><th>定位置信度</th><th>攻击类型</th><th>攻击阶段</th><th class="num">攻击次数</th><th>最近活动</th></tr></thead><tbody>${rows || empty(11)}</tbody>`;
   const pages = Math.max(1, Math.ceil(r.total / ATK_PAGE));
@@ -1291,17 +1307,63 @@ function renderAlSuccBar(sum) {
   const clearBtn = ops && pend > 0
     ? `<button type="button" class="btn primary" data-succ-act="clear-all">${hasFilter ? '按当前条件批量消减' : '全部消减（清零大屏）'}</button>`
     : '';
-  const latestClear = clears[0];
-  const undoBtn = ops && latestClear
-    ? `<button type="button" class="btn" data-succ-act="undo" data-id="${latestClear.id}" title="${esc(`撤销 ${fmtTime(latestClear.time)} 由 ${latestClear.user} 执行的核销（核销残留 ${num(latestClear.residual)} 次、告警 ${num(latestClear.alerts)} 条）`)}">撤销上次核销</button>`
+  const histBtn = ops && clears.length > 0
+    ? `<button type="button" class="btn" data-succ-act="clears" title="查看全部手动核销记录并支持按条撤销恢复">核销记录（${num(clears.length)}）</button>`
     : '';
+  const backBtn = !drillState.alerts ? '<button type="button" class="btn" data-succ-act="overview">← 查看大屏</button>' : '';
   const extra = residual > 0
     ? `<span class="muted">内存中保留待核查明细 ${num(retPend)} 条，其余 ${num(residual)} 次为节流合并或较早历史记录</span>`
     : (pend === 0 && dis > 0 ? '<span class="nt-on">大屏「疑似成功攻击」已清零</span>' : '');
   bar.innerHTML = `<div class="al-succ-info"><span>大屏「疑似成功攻击」待核查 <b class="${pend ? 'lv-critical' : 'nt-on'}">${num(pend)}</b> 次${recent ? `（近 1 小时 <b>${num(recent)}</b> 次）` : ''}</span>`
     + `${dis ? `<span class="muted">· 已消减 <b>${num(dis)}</b> 次</span>` : ''}${extra}</div>`
-    + `<div class="al-succ-acts">${viewBtn}${undoBtn}${clearBtn}</div>`;
+    + `<div class="al-succ-acts">${backBtn}${viewBtn}${histBtn}${clearBtn}</div>`;
   bar.hidden = false;
+}
+function openClearHistoryModal(clears) {
+  const back = document.activeElement;
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask ui-mask';
+  const box = document.createElement('div');
+  box.className = 'modal ui-dialog wide';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.innerHTML = `<div class="modal-head"><h3>疑似成功核销记录（共 ${num(clears.length)} 条）</h3><button type="button" class="close" aria-label="关闭">×</button></div>`
+    + `<div class="modal-body"><div class="nt-help" style="margin-bottom:10px">点击「撤销恢复」将还原该次核销扣除的残留计数、被标记的告警以及联动关闭的安全事件。</div>`
+    + `<ul class="clear-list">${clears.map((c) => {
+      const parts = [];
+      if (c.alerts) parts.push(`核查告警 ${num(c.alerts)} 条`);
+      if (c.incidents) parts.push(`关闭事件 ${num(c.incidents)} 个`);
+      if (c.residual) parts.push(`核销残留 ${num(c.residual)} 次`);
+      return `<li class="clear-item"><div class="clear-main"><div><b>#${c.id} · ${esc(REVIEW_LABEL[c.review] || c.review)}</b> <span class="muted">${esc(fmtTime(c.time))} · ${esc(c.user || '-')}</span></div>`
+        + `<div class="clear-sub">${esc(parts.join('，') || '全局核销水位更新')}${c.note ? ` · 说明：${esc(c.note)}` : ''}</div></div>`
+        + `<button type="button" class="btn danger" data-undo-id="${c.id}">撤销恢复</button></li>`;
+    }).join('')}</ul></div>`
+    + `<div class="modal-foot"><span class="spacer"></span><button type="button" class="btn primary" data-done>关闭</button></div>`;
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+  const close = () => { window.removeEventListener('keydown', onKey, true); mask.remove(); if (back && back.focus) back.focus(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); } };
+  window.addEventListener('keydown', onKey, true);
+  box.querySelector('[data-done]')?.focus();
+  mask.addEventListener('click', async (e) => {
+    if (e.target === mask || e.target.closest('.close, [data-done]')) { close(); return; }
+    const b = e.target.closest('[data-undo-id]');
+    if (!b) return;
+    const id = +b.dataset.undoId;
+    b.disabled = true;
+    try {
+      const r = await api('/api/alerts/review', 'POST', { undo_clear_id: id });
+      const reopenMsg = (r.incidents || []).length ? `，重新打开 ${num(r.incidents.length)} 个事件` : '';
+      ui.toast(`已撤销核销 #${id}${reopenMsg}，大屏当前待核查 ${num(r.success_pending)} 次`);
+      close();
+      alertSig = '';
+      loadAlerts().catch(console.error);
+      if (typeof refreshIncBadge === 'function') refreshIncBadge();
+    } catch (err) {
+      b.disabled = false;
+      ui.toast(err.message, 'err');
+    }
+  });
 }
 async function openAlertReviewAll() {
   const sum = lastAlertSummary || {};
@@ -1363,14 +1425,10 @@ $('#alSuccBar')?.addEventListener('click', async (e) => {
     loadAlerts().catch(console.error);
   } else if (act === 'clear-all') {
     openAlertReviewAll();
-  } else if (act === 'undo') {
-    if (!(await ui.confirm('确定撤销上次核销？被核销的历史计数与告警将恢复为待核查状态。', { ok: '确认撤销' }))) return;
-    try {
-      const r = await api('/api/alerts/review', 'POST', { undo_clear_id: +b.dataset.id });
-      ui.toast(`已撤销核销，大屏「疑似成功攻击」当前待核查 ${num(r.success_pending)} 次`);
-      alertSig = '';
-      loadAlerts().catch(console.error);
-    } catch (err) { ui.toast(err.message, 'err'); }
+  } else if (act === 'clears') {
+    openClearHistoryModal(lastAlertSummary?.success_clears || []);
+  } else if (act === 'overview') {
+    switchTab('overview');
   }
 });
 // 告警列表每页 50 条（一次渲染几百行会很长、也会卡顿），分页在前端完成
@@ -1389,18 +1447,23 @@ function renderAlertRows() {
     const handled = succ && isAlertHandled(a);
     const reviewBtn = ops && succ
       ? (!handled
-        ? `<button type="button" class="btn primary" data-al="review" data-i="${i}" title="复核排除、标记误报或确认处置，同步消减大屏疑似攻击成功计数">消减处置</button> `
+        ? `<button type="button" class="btn primary" data-al="review" data-i="${i}" title="复核排除、标记误报或确认处置，同步消减大屏疑似攻击成功计数">核查消减</button> `
         : (a.review ? `<button type="button" class="btn" data-al="restore" data-i="${i}" title="撤销消减，恢复为待核查并恢复大屏计数">恢复</button> ` : ''))
       : '';
+    const reviewMeta = a.review && (a.review_by || a.review_note)
+      ? `<div class="al-review-meta" title="${esc([a.review_by, a.review_note].filter(Boolean).join(' · '))}">${esc([a.review_by, a.review_note].filter(Boolean).join(' · '))}</div>`
+      : '';
+    const fpLabel = succ ? '加抑制规则' : '标记误报';
+    const fpTitle = succ ? '创建误报抑制规则（之后同类不再告警），并同步消减匹配的疑似成功计数' : '生成误报抑制规则，之后同类命中不再告警';
     return `<tr class="${handled ? 'al-handled' : ''}">
     ${hasSucc ? `<td class="chk">${succ ? `<input type="checkbox" data-al-sel="${a.id}" ${alSel.has(a.id) ? 'checked' : ''} aria-label="选择告警 #${a.id}">` : ''}</td>` : ''}
     <td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)}</td>
     <td><b>${esc(a.name)}</b><div class="muted">${esc(a.category)} · ${esc(PHASE[a.phase] || a.phase)}</div></td>
     <td>${ipLink(a.src_ip)}<div class="muted">${esc(a.location || '')}</div></td>
     <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${a.status ? ` <span class="muted">[${a.status}]</span>` : ''}${assetLine(a)}</td>
-    <td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
+    <td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}${reviewMeta}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
     <td class="nowrap">${reviewBtn}${a.incident_id ? `<button type="button" class="btn link" data-al="inc" data-i="${i}" title="打开所属的安全事件">事件 #${a.incident_id}</button>` : ''}
-      ${ops ? `<button type="button" class="btn" data-al="fp" data-i="${i}" title="生成误报抑制规则，之后同类命中不再告警">标记误报</button>` : ''}
+      ${ops ? `<button type="button" class="btn" data-al="fp" data-i="${i}" title="${fpTitle}">${fpLabel}</button>` : ''}
       ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`;
   }).join('');
   const cols = hasSucc ? 9 : 8;
@@ -1948,7 +2011,7 @@ async function openIP(ip) {
 
   const v6 = ip.includes(':');
   const advice = [];
-  if (s.successes > 0) advice.push('存在疑似成功的攻击，请优先排查被攻击资产是否已失陷（检查进程、计划任务、WebShell 与异常外连）。');
+  if (s.success_pending > 0) advice.push('存在待核查的疑似成功攻击，请优先排查被攻击资产是否已失陷（检查进程、计划任务、WebShell 与异常外连）。');
   if ((s.categories || []).includes('暴力破解')) advice.push('存在暴力破解行为：检查相关账号登录记录，启用登录失败锁定与多因素认证。');
   if (g.hosting) advice.push('来源为 IDC/云主机，通常为被控肉鸡或攻击者租用的 VPS，可向其云厂商提交滥用投诉（见 WHOIS 中的 abuse 邮箱）。');
   if (g.proxy) advice.push('来源被标记为代理/VPN 出口，攻击者真实位置可能在其后方，需结合其他线索综合研判。');
@@ -1997,7 +2060,7 @@ async function openIP(ip) {
       <div class="k">首次出现</div><div>${esc(fmtTime(p.first_seen))}</div>
       <div class="k">最近活动</div><div>${esc(fmtTime(p.last_seen))}</div>
       <div class="k">事件统计</div><div>总计 ${num(p.events)} · Web 请求 ${num(p.web_reqs)} · 防火墙 ${num(p.fw_events)}（拒绝 ${num(p.denied)}）</div>
-      <div class="k">攻击统计</div><div>攻击命中 ${num(p.attacks)} 次 · <span class="res-success">疑似成功 ${num(p.successes)}</span> · 结果分布 ${sortedEntries(p.results, 6).map(([k, v]) => `${esc(RESULT[k] || k)} ${v}`).join(' / ')}</div>
+      <div class="k">攻击统计</div><div>攻击命中 ${num(p.attacks)} 次 · ${p.successes ? (s.success_pending > 0 ? `<span class="res-success">疑似成功 ${num(s.success_pending)}</span>${s.success_pending < p.successes ? ` <span class="muted">（累计 ${num(p.successes)}，已消减 ${num(p.successes - s.success_pending)}）</span>` : ''}` : `<span class="succ-done">疑似成功 ${num(p.successes)}（已全部消减）</span>`) : '<span class="muted">疑似成功 0</span>'} · 结果分布 ${sortedEntries(p.results, 6).map(([k, v]) => `${esc(RESULT[k] || k)} ${v}`).join(' / ')}</div>
     </div>
     <h4>攻击链</h4><div class="chain">${chainSteps}</div>
     ${(d.techniques || []).length ? `<h4>ATT&amp;CK 技术</h4><div class="chips">${d.techniques.map((t) => `<span class="chip" title="${esc(t.tactic_name)} · ${esc(t.name)}">${esc(t.id)} ${esc(t.name)} <span class="muted">${esc(t.tactic_name)} × ${num(t.hits)}</span></span>`).join('')}</div>` : ''}

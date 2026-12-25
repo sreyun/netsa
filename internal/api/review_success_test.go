@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,10 +147,32 @@ func TestAlertReviewAllUndoAndSuppressionLinkage(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.SuccessPending != 0 || res.RecentSuccess != 0 {
-		t.Fatalf("全部消减返回值应为 0: %+v", res)
+	if res.SuccessPending != 0 || res.RecentSuccess != 0 || res.ClearID == 0 {
+		t.Fatalf("全部消减返回值应清零并记录 ClearID: %+v", res)
 	}
 	if o := getOverview(); o.Totals.Success != 0 || o.RecentSuccess != 0 {
 		t.Fatalf("全部消减后总览应为 0: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+
+	// 验证 Prometheus /metrics 输出新增的 pending / dismissed 指标且格式规范
+	mrec := do(h, http.MethodGet, "/metrics", "", viewer)
+	if mrec.Code != http.StatusOK {
+		t.Fatalf("/metrics: %d", mrec.Code)
+	}
+	mbody := mrec.Body.String()
+	checkExposition(t, mbody)
+	for _, want := range []string{"netsa_attacks_success_pending 0", "netsa_attacks_success_recent_pending 0", "netsa_attacks_success_dismissed 4"} {
+		if !strings.Contains(mbody, want) {
+			t.Fatalf("/metrics 缺少期望指标 %q", want)
+		}
+	}
+
+	// 验证通过 API 撤销全部消减：重新打开联动关闭的事件，待核查数恢复为 1
+	urec := do(h, http.MethodPost, "/api/alerts/review", `{"undo_clear_id":`+strconv.FormatUint(res.ClearID, 10)+`}`, analyst)
+	if urec.Code != http.StatusOK {
+		t.Fatalf("撤销核销失败: %d %s", urec.Code, urec.Body.String())
+	}
+	if o := getOverview(); o.Totals.Success != 1 || o.RecentSuccess != 1 {
+		t.Fatalf("撤销核销后应恢复为 1: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
 	}
 }

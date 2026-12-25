@@ -186,7 +186,10 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	p.metric("netsa_events_total", "counter", "记录的事件数（按类型）", float64(m.Totals.Firewall), "kind", "firewall")
 	p.metric("netsa_attacks_total", "counter", "攻击命中数", float64(m.Totals.Attacks))
 	p.metric("netsa_attacks_blocked_total", "counter", "已拦截的攻击数", float64(m.Totals.Blocked))
-	p.metric("netsa_attacks_success_total", "counter", "疑似攻击成功数", float64(m.Totals.Success))
+	p.metric("netsa_attacks_success_total", "counter", "疑似攻击成功累计检出数", float64(m.Totals.Success))
+	p.metric("netsa_attacks_success_pending", "gauge", "当前待核查的疑似攻击成功数（与大屏一致）", float64(m.SuccessPending))
+	p.metric("netsa_attacks_success_recent_pending", "gauge", "最近 60 分钟待核查的疑似攻击成功数（与大屏一致）", float64(m.RecentSuccess))
+	p.metric("netsa_attacks_success_dismissed", "gauge", "已通过处置或核查消减的疑似攻击成功数", float64(m.SuccessDismissed))
 	p.metric("netsa_alerts_total", "counter", "产生的告警数", float64(m.Totals.Alerts))
 	if s.Exposure != nil {
 		p.metric("netsa_exposure_enabled", "gauge", "是否启用对外发布服务清单（DNAT 映射）", b2f(s.Exposure.Enforcing()))

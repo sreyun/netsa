@@ -51,7 +51,11 @@ func (s *Server) BuildReport() alert.Event {
 	if d.Attacks > 0 {
 		block = fmt.Sprintf("，拦截率 %.1f%%", float64(d.Blocked)*100/float64(d.Attacks))
 	}
-	line("近 24 小时攻击 %d 次%s%s，疑似成功 %d 次", d.Attacks, trend, block, d.Success)
+	if d.DismissedSuccess > 0 {
+		line("近 24 小时攻击 %d 次%s%s，疑似成功待核查 %d 次（已处置/消减 %d 次）", d.Attacks, trend, block, d.Success, d.DismissedSuccess)
+	} else {
+		line("近 24 小时攻击 %d 次%s%s，疑似成功 %d 次", d.Attacks, trend, block, d.Success)
+	}
 	line("活动攻击源 %d 个（新增 %d 个），其中高危以上 %d 个", d.Attackers, d.NewAttackers, d.HighActive)
 	if n := len(a.Compromised); n > 0 {
 		high := 0

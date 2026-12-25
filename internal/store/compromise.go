@@ -129,10 +129,13 @@ type Compromised struct {
 // 攻击成功即意味着可在服务器上执行代码或已植入后门的攻击类型，研判为高置信失陷。
 var highImpact = map[string]bool{"WebShell后门": true, "命令/代码执行": true, "表达式注入": true, "反序列化": true, CatC2: true}
 
-// findingResolvedLocked 判断攻击面中的疑似成功 / 失陷发现是否已通过事件处置闭环（调用方持读锁）。
-// 仅当关联的所有来源 IP（主机类为资产主机自身）均存在事件且最新事件全部已关闭时返回 true；
-// 一旦重新打开事件或同一来源再次发起攻击产生新活跃事件，自动恢复计入。
-func (s *Store) findingResolvedLocked(f *Finding, kind string) bool {
+// findingResolvedLocked 判断攻击面中的疑似成功 / 失陷发现是否已通过事件处置、全量明细核查或全局核销闭环（调用方持读锁）。
+//   - 主机类失陷迹象：资产主机的最新事件已关闭；
+//   - Web 攻击成功研判：所有关联来源 IP 的最新事件已关闭或全部可见疑似成功告警均已人工核查，
+//     或该发现最后发生时间不晚于已生效的全局核销水位（解决历史事件已淘汰导致的陈年红字）。
+//
+// 一旦重新打开事件、撤销核销或再次出现新的攻击成功，自动恢复计入。
+func (s *Store) findingResolvedLocked(f *Finding, kind string, activeStats map[uint64]*activeIncAlertStat, clearedBefore time.Time) bool {
 	if kind == "host" {
 		if id, ok := s.incByKey[f.Asset]; ok {
 			if inc := s.incidents[id]; inc != nil && !inc.active() {
@@ -141,16 +144,14 @@ func (s *Store) findingResolvedLocked(f *Finding, kind string) bool {
 		}
 		return false
 	}
+	if !clearedBefore.IsZero() && !f.LastSeen.IsZero() && !f.LastSeen.After(clearedBefore) {
+		return true
+	}
 	if len(f.IPs) == 0 {
 		return false
 	}
 	for _, ip := range f.IPs {
-		id, ok := s.incByKey[ip]
-		if !ok {
-			return false
-		}
-		inc := s.incidents[id]
-		if inc == nil || inc.active() {
+		if !s.ipSuccessClearedLocked(ip, activeStats) {
 			return false
 		}
 	}
@@ -161,6 +162,8 @@ func (s *Store) findingResolvedLocked(f *Finding, kind string) bool {
 func (s *Store) compromisedLocked() []*Compromised {
 	byAsset := map[string]*Compromised{}
 	var out []*Compromised
+	activeStats, _, _ := s.collectActiveAlertStatsLocked(false)
+	clearedBefore := s.successClearedBeforeLocked()
 	for _, f := range s.surf.Findings {
 		var kind string
 		switch f.Category {
@@ -176,7 +179,7 @@ func (s *Store) compromisedLocked() []*Compromised {
 		default:
 			continue
 		}
-		if s.findingResolvedLocked(f, kind) {
+		if s.findingResolvedLocked(f, kind, activeStats, clearedBefore) {
 			continue
 		}
 		c := byAsset[kind+"|"+f.Asset]

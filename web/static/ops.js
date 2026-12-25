@@ -97,7 +97,7 @@ async function loadIncidents() {
     <td><b>${esc(i.title)}</b><div class="cell-chips">${(i.phases || []).map((ph) => `<span class="chip">${esc(PHASE[ph] || ph)}</span>`).join('')}${(i.assets || []).map((a) => `<span class="chip ${i.asset_level === 'core' ? 'warn' : ''}">资产 ${esc(a)}</span>`).join('')}</div></td>
     <td>${badge(i.severity)}${i.ai_from ? `<div class="muted" style="font-size:12px" title="模型判为疑似误报，等级已下调，待分析员确认">原${esc(SEV_LABEL[i.ai_from] || i.ai_from)} · AI 下调</div>` : ''}</td><td class="nowrap">${statusChip(i.status)}</td>
     <td class="nowrap">${esc(i.assignee || '-')}</td>
-    <td class="num">${num(i.alerts)}${i.hits && i.hits !== i.alerts ? `<div class="muted" style="font-size:12px" title="同一规则在节流窗口内只记录前若干条告警，其余命中只计数">命中 ${num(i.hits)}</div>` : ''}${i.success ? `<div class="res-success" style="font-size:12px">${i.success} 次疑似成功</div>` : ''}</td>
+    <td class="num">${num(i.alerts)}${i.hits && i.hits !== i.alerts ? `<div class="muted" style="font-size:12px" title="同一规则在节流窗口内只记录前若干条告警，其余命中只计数">命中 ${num(i.hits)}</div>` : ''}${i.success ? (['resolved', 'false_positive', 'ignored'].includes(i.status) ? `<div class="succ-done">${num(i.success)} 次疑似成功（已消减）</div>` : `<div class="res-success" style="font-size:12px">${num(i.success)} 次疑似成功</div>`) : ''}</td>
     <td class="nowrap muted">${esc(fmtShort(i.first_seen))}<br>${esc(fmtShort(i.last_seen))}</td>
     <td class="nowrap">${incDue(i)}</td><td class="num">${i.notes || ''}</td></tr>`).join('');
   $('#incTable').innerHTML = `<thead><tr>${ops ? '<th class="chk"><input type="checkbox" id="incAll" aria-label="全选本页"></th>' : ''}<th>编号</th><th>事件</th><th>等级</th><th>状态</th><th>负责人</th><th class="num">告警</th><th>首次 / 最近</th><th>处置时限</th><th class="num">记录</th></tr></thead><tbody>${rows || empty(ops ? 10 : 9, '没有符合条件的事件')}</tbody>`;
@@ -195,20 +195,24 @@ async function openIncident(id) {
     const handled = succ && isAlertHandled(a);
     const revBtn = canOperate() && succ
       ? (!handled
-        ? `<button type="button" class="btn primary" data-ia="review" data-k="${k}" title="复核排除、标记误报或确认处置，同步消减大屏计数">消减</button> `
+        ? `<button type="button" class="btn primary" data-ia="review" data-k="${k}" title="复核排除、标记误报或确认处置，同步消减大屏计数">核查消减</button> `
         : (a.review ? `<button type="button" class="btn" data-ia="restore" data-k="${k}" title="恢复为待核查">恢复</button> ` : ''))
       : '';
+    const revMeta = a.review && (a.review_by || a.review_note)
+      ? `<div class="al-review-meta">${esc([a.review_by, a.review_note].filter(Boolean).join(' · '))}</div>`
+      : '';
     return `<tr class="${handled ? 'al-handled' : ''}"><td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)} ${esc(a.name)}</td>
-    <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${assetLine(a)}</td><td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
-    <td class="nowrap">${revBtn}${canOperate() ? `<button type="button" class="btn" data-ia="fp" data-k="${k}">标记误报</button>` : ''}${canOperate() && meta.rawlog ? ` <button type="button" class="btn" data-ia="raw" data-k="${k}">原始日志</button>` : ''}</td></tr>`;
+    <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${assetLine(a)}</td><td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}${revMeta}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
+    <td class="nowrap">${revBtn}${canOperate() ? `<button type="button" class="btn" data-ia="fp" data-k="${k}">${succ ? '加抑制规则' : '标记误报'}</button>` : ''}${canOperate() && meta.rawlog ? ` <button type="button" class="btn" data-ia="raw" data-k="${k}">原始日志</button>` : ''}</td></tr>`;
   }).join('');
+  const incClosed = ['resolved', 'false_positive', 'ignored'].includes(d.status);
   $('#incBody').innerHTML = `
     <div class="inc-head"><b>${esc(d.title)}</b></div>
     <div class="kv">
       <div class="k">来源</div><div>${ipLink(d.key)} <span class="muted">${esc(d.location || '')}</span> <button type="button" class="btn sm" id="incBlock" hidden>申请封禁</button>
         ${canOperate() ? `<a class="btn sm" href="/api/incidents/${d.id}/evidence" download title="打包事件详情、时间线、来源画像、资产攻击链路、原始日志与 SHA-256 哈希清单">导出取证包</a>` : ''}</div>
       <div class="k">时间</div><div>${esc(fmtTime(d.first_seen))} ~ ${esc(fmtTime(d.last_seen))}</div>
-      <div class="k">告警</div><div>${num(d.alerts)} 条${d.muted ? ` <span class="muted">（累计命中 ${num(d.hits)} 次，其中 ${num(d.muted)} 次同类命中按规则节流未生成告警）</span>` : d.hits && d.hits !== d.alerts ? ` <span class="muted">（累计命中 ${num(d.hits)} 次）</span>` : ''}${d.success ? ` · <span class="res-success">疑似成功 ${d.success} 次</span>` : ''}</div>
+      <div class="k">告警</div><div>${num(d.alerts)} 条${d.muted ? ` <span class="muted">（累计命中 ${num(d.hits)} 次，其中 ${num(d.muted)} 次同类命中按规则节流未生成告警）</span>` : d.hits && d.hits !== d.alerts ? ` <span class="muted">（累计命中 ${num(d.hits)} 次）</span>` : ''}${d.success ? (incClosed ? ` · <span class="succ-done">疑似成功 ${num(d.success)} 次（已随事件关闭消减）</span>` : ` · <span class="res-success">疑似成功 ${num(d.success)} 次</span> <span class="muted">（关闭事件将同步消减大屏计数）</span>`) : ''}</div>
       <div class="k">攻击类型</div><div>${(d.categories || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('') || '-'}</div>
       <div class="k">攻击阶段</div><div>${(d.phases || []).map((p) => `<span class="chip">${esc(PHASE[p] || p)}</span>`).join('') || '-'}</div>
       ${(d.assets || []).length ? `<div class="k">涉及资产</div><div>${d.assets.map((a) => `<span class="chip">${esc(a)}</span>`).join('')} ${IMPC(d.asset_level)}</div>` : ''}
@@ -379,6 +383,7 @@ $('#supForm').addEventListener('submit', (e) => {
       }
       closeModal('supModal');
       alertSig = '';
+      if (supAlert?.result === 'success') ui.toast('已添加误报抑制规则，匹配的疑似成功计数已同步消减');
       if (!$('#incModal').hidden && inc.cur) openIncident(inc.cur.id).catch(console.error);
       if (currentTab === 'incidents') loadIncidents().catch(console.error);
       if (currentTab === 'alerts') loadAlerts().catch(console.error);

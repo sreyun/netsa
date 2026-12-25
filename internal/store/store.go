@@ -1002,6 +1002,11 @@ func (s *Store) Maintain() {
 					delete(inc.SuccessAt, m)
 				}
 			}
+			for m := range inc.DismissedMutedAt {
+				if m < incCut {
+					delete(inc.DismissedMutedAt, m)
+				}
+			}
 		}
 		for m := range s.dismissedBuckets {
 			if m < incCut {

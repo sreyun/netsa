@@ -155,6 +155,9 @@ func (s *Server) alertReview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, code, err.Error())
 			return
 		}
+		if len(res.Incidents) > 0 {
+			s.learnFeedback(res.Incidents, user)
+		}
 		s.cache.clear()
 		writeJSON(w, res)
 		return

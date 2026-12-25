@@ -41,18 +41,22 @@ type AlertReviewUpdate struct {
 	LinkIncident bool   `json:"link_incident"`
 }
 
-// SuccessClearRecord 记录一次「全部消减 / 核销剩余历史疑似成功」操作，支持审计与一键撤销。
+// SuccessClearRecord 记录一次「全部消减 / 批量核销疑似成功」操作，支持审计查看与一键完整撤销。
 type SuccessClearRecord struct {
-	ID       uint64          `json:"id"`
-	Time     time.Time       `json:"time"`
-	User     string          `json:"user"`
-	Review   string          `json:"review"`
-	Note     string          `json:"note,omitempty"`
-	Residual int64           `json:"residual"` // 除明细与关闭事件外额外核销的历史/节流残留计数
-	Alerts   int             `json:"alerts"`   // 本次同步核查的告警条数
-	AlertIDs []uint64        `json:"alert_ids,omitempty"`
-	Buckets  map[int64]int64 `json:"buckets,omitempty"` // 本次按分钟桶核销的近期计数
-	Undone   bool            `json:"undone,omitempty"`
+	ID            uint64            `json:"id"`
+	Time          time.Time         `json:"time"`
+	User          string            `json:"user"`
+	Review        string            `json:"review"`
+	Note          string            `json:"note,omitempty"`
+	Residual      int64             `json:"residual"`                 // 除明细与关闭事件外额外核销的历史/节流残留计数
+	Alerts        int               `json:"alerts"`                   // 本次同步核查的告警条数
+	Incidents     int               `json:"incidents,omitempty"`      // 本次联动关闭的事件数
+	AlertIDs      []uint64          `json:"alert_ids,omitempty"`      // 本次核查的告警 ID（撤销时恢复）
+	IncidentIDs   []uint64          `json:"incident_ids,omitempty"`   // 本次联动关闭的事件 ID（撤销时重新打开）
+	PrevStatuses  map[uint64]string `json:"prev_statuses,omitempty"`  // 联动关闭前各事件原状态
+	Buckets       map[int64]int64   `json:"buckets,omitempty"`        // 本次按真实分钟桶核销的近期计数
+	ClearedBefore time.Time         `json:"cleared_before,omitempty"` // 全局核销时的日志时间水位（用于消减陈年失陷发现）
+	Undone        bool              `json:"undone,omitempty"`
 }
 
 // AlertReviewResult 返回受影响的告警、联动更新后的事件以及最新大屏计数。
@@ -134,48 +138,40 @@ func (s *Store) alertViewLocked(a *model.Alert) *model.Alert {
 	return &c
 }
 
-// dismissedSuccessLocked 统计已通过「事件关闭」、「疑似成功明细人工核查」及「手动核销」消减的疑似攻击成功次数。
-//   - 所属事件已关闭时整件按 inc.Success 扣减，不再重复计算该事件下单独核查过的告警，避免双重消减；
-//   - 活跃事件若其保留在内存中的所有疑似成功告警均已人工核查（0 条待核查且至少 1 条已核查/已淘汰核查），
-//     则该事件下因节流合并未生成告警的疑似成功命中一并消减，避免“列表已清空、大屏仍残留节流数字”；
-//   - recentCut > 0 时同时统计最近 60 分钟（minute >= recentCut）的消减次数。调用方持读锁或写锁。
-func (s *Store) dismissedSuccessLocked(recentCut int64) (total, recent int64) {
-	total = s.dismissedSuccess + s.manualDismissed
-	if recentCut > 0 {
-		for m, c := range s.dismissedBuckets {
-			if m >= recentCut && c > 0 {
-				recent += c
-			}
-		}
-	}
+// activeIncAlertStat 汇总单个活跃事件在内存中保留的疑似成功告警核查情况。
+type activeIncAlertStat struct {
+	reviewed  int
+	pending   int
+	revBucket map[int64]int64
+}
 
-	// 统计各活跃事件在内存中保留的疑似成功告警：已核查条数 vs 待核查条数
-	type incAlertStat struct {
-		reviewed int
-		pending  int
-		recRev   int64
+// collectActiveAlertStatsLocked 收集活跃事件在内存告警缓冲区中的疑似成功核查状态，以及无所属事件的孤立已核查告警。
+func (s *Store) collectActiveAlertStatsLocked(needBuckets bool) (stats map[uint64]*activeIncAlertStat, orphanTotal int64, orphanBuckets map[int64]int64) {
+	stats = map[uint64]*activeIncAlertStat{}
+	if needBuckets {
+		orphanBuckets = map[int64]int64{}
 	}
-	activeStats := map[uint64]*incAlertStat{}
-	var orphanTotal, orphanRecent int64
 	for _, a := range s.alerts {
 		if a == nil || a.Result != model.ResultSuccess || s.excluded[a.RuleID] {
 			continue
 		}
 		if a.IncidentID != 0 {
-			inc := s.incidents[a.IncidentID]
-			if inc != nil {
+			if inc := s.incidents[a.IncidentID]; inc != nil {
 				if !inc.active() {
 					continue // 已关闭事件按整件 inc.Success 统一扣减
 				}
-				st := activeStats[a.IncidentID]
+				st := stats[a.IncidentID]
 				if st == nil {
-					st = &incAlertStat{}
-					activeStats[a.IncidentID] = st
+					st = &activeIncAlertStat{}
+					stats[a.IncidentID] = st
 				}
 				if a.Review != "" {
 					st.reviewed++
-					if recentCut > 0 && a.Time.Unix()/60 >= recentCut {
-						st.recRev++
+					if needBuckets {
+						if st.revBucket == nil {
+							st.revBucket = map[int64]int64{}
+						}
+						st.revBucket[a.Time.Unix()/60]++
 					}
 				} else {
 					st.pending++
@@ -185,13 +181,47 @@ func (s *Store) dismissedSuccessLocked(recentCut int64) (total, recent int64) {
 		}
 		if a.Review != "" {
 			orphanTotal++
-			if recentCut > 0 && a.Time.Unix()/60 >= recentCut {
-				orphanRecent++
+			if needBuckets {
+				orphanBuckets[a.Time.Unix()/60]++
 			}
 		}
 	}
+	return stats, orphanTotal, orphanBuckets
+}
+
+// dismissedDetailsLocked 计算全量已消减疑似成功数、recentCut 之后的近期消减数，
+// 以及可选的逐分钟消减分布（用于精准时间窗核销与 24 小时日报扣减，绝不吞掉未来新攻击）。调用方持读锁或写锁。
+func (s *Store) dismissedDetailsLocked(recentCut int64, needByMinute bool) (total, recent int64, byMinute map[int64]int64) {
+	trackMin := needByMinute || recentCut > 0
+	if needByMinute {
+		byMinute = map[int64]int64{}
+	}
+	addMin := func(m, c int64) {
+		if c <= 0 {
+			return
+		}
+		if recentCut > 0 && m >= recentCut {
+			recent += c
+		}
+		if needByMinute {
+			byMinute[m] += c
+		}
+	}
+
+	total = s.dismissedSuccess + s.manualDismissed
+	if trackMin {
+		for m, c := range s.dismissedBuckets {
+			addMin(m, c)
+		}
+	}
+
+	stats, orphanTotal, orphanBuckets := s.collectActiveAlertStatsLocked(trackMin)
 	total += orphanTotal
-	recent += orphanRecent
+	if trackMin {
+		for m, c := range orphanBuckets {
+			addMin(m, c)
+		}
+	}
 
 	for id, inc := range s.incidents {
 		if inc == nil || inc.Success <= 0 {
@@ -199,44 +229,62 @@ func (s *Store) dismissedSuccessLocked(recentCut int64) (total, recent int64) {
 		}
 		if !inc.active() {
 			total += int64(inc.Success)
-			if recentCut > 0 {
+			if trackMin {
 				for m, c := range inc.SuccessAt {
-					if m >= recentCut {
-						recent += int64(c)
-					}
+					addMin(m, int64(c))
 				}
 			}
 			continue
 		}
-		st := activeStats[id]
-		rev := 0
-		pend := 0
-		var recRev int64
+		st := stats[id]
+		rev, pend := 0, 0
 		if st != nil {
-			rev, pend, recRev = st.reviewed, st.pending, st.recRev
+			rev, pend = st.reviewed, st.pending
 		}
-		// 活跃事件下没有任何待核查的疑似成功告警，且至少有人工核查记录：
-		// 该事件全部疑似成功（含节流未生成告警的重复命中）均已消减。
-		if pend == 0 && (rev > 0 || inc.DismissedEvicted > 0) {
+		// 活跃事件下已无待核查的疑似成功告警，且至少存在核查记录：整件（含节流）均已消减。
+		// 否则按「已核查告警数 + 已淘汰核查数 + 此前全部核查时锁定的历史节流数」扣减，新攻击进来不会复活旧节流。
+		if pend == 0 && (rev > 0 || inc.DismissedEvicted > 0 || inc.DismissedMuted > 0) {
 			total += int64(inc.Success)
-			if recentCut > 0 {
-				var byBucket int64
+			if trackMin {
+				// 逐分钟取 SuccessAt 与已核查告警分钟桶的较大值，兼容旧快照缺分钟桶的情况
+				seen := map[int64]bool{}
 				for m, c := range inc.SuccessAt {
-					if m >= recentCut {
-						byBucket += int64(c)
+					v := int64(c)
+					if st != nil && st.revBucket[m] > v {
+						v = st.revBucket[m]
+					}
+					addMin(m, v)
+					seen[m] = true
+				}
+				if st != nil {
+					for m, c := range st.revBucket {
+						if !seen[m] {
+							addMin(m, c)
+						}
 					}
 				}
-				if byBucket < recRev {
-					byBucket = recRev
-				}
-				recent += byBucket
 			}
 		} else {
-			sub := int64(min(rev+inc.DismissedEvicted, inc.Success))
+			sub := int64(min(rev+inc.DismissedEvicted+inc.DismissedMuted, inc.Success))
 			total += sub
-			recent += recRev
+			if trackMin {
+				if st != nil {
+					for m, c := range st.revBucket {
+						addMin(m, c)
+					}
+				}
+				for m, c := range inc.DismissedMutedAt {
+					addMin(m, int64(c))
+				}
+			}
 		}
 	}
+	return total, recent, byMinute
+}
+
+// dismissedSuccessLocked 兼容封装，返回总消减数与近 60 分钟消减数。
+func (s *Store) dismissedSuccessLocked(recentCut int64) (total, recent int64) {
+	total, recent, _ = s.dismissedDetailsLocked(recentCut, false)
 	return total, recent
 }
 
@@ -258,7 +306,7 @@ func (s *Store) successStatsLocked() (pending, recentPending, dismissed, raw int
 			}
 		}
 	}
-	deductTotal, deductRecent := s.dismissedSuccessLocked(cut)
+	deductTotal, deductRecent, _ := s.dismissedDetailsLocked(cut, false)
 	if deductTotal > raw {
 		deductTotal = raw
 	}
@@ -269,6 +317,123 @@ func (s *Store) successStatsLocked() (pending, recentPending, dismissed, raw int
 		recentPending = pending
 	}
 	return pending, recentPending, dismissed, raw
+}
+
+// successClearedBeforeLocked 返回当前生效（未撤销）的全局核销记录中最新的日志时间水位（调用方持读锁或写锁）。
+func (s *Store) successClearedBeforeLocked() time.Time {
+	var best time.Time
+	for i := range s.successClears {
+		rec := &s.successClears[i]
+		if !rec.Undone && rec.ClearedBefore.After(best) {
+			best = rec.ClearedBefore
+		}
+	}
+	return best
+}
+
+// ipSuccessClearedLocked 判断某个来源 IP 的疑似成功是否已通过事件关闭或全部明细核查处置完毕（调用方持读锁）。
+func (s *Store) ipSuccessClearedLocked(ip string, stats map[uint64]*activeIncAlertStat) bool {
+	id, ok := s.incByKey[ip]
+	if !ok {
+		return false
+	}
+	inc := s.incidents[id]
+	if inc == nil {
+		return false
+	}
+	if !inc.active() {
+		return true
+	}
+	if inc.Success <= 0 {
+		return false
+	}
+	st := stats[id]
+	rev, pend := 0, 0
+	if st != nil {
+		rev, pend = st.reviewed, st.pending
+	}
+	return pend == 0 && (rev > 0 || inc.DismissedEvicted > 0 || inc.DismissedMuted > 0)
+}
+
+// ipPendingSuccessLocked 计算单个攻击源当前待核查的疑似成功数（用于攻击溯源列表与 IP 详情，调用方持读锁）。
+func (s *Store) ipPendingSuccessLocked(p *IPProfile) int64 {
+	if p == nil || p.Successes <= 0 {
+		return 0
+	}
+	if cb := s.successClearedBeforeLocked(); !cb.IsZero() && !p.LastSeen.After(cb) {
+		return 0
+	}
+	var dismissed int64
+	for id, inc := range s.incidents {
+		if inc == nil || inc.Key != p.IP || inc.Success <= 0 {
+			continue
+		}
+		if !inc.active() {
+			dismissed += int64(inc.Success)
+			continue
+		}
+		var rev, pend int
+		for _, a := range s.alerts {
+			if a != nil && a.IncidentID == id && a.Result == model.ResultSuccess && !s.excluded[a.RuleID] {
+				if a.Review != "" {
+					rev++
+				} else {
+					pend++
+				}
+			}
+		}
+		if pend == 0 && (rev > 0 || inc.DismissedEvicted > 0 || inc.DismissedMuted > 0) {
+			dismissed += int64(inc.Success)
+		} else {
+			dismissed += int64(min(rev+inc.DismissedEvicted+inc.DismissedMuted, inc.Success))
+		}
+	}
+	return max(p.Successes-dismissed, 0)
+}
+
+// settleActiveIncidentMutedLocked 在活跃事件的告警核查状态发生变化后，锁定或释放其节流合并消减数（调用方持写锁）：
+//   - 当所有内存中保留的疑似成功告警均已核查（pend == 0）时，将当前未覆盖的节流差额锁定进 DismissedMuted / DismissedMutedAt，
+//     避免日后同一事件下新来 1 条疑似成功告警时，先前已消减的节流计数重新复活；
+//   - 当撤销某条告警核查（restoring == true）时，清空 DismissedMuted / DismissedMutedAt 恢复原状。
+func (s *Store) settleActiveIncidentMutedLocked(inc *Incident, restoring bool) {
+	if inc == nil || !inc.active() || inc.Success <= 0 {
+		return
+	}
+	if restoring {
+		inc.DismissedMuted = 0
+		inc.DismissedMutedAt = nil
+		return
+	}
+	var rev, pend int
+	revAt := map[int64]int{}
+	for _, a := range s.alerts {
+		if a == nil || a.IncidentID != inc.ID || a.Result != model.ResultSuccess || s.excluded[a.RuleID] {
+			continue
+		}
+		if a.Review != "" {
+			rev++
+			revAt[a.Time.Unix()/60]++
+		} else {
+			pend++
+		}
+	}
+	if pend != 0 || (rev == 0 && inc.DismissedEvicted == 0) {
+		return
+	}
+	gap := inc.Success - (rev + inc.DismissedEvicted + inc.DismissedMuted)
+	if gap > 0 {
+		inc.DismissedMuted += gap
+	}
+	// 同步锁定节流差额对应的分钟桶
+	for m, c := range inc.SuccessAt {
+		already := revAt[m] + inc.DismissedMutedAt[m]
+		if diff := c - already; diff > 0 {
+			if inc.DismissedMutedAt == nil {
+				inc.DismissedMutedAt = map[int64]int{}
+			}
+			inc.DismissedMutedAt[m] += diff
+		}
+	}
 }
 
 // reviewAlertLocked 写时复制地更新告警的核查结论，并同步替换攻击源画像最近告警中的指针。调用方持写锁。
@@ -351,14 +516,16 @@ func (s *Store) ReviewAlerts(ids []uint64, user string, u AlertReviewUpdate) (*A
 		targets = append(targets, idx)
 	}
 
-	res := s.applyReviewLocked(targets, user, u, now)
+	res, _ := s.applyReviewLocked(targets, user, u, now)
 	res.SuccessPending, res.RecentSuccess, res.SuccessDismiss, _ = s.successStatsLocked()
 	return res, nil
 }
 
-// applyReviewLocked 对指定下标的疑似成功告警执行核查并写入事件时间线与预写日志（调用方持写锁）。
-func (s *Store) applyReviewLocked(targets []int, user string, u AlertReviewUpdate, now time.Time) *AlertReviewResult {
-	res := &AlertReviewResult{Alerts: make([]*model.Alert, 0, len(targets)), ReviewedCount: len(targets)}
+// applyReviewLocked 对指定下标的疑似成功告警执行核查并写入事件时间线与预写日志（调用方持写锁），
+// 同时返回本次联动关闭的事件原状态映射（供全量核销记录实现完整撤销）。
+func (s *Store) applyReviewLocked(targets []int, user string, u AlertReviewUpdate, now time.Time) (*AlertReviewResult, map[uint64]string) {
+	res := &AlertReviewResult{Alerts: make([]*model.Alert, 0, min(len(targets), 200)), ReviewedCount: len(targets)}
+	closedPrev := map[uint64]string{}
 	var reviewLogs []alertReviewJournal
 	incAlerts := map[uint64][]uint64{}
 	incOrder := make([]uint64, 0)
@@ -375,7 +542,7 @@ func (s *Store) applyReviewLocked(targets []int, user string, u AlertReviewUpdat
 		}
 	}
 
-	// 记录到所属事件时间线；如勾选联动关闭且事件仍在处理中，则同步关闭事件
+	// 记录到所属事件时间线；如勾选联动关闭且事件仍在处理中，则同步关闭事件；否则结算/回退活跃事件节流消减数
 	var touchedInc []*Incident
 	linkStatus := reviewToIncidentStatus(u.Review)
 	for _, incID := range incOrder {
@@ -391,10 +558,12 @@ func (s *Store) applyReviewLocked(targets []int, user string, u AlertReviewUpdat
 			action = fmt.Sprintf("疑似成功明细核查（%d 条）：%s", len(aids), AlertReviewLabel[u.Review])
 		}
 		if u.LinkIncident && linkStatus != "" && inc.active() {
+			closedPrev[inc.ID] = inc.Status
 			s.closeIncidentFromReviewLocked(inc, linkStatus, action, u.Review, u.Note, user, now)
 			touchedInc = append(touchedInc, inc)
 			res.Incidents = append(res.Incidents, inc.view(now))
 		} else {
+			s.settleActiveIncidentMutedLocked(inc, u.Review == "")
 			inc.Notes = appendNote(inc.Notes, IncidentNote{Time: now, User: user, Action: action, Text: u.Note})
 			inc.touch(now)
 			touchedInc = append(touchedInc, inc)
@@ -408,7 +577,7 @@ func (s *Store) applyReviewLocked(targets []int, user string, u AlertReviewUpdat
 	}
 	s.journalReviewsLocked(reviewLogs...)
 	s.journalLocked(touchedInc...)
-	return res
+	return res, closedPrev
 }
 
 // closeIncidentFromReviewLocked 联动关闭一个未关闭事件（调用方持写锁）。
@@ -468,8 +637,8 @@ func hasNarrowFilter(q AlertQuery) bool {
 
 // ReviewAllSuccess 批量消减所有符合条件的待核查疑似成功告警；
 //   - 如勾选 link_incident，同时联动关闭关联的未关闭事件（全局清零时也关闭告警已被环形缓冲区淘汰但仍有疑似成功计数的未关闭事件）；
-//   - 如未加窄筛选（全量清零或仅按时间范围如“近 60 分钟”下钻），同时核销因节流、告警淘汰、旧快照或无源攻击残留的待核查计数，
-//     并生成可撤销的 SuccessClearRecord 写入预写日志与快照。
+//   - 如未加窄筛选（全量清零或仅按时间范围如“近 60 分钟”下钻），按真实分钟桶精准核销因节流、告警淘汰、旧快照或无源攻击残留的待核查计数
+//     （绝不把旧分钟的消减堆到当前分钟，避免未来新攻击被吞单），并生成可完整撤销的 SuccessClearRecord 写入预写日志与快照。
 func (s *Store) ReviewAllSuccess(q AlertQuery, user string, u AlertReviewUpdate) (*AlertReviewResult, error) {
 	u.Note = strings.TrimSpace(u.Note)
 	if u.Review == "" || AlertReviewLabel[u.Review] == "" {
@@ -494,7 +663,7 @@ func (s *Store) ReviewAllSuccess(q AlertQuery, user string, u AlertReviewUpdate)
 		alertIDs = append(alertIDs, a.ID)
 	}
 
-	res := s.applyReviewLocked(targets, user, u, now)
+	res, closedPrev := s.applyReviewLocked(targets, user, u, now)
 	narrow := hasNarrowFilter(q)
 	global := !narrow && q.From.IsZero() && q.To.IsZero()
 
@@ -506,6 +675,7 @@ func (s *Store) ReviewAllSuccess(q AlertQuery, user string, u AlertReviewUpdate)
 			if inc == nil || !inc.active() || inc.Success <= 0 {
 				continue
 			}
+			closedPrev[inc.ID] = inc.Status
 			s.closeIncidentFromReviewLocked(inc, linkStatus, "疑似成功全部消减联动："+AlertReviewLabel[u.Review], u.Review, u.Note, user, now)
 			extraClosed = append(extraClosed, inc)
 			res.Incidents = append(res.Incidents, inc.view(now))
@@ -513,61 +683,90 @@ func (s *Store) ReviewAllSuccess(q AlertQuery, user string, u AlertReviewUpdate)
 		s.journalLocked(extraClosed...)
 	}
 
-	// 全局消减或纯时间范围消减（如大屏「近 1 小时疑似成功」下钻）：核销残留的历史/节流计数，确保大屏精准下降/归零
+	// 全局消减或纯时间范围消减（如大屏「近 1 小时疑似成功」下钻）：逐分钟精准核销净剩余计数
 	var residual int64
 	var clearedBuckets map[int64]int64
+	var clearedBefore time.Time
 	if !narrow {
-		remTotal, remRecent, _, _ := s.successStatsLocked()
+		remTotal, _, _, _ := s.successStatsLocked()
+		var cut int64
+		if !s.maxTime.IsZero() {
+			cut = s.maxTime.Add(-time.Hour).Unix() / 60
+		}
+		_, _, byMin := s.dismissedDetailsLocked(cut, true)
 		if global {
+			if !s.maxTime.IsZero() {
+				clearedBefore = s.maxTime
+			}
 			if remTotal > 0 {
 				residual = remTotal
 				s.manualDismissed += remTotal
 			}
-			if remRecent > 0 && !s.maxTime.IsZero() {
-				m := s.maxTime.Unix() / 60
-				s.addDismissedBucketLocked(m, remRecent)
-				clearedBuckets = map[int64]int64{m: remRecent}
+			// 按真实分钟桶写入每一分钟的净剩余，确保窗口滑动后不会吞掉未来新攻击
+			if !s.maxTime.IsZero() {
+				for m, b := range s.buckets {
+					if m < cut || b.Success <= 0 {
+						continue
+					}
+					if net := b.Success - byMin[m]; net > 0 {
+						s.addDismissedBucketLocked(m, net)
+						if clearedBuckets == nil {
+							clearedBuckets = map[int64]int64{}
+						}
+						clearedBuckets[m] += net
+					}
+				}
 			}
 		} else if !q.From.IsZero() {
-			// 纯时间范围消减（例如近 60 分钟）：按时间窗核销剩余的近期疑似成功计数
-			var want int64
 			fromM := q.From.Unix() / 60
 			toM := s.maxTime.Unix() / 60
 			if !q.To.IsZero() {
-				toM = q.To.Unix() / 60
+				// [From, To) 半开区间：若 To 恰好落在整分钟起点，取前一分钟
+				if q.To.Unix()%60 == 0 && q.To.After(q.From) {
+					toM = q.To.Unix()/60 - 1
+				} else {
+					toM = q.To.Unix() / 60
+				}
 			}
+			var sumNet int64
 			for m, b := range s.buckets {
-				if m >= fromM && m <= toM && b.Success > 0 {
-					want += b.Success
+				if m < fromM || m > toM || b.Success <= 0 {
+					continue
+				}
+				if net := b.Success - byMin[m]; net > 0 {
+					if remTotal-sumNet < net {
+						net = remTotal - sumNet
+					}
+					if net <= 0 {
+						break
+					}
+					s.addDismissedBucketLocked(m, net)
+					if clearedBuckets == nil {
+						clearedBuckets = map[int64]int64{}
+					}
+					clearedBuckets[m] += net
+					sumNet += net
 				}
 			}
-			// 若窗口覆盖近 60 分钟，以当前剩余的 remRecent 为上限避免超扣
-			if !s.maxTime.IsZero() && fromM <= s.maxTime.Add(-time.Hour).Unix()/60+1 && remRecent < want {
-				want = remRecent
-			}
-			if want > remTotal {
-				want = remTotal
-			}
-			if want > 0 {
-				residual = want
-				s.manualDismissed += want
-				m := toM
-				if m <= 0 && !s.maxTime.IsZero() {
-					m = s.maxTime.Unix() / 60
-				}
-				if m > 0 {
-					s.addDismissedBucketLocked(m, want)
-					clearedBuckets = map[int64]int64{m: want}
-				}
+			if sumNet > 0 {
+				residual = sumNet
+				s.manualDismissed += sumNet
 			}
 		}
 	}
 
-	if residual > 0 || len(clearedBuckets) > 0 {
+	// 只要发生了核查、关闭事件、残留核销或全局水位更新，均记录可审计、可一键撤销的核销记录
+	if len(targets) > 0 || len(closedPrev) > 0 || residual > 0 || len(clearedBuckets) > 0 || !clearedBefore.IsZero() {
+		incIDs := make([]uint64, 0, len(closedPrev))
+		for id := range closedPrev {
+			incIDs = append(incIDs, id)
+		}
 		s.nextClearID++
 		rec := SuccessClearRecord{
 			ID: s.nextClearID, Time: now, User: user, Review: u.Review, Note: u.Note,
-			Residual: residual, Alerts: len(targets), AlertIDs: alertIDs, Buckets: clearedBuckets,
+			Residual: residual, Alerts: len(targets), Incidents: len(incIDs),
+			AlertIDs: alertIDs, IncidentIDs: incIDs, PrevStatuses: closedPrev,
+			Buckets: clearedBuckets, ClearedBefore: clearedBefore,
 		}
 		s.successClears = append(s.successClears, rec)
 		if len(s.successClears) > maxSuccessClears {
@@ -582,7 +781,7 @@ func (s *Store) ReviewAllSuccess(q AlertQuery, user string, u AlertReviewUpdate)
 	return res, nil
 }
 
-// UndoSuccessClear 撤销一次历史核销记录，恢复被核销的残留计数及该次核查标记的告警。
+// UndoSuccessClear 完整撤销一次历史核销记录：恢复被核销的残留计数、分钟桶、核查标记的告警以及被联动关闭的事件。
 func (s *Store) UndoSuccessClear(clearID uint64, user string) (*AlertReviewResult, error) {
 	now := time.Now()
 	s.mu.Lock()
@@ -607,6 +806,7 @@ func (s *Store) UndoSuccessClear(clearID uint64, user string) (*AlertReviewResul
 	}
 	// 同步恢复该次核销标记的告警（仍保留在内存中的）
 	var reviewLogs []alertReviewJournal
+	touchedIncMap := map[uint64]*Incident{}
 	if len(rec.AlertIDs) > 0 {
 		want := make(map[uint64]bool, len(rec.AlertIDs))
 		for _, id := range rec.AlertIDs {
@@ -618,13 +818,48 @@ func (s *Store) UndoSuccessClear(clearID uint64, user string) (*AlertReviewResul
 				reviewLogs = append(reviewLogs, alertReviewJournal{
 					ID: updated.ID, Review: "", ReviewAt: updated.ReviewAt,
 				})
+				if updated.IncidentID != 0 {
+					if inc := s.incidents[updated.IncidentID]; inc != nil && inc.active() {
+						s.settleActiveIncidentMutedLocked(inc, true)
+						touchedIncMap[inc.ID] = inc
+					}
+				}
 			}
 		}
 	}
+	// 同步重新打开被该次核销联动关闭、且当前仍处于关闭状态的事件
+	var reopenedViews []IncidentView
+	for _, id := range rec.IncidentIDs {
+		inc := s.incidents[id]
+		if inc == nil || inc.active() {
+			continue
+		}
+		prev := rec.PrevStatuses[id]
+		if prev != IncOpen && prev != IncInvestigating {
+			prev = IncOpen
+		}
+		oldStatus := inc.Status
+		inc.Status = prev
+		inc.Closed, inc.Due, inc.Reminded = time.Time{}, now.Add(slaFor(inc.Severity, inc.AssetLevel)), false
+		inc.DismissedMuted = 0
+		inc.DismissedMutedAt = nil
+		inc.Notes = appendNote(inc.Notes, IncidentNote{
+			Time: now, User: user,
+			Action: fmt.Sprintf("撤销疑似成功核销 #%d：状态 %s → %s", clearID, IncidentStatusLabel[oldStatus], IncidentStatusLabel[prev]),
+		})
+		inc.touch(now)
+		touchedIncMap[inc.ID] = inc
+		reopenedViews = append(reopenedViews, inc.view(now))
+	}
+	var touchedIncs []*Incident
+	for _, inc := range touchedIncMap {
+		touchedIncs = append(touchedIncs, inc)
+	}
 	s.journalReviewsLocked(reviewLogs...)
+	s.journalLocked(touchedIncs...)
 	s.journalClearLocked(rec)
 
-	res := &AlertReviewResult{Alerts: []*model.Alert{}, ReviewedCount: len(reviewLogs), ClearID: clearID}
+	res := &AlertReviewResult{Alerts: []*model.Alert{}, Incidents: reopenedViews, ReviewedCount: len(reviewLogs), ClearID: clearID}
 	res.SuccessPending, res.RecentSuccess, res.SuccessDismiss, _ = s.successStatsLocked()
 	return res, nil
 }

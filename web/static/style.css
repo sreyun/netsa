@@ -344,6 +344,12 @@ tr.al-handled { opacity: .72; }
 .al-succ-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; padding: 10px 14px; border-radius: 6px; border: 1px solid rgba(54,207,201,.28); background: rgba(16,32,62,.72); font-size: 13px; }
 .al-succ-bar .al-succ-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .al-succ-bar .al-succ-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.al-review-meta { font-size: 11px; color: var(--muted); margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.succ-done { color: var(--good-text); font-size: 12px; }
+.clear-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow: auto; }
+.clear-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: rgba(8,16,34,.55); }
+.clear-item .clear-main { flex: 1; min-width: 0; }
+.clear-item .clear-sub { font-size: 12px; color: var(--muted); margin-top: 3px; word-break: break-word; }
 .chips { line-height: 2; }
 /* 同源关联依据：理由较长时允许换行 */
 td.reasons { min-width: 240px; line-height: 1.9; }
@@ -1068,7 +1074,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 14
 .ui-label { color: var(--muted); font-size: var(--fs-xs); }
 .ui-field input, .ui-field select, .ui-field textarea { width: 100%; }
 .ui-check { flex-direction: row; align-items: flex-start; gap: 8px; cursor: pointer; line-height: 1.5; }
-.ui-check input { margin-top: 3px; flex: none; }
+.ui-check input { width: auto; height: auto; margin-top: 3px; flex: none; }
+.ui-check span { flex: 1; min-width: 0; color: var(--text); }
 .ui-help { color: var(--muted); font-size: var(--fs-xs); margin: 0; }
 .ui-body .modal-foot { margin: var(--sp-2) 0 0; padding: 0; border: 0; display: flex; justify-content: flex-end; gap: var(--sp-2); }
 .ui-body .form-msg:empty { display: none; }

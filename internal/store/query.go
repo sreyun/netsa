@@ -388,31 +388,32 @@ func (s *Store) Timeline(minutes int) []Bucket {
 
 // AttackerSummary 是攻击者列表条目。
 type AttackerSummary struct {
-	IP         string         `json:"ip"`
-	Score      float64        `json:"score"`
-	Level      model.Severity `json:"level"`
-	MaxSev     model.Severity `json:"max_severity"`
-	Attacks    int64          `json:"attacks"`
-	Events     int64          `json:"events"`
-	Successes  int64          `json:"successes"`
-	FirstSeen  time.Time      `json:"first_seen"`
-	LastSeen   time.Time      `json:"last_seen"`
-	Categories []string       `json:"categories"`
-	Phases     []string       `json:"phases"`
-	Tags       []string       `json:"tags"`
-	Intel      []string       `json:"intel,omitempty"`
-	Location   string         `json:"location"`
-	Country    string         `json:"country"`
-	Province   string         `json:"province,omitempty"`
-	City       string         `json:"city,omitempty"`
-	ISP        string         `json:"isp,omitempty"`
-	ASN        uint           `json:"asn,omitempty"`
-	NetType    string         `json:"net_type,omitempty"`
-	Confidence string         `json:"confidence,omitempty"`
-	Lat        float64        `json:"lat,omitempty"`
-	Lon        float64        `json:"lon,omitempty"`
-	HasCoord   bool           `json:"has_coord"`
-	ViaProxy   bool           `json:"via_proxy,omitempty"`
+	IP             string         `json:"ip"`
+	Score          float64        `json:"score"`
+	Level          model.Severity `json:"level"`
+	MaxSev         model.Severity `json:"max_severity"`
+	Attacks        int64          `json:"attacks"`
+	Events         int64          `json:"events"`
+	Successes      int64          `json:"successes"`
+	SuccessPending int64          `json:"success_pending"` // 待核查的疑似成功数（扣除事件关闭与明细核查）
+	FirstSeen      time.Time      `json:"first_seen"`
+	LastSeen       time.Time      `json:"last_seen"`
+	Categories     []string       `json:"categories"`
+	Phases         []string       `json:"phases"`
+	Tags           []string       `json:"tags"`
+	Intel          []string       `json:"intel,omitempty"`
+	Location       string         `json:"location"`
+	Country        string         `json:"country"`
+	Province       string         `json:"province,omitempty"`
+	City           string         `json:"city,omitempty"`
+	ISP            string         `json:"isp,omitempty"`
+	ASN            uint           `json:"asn,omitempty"`
+	NetType        string         `json:"net_type,omitempty"`
+	Confidence     string         `json:"confidence,omitempty"`
+	Lat            float64        `json:"lat,omitempty"`
+	Lon            float64        `json:"lon,omitempty"`
+	HasCoord       bool           `json:"has_coord"`
+	ViaProxy       bool           `json:"via_proxy,omitempty"`
 }
 
 var phaseOrder = []string{model.PhaseRecon, model.PhaseCredential, model.PhaseExploit, model.PhasePersistence, model.PhaseCollection, model.PhaseImpact}
@@ -420,7 +421,7 @@ var phaseOrder = []string{model.PhaseRecon, model.PhaseCredential, model.PhaseEx
 func summarize(p *IPProfile) AttackerSummary {
 	a := AttackerSummary{
 		IP: p.IP, Score: p.Score, Level: p.Level, MaxSev: p.MaxSev, Attacks: p.Attacks, Events: p.Events,
-		Successes: p.Successes, FirstSeen: p.FirstSeen, LastSeen: p.LastSeen, Intel: p.Intel, ViaProxy: len(p.Proxies) > 0,
+		Successes: p.Successes, SuccessPending: p.Successes, FirstSeen: p.FirstSeen, LastSeen: p.LastSeen, Intel: p.Intel, ViaProxy: len(p.Proxies) > 0,
 	}
 	cats := make(map[string]int64, len(p.Categories))
 	for k, v := range p.Categories {
@@ -612,10 +613,13 @@ func (s *Store) Attackers(q AttackerQuery) ([]AttackerSummary, int) {
 	out := make([]AttackerSummary, len(list))
 	s.mu.RLock()
 	for i := range list {
+		p := list[i].p
 		if cur := s.ips[list[i].ip]; cur != nil { // 期间被淘汰时不再有写者，读取快照对象是安全的
-			out[i] = summarize(cur)
-		} else {
-			out[i] = summarize(list[i].p)
+			p = cur
+		}
+		out[i] = summarize(p)
+		if p.Successes > 0 {
+			out[i].SuccessPending = s.ipPendingSuccessLocked(p)
 		}
 	}
 	s.mu.RUnlock()
@@ -687,9 +691,16 @@ func (s *Store) ipDetail(ip string) *IPDetail {
 		cp.Rhythm = &r
 	}
 	cp.CatSev, cp.CatPhase = copyMap(p.CatSev), copyMap(p.CatPhase)
-	cp.Recent = append([]*model.Alert(nil), p.Recent...)
+	cp.Recent = make([]*model.Alert, 0, len(p.Recent))
+	for _, a := range p.Recent {
+		cp.Recent = append(cp.Recent, s.alertViewLocked(a))
+	}
 	cp.Intel = append([]string(nil), p.Intel...)
-	d := &IPDetail{Summary: summarize(p), Profile: &cp, Techniques: techniquesOf(p.Categories)}
+	sum := summarize(p)
+	if p.Successes > 0 {
+		sum.SuccessPending = s.ipPendingSuccessLocked(p)
+	}
+	d := &IPDetail{Summary: sum, Profile: &cp, Techniques: techniquesOf(p.Categories)}
 	for _, ph := range phaseOrder {
 		if n := p.Phases[ph]; n > 0 {
 			d.Chain = append(d.Chain, ChainStep{ph, p.PhaseFirst[ph], n})
@@ -777,6 +788,8 @@ func (s *Store) AlertSummary() *AlertSummary {
 		if !s.successClears[i].Undone {
 			rec := s.successClears[i]
 			rec.AlertIDs = nil
+			rec.IncidentIDs = nil
+			rec.PrevStatuses = nil
 			rec.Buckets = nil
 			res.SuccessClears = append(res.SuccessClears, rec)
 		}

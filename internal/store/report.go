@@ -54,16 +54,17 @@ func (s *Store) ScoreHistory() []ScorePoint {
 
 // Daily 是安全日报所需的统计（以最新日志时间为基准的最近一个周期，与前一个周期对比）。
 type Daily struct {
-	From, To     time.Time
-	Attacks      int64 // 攻击命中次数
-	PrevAttacks  int64
-	Blocked      int64
-	Success      int64
-	Attackers    int // 周期内活动的攻击源
-	NewAttackers int // 周期内首次出现的攻击源
-	HighActive   int // 周期内活动的高危以上攻击源
-	TopCats      []KV
-	TopAttackers []AttackerSummary
+	From, To         time.Time
+	Attacks          int64 // 攻击命中次数
+	PrevAttacks      int64
+	Blocked          int64
+	Success          int64 // 周期内待核查的疑似攻击成功数（已扣除处置/核查消减量）
+	DismissedSuccess int64 // 周期内已处置或核查消减的疑似攻击成功数
+	Attackers        int   // 周期内活动的攻击源
+	NewAttackers     int   // 周期内首次出现的攻击源
+	HighActive       int   // 周期内活动的高危以上攻击源
+	TopCats          []KV
+	TopAttackers     []AttackerSummary
 }
 
 // DailySummary 统计最近 period（通常为 24 小时）的攻击态势。攻击类型按周期内保留的告警统计。
@@ -84,6 +85,24 @@ func (s *Store) DailySummary(period time.Duration) *Daily {
 		case k > prevCut:
 			d.PrevAttacks += b.Attacks
 		}
+	}
+	if d.Success > 0 {
+		// 扣除周期内已消减的疑似成功数（按分钟桶匹配，并受当前全局待核查上限约束）
+		_, _, byMin := s.dismissedDetailsLocked(cut+1, true)
+		var dis int64
+		for k, b := range s.buckets {
+			if k > cut && b.Success > 0 {
+				dis += min(b.Success, byMin[k])
+			}
+		}
+		if pend, _, _, _ := s.successStatsLocked(); d.Success-dis > pend {
+			dis = d.Success - pend
+		}
+		if dis > d.Success {
+			dis = d.Success
+		}
+		d.DismissedSuccess = dis
+		d.Success -= dis
 	}
 	var active []*IPProfile
 	for _, p := range s.ips {
