@@ -174,6 +174,7 @@ $('#incBulk').addEventListener('click', async (e) => {
   try {
     await api('/api/incidents/bulk', 'POST', { ...body, ids });
     inc.sel.clear();
+    alertSig = '';
   } catch (err) { ui.toast(err.message, 'err'); }
   loadIncidents().catch(console.error);
 });
@@ -186,9 +187,18 @@ async function openIncident(id) {
   $('#incTitle').innerHTML = `事件 #${d.id} ${badge(d.severity)} ${statusChip(d.status)}${d.overdue ? ' <b class="lv-critical">已超时</b>' : ''}`;
   const notes = (d.notes_list || []).slice().reverse().map((n) => `<li><span class="muted nowrap">${esc(fmtShort(n.time))}</span> <b>${esc(n.user)}</b>
     ${n.action ? `<span class="tl-act">${esc(n.action)}</span>` : ''}${n.text ? `<div class="tl-text">${esc(n.text)}</div>` : ''}</li>`).join('');
-  const alerts = (d.alert_list || []).map((a, k) => `<tr><td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)} ${esc(a.name)}</td>
-    <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${assetLine(a)}</td><td>${resTag(a.result, a.proven)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
-    <td class="nowrap">${canOperate() ? `<button type="button" class="btn" data-ia="fp" data-k="${k}">标记误报</button>` : ''}${canOperate() && meta.rawlog ? ` <button type="button" class="btn" data-ia="raw" data-k="${k}">原始日志</button>` : ''}</td></tr>`).join('');
+  const alerts = (d.alert_list || []).map((a, k) => {
+    const succ = a.result === 'success';
+    const handled = succ && isAlertHandled(a);
+    const revBtn = canOperate() && succ
+      ? (!handled
+        ? `<button type="button" class="btn primary" data-ia="review" data-k="${k}" title="复核排除、标记误报或确认处置，同步消减大屏计数">消减</button> `
+        : (a.review ? `<button type="button" class="btn" data-ia="restore" data-k="${k}" title="恢复为待核查">恢复</button> ` : ''))
+      : '';
+    return `<tr class="${handled ? 'al-handled' : ''}"><td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)} ${esc(a.name)}</td>
+    <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${assetLine(a)}</td><td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
+    <td class="nowrap">${revBtn}${canOperate() ? `<button type="button" class="btn" data-ia="fp" data-k="${k}">标记误报</button>` : ''}${canOperate() && meta.rawlog ? ` <button type="button" class="btn" data-ia="raw" data-k="${k}">原始日志</button>` : ''}</td></tr>`;
+  }).join('');
   $('#incBody').innerHTML = `
     <div class="inc-head"><b>${esc(d.title)}</b></div>
     <div class="kv">
@@ -282,7 +292,10 @@ $('#incBody').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-ia]');
   if (!b || !inc.cur) return;
   const a = inc.cur.alert_list[+b.dataset.k];
+  const curId = inc.cur.id;
   if (b.dataset.ia === 'fp') openSuppress(a);
+  else if (b.dataset.ia === 'review') openAlertReview([a], () => openIncident(curId));
+  else if (b.dataset.ia === 'restore') restoreAlerts([a.id], () => openIncident(curId));
   else { closeModal('incModal'); openRawlogAround(a.src_ip, a.time); }
 });
 $('#incSave').addEventListener('click', () => {
@@ -297,7 +310,9 @@ $('#incSave').addEventListener('click', () => {
     try {
       await api('/api/incidents/' + d.id, 'POST', body);
       closeModal('incModal');
+      alertSig = '';
       if (currentTab === 'incidents') loadIncidents().catch(console.error);
+      if (currentTab === 'alerts') loadAlerts().catch(console.error);
       refreshIncBadge();
     } catch (err) { setMsg('#incMsg', err.message); }
   });
@@ -349,11 +364,19 @@ $('#supForm').addEventListener('submit', (e) => {
   ntBusy($('#supSave'), async () => {
     try {
       await api('/api/suppressions', 'POST', body);
-      if (supAlert?.incident_id && !$('#supIncRow').hidden && $('#supInc').checked) {
+      const closeInc = !!(supAlert?.incident_id && !$('#supIncRow').hidden && $('#supInc').checked);
+      if (closeInc) {
         await api('/api/incidents/' + supAlert.incident_id, 'POST', { status: 'false_positive', note: '误报：' + body.reason }).catch(() => {});
       }
+      if (supAlert?.result === 'success' && !closeInc) {
+        await api('/api/alerts/review', 'POST', { ids: [supAlert.id], review: 'false_positive', note: '误报抑制：' + body.reason }).catch(() => {});
+      }
       closeModal('supModal');
+      alertSig = '';
+      if (!$('#incModal').hidden && inc.cur) openIncident(inc.cur.id).catch(console.error);
       if (currentTab === 'incidents') loadIncidents().catch(console.error);
+      if (currentTab === 'alerts') loadAlerts().catch(console.error);
+      refreshIncBadge();
       loadSuppressions().catch(console.error);
     } catch (err) { setMsg('#supMsg', err.message); }
   });

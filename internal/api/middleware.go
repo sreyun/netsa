@@ -180,6 +180,18 @@ func (rc *respCache) size() int64 {
 	return rc.bytes
 }
 
+// clear 清空响应缓存（事件处置、疑似成功核查等写操作后调用，保证大屏立即反映最新计数）。
+func (rc *respCache) clear() {
+	if rc == nil {
+		return
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.order.Init()
+	rc.items = map[string]*list.Element{}
+	rc.bytes = 0
+}
+
 // ---------------- gzip 压缩 ----------------
 
 var gzPool = sync.Pool{New: func() any {

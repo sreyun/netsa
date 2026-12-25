@@ -102,7 +102,73 @@ func (s *Server) incidentUpdate(w http.ResponseWriter, r *http.Request) {
 	if f.Status != "" {
 		s.learnFeedback(list, user)
 	}
+	s.cache.clear()
 	writeJSON(w, map[string]any{"incidents": list})
+}
+
+type alertReviewForm struct {
+	IDs          []uint64 `json:"ids"`
+	Review       string   `json:"review"`
+	Note         string   `json:"note"`
+	LinkIncident bool     `json:"link_incident"`
+}
+
+// alertReview 核查 / 消减一条或多条疑似成功告警（POST /api/alerts/review，最多 500 条）。
+// review 为 excluded（复核排除）/ false_positive（误报）/ resolved（已处置），为空表示撤销消减、恢复待核查。
+func (s *Server) alertReview(w http.ResponseWriter, r *http.Request) {
+	var f alertReviewForm
+	if !decodeForm(w, r, &f) {
+		return
+	}
+	if len(f.IDs) == 0 || len(f.IDs) > 500 {
+		writeError(w, http.StatusBadRequest, "请选择 1 ~ 500 条疑似成功告警")
+		return
+	}
+	user := "anonymous"
+	if sess := sessionOf(r); sess != nil {
+		user = sess.User
+	}
+	res, err := s.Store.ReviewAlerts(f.IDs, user, store.AlertReviewUpdate{
+		Review: f.Review, Note: f.Note, LinkIncident: f.LinkIncident,
+	})
+	label := store.AlertReviewLabel[f.Review]
+	if f.Review == "" {
+		label = "恢复待核查"
+	}
+	detail := alertIDs(f.IDs) + " → " + label
+	if f.LinkIncident && f.Review != "" {
+		detail += "（联动关闭所属事件）"
+	}
+	s.audit(r, "核查疑似成功告警", detail, err)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, store.ErrNoAlert) {
+			code = http.StatusNotFound
+		}
+		writeError(w, code, err.Error())
+		return
+	}
+	if len(res.Incidents) > 0 {
+		s.learnFeedback(res.Incidents, user)
+	}
+	s.cache.clear()
+	writeJSON(w, res)
+}
+
+func alertIDs(ids []uint64) string {
+	var sb strings.Builder
+	sb.WriteString("告警 ")
+	for i, id := range ids {
+		if i == 10 {
+			sb.WriteString(" 等 " + strconv.Itoa(len(ids)) + " 条")
+			break
+		}
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		sb.WriteString("#" + strconv.FormatUint(id, 10))
+	}
+	return sb.String()
 }
 
 func incidentIDs(ids []uint64) string {

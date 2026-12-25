@@ -85,10 +85,12 @@ type Overview struct {
 		Attacks     int64   `json:"attacks"`
 		ThreatIndex float64 `json:"threat_index"`
 	} `json:"prev"`
-	NewAttackers  int   `json:"new_attackers"`  // 最近 60 分钟首次出现的攻击源
-	ActiveHigh    int   `json:"active_high"`    // 最近 60 分钟仍在活动的高危以上攻击源
-	RecentSuccess int64 `json:"recent_success"` // 最近 60 分钟疑似攻击成功的次数
-	Compromised   int   `json:"compromised"`    // 疑似失陷资产数
+	NewAttackers     int   `json:"new_attackers"`               // 最近 60 分钟首次出现的攻击源
+	ActiveHigh       int   `json:"active_high"`                 // 最近 60 分钟仍在活动的高危以上攻击源
+	RecentSuccess    int64 `json:"recent_success"`              // 最近 60 分钟待核查的疑似攻击成功次数
+	SuccessDismissed int64 `json:"success_dismissed,omitempty"` // 已通过事件处置或明细核查消减的疑似攻击成功次数
+	SuccessRaw       int64 `json:"success_raw,omitempty"`       // 消减前的疑似攻击成功累计次数（已剔除停用误报规则）
+	Compromised      int   `json:"compromised"`                 // 疑似失陷资产数
 }
 
 // threatIndex 把按严重程度加权的攻击量经指数饱和映射到 0-100。
@@ -167,6 +169,25 @@ func (s *Store) Overview() *Overview {
 			o.Prev.Attacks += b.Attacks
 			prevWeighted += bucketWeight(b)
 		}
+	}
+	// 扣除已通过事件处置或疑似成功明细人工核查消减的数量：大屏展示待核查的剩余数，原始数与消减数另行返回
+	rawSuccess := o.Totals.Success
+	deductTotal, deductRecent := s.dismissedSuccessLocked(cut)
+	if deductTotal > rawSuccess {
+		deductTotal = rawSuccess
+	}
+	if deductTotal > 0 {
+		o.SuccessRaw = rawSuccess
+		o.SuccessDismissed = deductTotal
+		o.Totals.Success = rawSuccess - deductTotal
+		if v := o.Results[model.ResultSuccess] - deductTotal; v > 0 {
+			o.Results[model.ResultSuccess] = v
+		} else {
+			delete(o.Results, model.ResultSuccess)
+		}
+	}
+	if deductRecent > 0 {
+		o.RecentSuccess = max(o.RecentSuccess-deductRecent, 0)
 	}
 	o.ThreatIndex, o.Prev.ThreatIndex = threatIndex(weighted), threatIndex(prevWeighted)
 	o.Compromised = len(s.compromisedLocked())
@@ -714,6 +735,7 @@ type AlertQuery struct {
 	Technique string    // ATT&CK 技术编号
 	Asset     string    // 目标资产名称
 	Incident  uint64    // 所属事件
+	Handled   string    // 核查消减状态：0 / pending 仅看待核查；1 / handled 仅看已消减；空为全部
 }
 
 // matchTarget 判断告警目标是否为总览排行中的目标条目（排行中的目标最长 200 字节，超长时按前缀匹配）。
@@ -724,14 +746,16 @@ func matchTarget(alertTarget, t string) bool {
 // AlertSummary 说明告警列表与攻击命中计数之间的关系：同一 IP 同一规则在节流窗口内只记录前若干条告警，
 // 其余重复命中只累加计数，因此“告警条数”少于“攻击命中次数”。
 type AlertSummary struct {
-	Retained      map[string]int   `json:"retained"`       // 当前保留的告警（按等级）
-	RetainedTotal int              `json:"retained_total"` // 当前保留的告警条数（受 max_alerts 限制）
-	Recorded      int64            `json:"recorded"`       // 累计生成的告警条数
-	Hits          map[string]int64 `json:"hits"`           // 攻击命中次数（按等级，含被节流的重复命中）
-	HitsTotal     int64            `json:"hits_total"`
-	PerRule       int              `json:"per_rule"` // 同一 IP 同一规则在窗口内最多记录的告警数
-	Window        string           `json:"window"`
-	MaxAlerts     int              `json:"max_alerts"`
+	Retained         map[string]int   `json:"retained"`       // 当前保留的告警（按等级）
+	RetainedTotal    int              `json:"retained_total"` // 当前保留的告警条数（受 max_alerts 限制）
+	Recorded         int64            `json:"recorded"`       // 累计生成的告警条数
+	Hits             map[string]int64 `json:"hits"`           // 攻击命中次数（按等级，含被节流的重复命中）
+	HitsTotal        int64            `json:"hits_total"`
+	PerRule          int              `json:"per_rule"` // 同一 IP 同一规则在窗口内最多记录的告警数
+	Window           string           `json:"window"`
+	MaxAlerts        int              `json:"max_alerts"`
+	SuccessPending   int64            `json:"success_pending,omitempty"`   // 待核查的疑似攻击成功次数
+	SuccessDismissed int64            `json:"success_dismissed,omitempty"` // 已消减 / 已处置的疑似攻击成功次数
 }
 
 func (s *Store) AlertSummary() *AlertSummary {
@@ -745,6 +769,18 @@ func (s *Store) AlertSummary() *AlertSummary {
 	for sev, n := range s.sevCount {
 		res.Hits[model.Severity(sev).String()] = n
 	}
+	rawSuccess := s.totals.Success
+	for r := range s.excluded {
+		if t := s.tally[r]; t != nil {
+			rawSuccess = max(rawSuccess-t.Results[model.ResultSuccess], 0)
+		}
+	}
+	deduct, _ := s.dismissedSuccessLocked(0)
+	if deduct > rawSuccess {
+		deduct = rawSuccess
+	}
+	res.SuccessDismissed = deduct
+	res.SuccessPending = rawSuccess - deduct
 	return res
 }
 
@@ -782,7 +818,17 @@ func (s *Store) Alerts(q AlertQuery) []*model.Alert {
 		if search != "" && !strings.Contains(strings.ToLower(a.Name+" "+a.Target+" "+a.Evidence+" "+a.SrcIP+" "+a.Location), search) {
 			continue
 		}
-		out = append(out, a)
+		switch q.Handled {
+		case "0", "pending":
+			if s.alertHandledLocked(a) {
+				continue
+			}
+		case "1", "handled":
+			if !s.alertHandledLocked(a) {
+				continue
+			}
+		}
+		out = append(out, s.alertViewLocked(a))
 	}
 	return out
 }

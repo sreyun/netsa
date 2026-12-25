@@ -163,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ip/{ip}", cached(2*time.Second, s.ipDetail)) // 含同源关联分析，短时缓存避免重复全量比对
 	mux.HandleFunc("GET /api/ip/{ip}/rdap", s.rdap)
 	mux.HandleFunc("GET /api/alerts", cached(time.Second, s.alerts))
+	mux.HandleFunc("POST /api/alerts/review", s.alertReview)
 	mux.HandleFunc("GET /api/alerts/summary", cached(2*time.Second, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.Store.AlertSummary()) }))
 	mux.HandleFunc("GET /api/map", cached(3*time.Second, func(w http.ResponseWriter, r *http.Request) {
 		res := s.Store.MapData(model.ParseSeverity(r.URL.Query().Get("level")))
@@ -513,7 +514,7 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 		Result: q.Get("result"), Kind: q.Get("kind"), Search: q.Get("q"), SinceID: since,
 		Limit: clamp(qint(r, "limit", 200), 1, 2000),
 		Phase: q.Get("phase"), Target: q.Get("target"), From: qtime(q.Get("from")), To: qtime(q.Get("to")), Technique: q.Get("technique"),
-		Asset: q.Get("asset"), Incident: incidentParam(q.Get("incident")),
+		Asset: q.Get("asset"), Incident: incidentParam(q.Get("incident")), Handled: q.Get("handled"),
 	})
 	if list == nil {
 		list = []*model.Alert{}

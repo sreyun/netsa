@@ -16,6 +16,24 @@ const LEVELS = ['critical', 'high', 'medium', 'low', 'info'];
 const PHASE = { recon: '侦察扫描', credential: '凭证攻击', exploit: '漏洞利用', persistence: '后门控制', collection: '数据窃取', impact: '拒绝服务' };
 const PHASES = ['recon', 'credential', 'exploit', 'persistence', 'collection', 'impact'];
 const RESULT = { blocked: '已拦截', failed: '失败', error: '服务异常', success: '疑似成功', passed: '未拦截', allowed: '防火墙放行', unknown: '未知' };
+const REVIEW_LABEL = { excluded: '已复核排除', false_positive: '已标误报', resolved: '已确认处置' };
+const INC_CLOSED_LABEL = { resolved: '事件已处置', false_positive: '事件已标误报', ignored: '事件已忽略' };
+const isAlertHandled = (a) => !!(a.review || (a.incident_status && INC_CLOSED_LABEL[a.incident_status]));
+function alertReviewTag(a) {
+  if (a.review) {
+    const tip = [
+      REVIEW_LABEL[a.review] || a.review,
+      a.review_by && `处置人：${a.review_by}`,
+      a.review_at && !zero(a.review_at) && `时间：${fmtTime(a.review_at)}`,
+      a.review_note && `说明：${a.review_note}`,
+    ].filter(Boolean).join('\n');
+    return ` <span class="chip ok" title="${esc(tip)}">${esc(REVIEW_LABEL[a.review] || a.review)}</span>`;
+  }
+  if (a.incident_status && INC_CLOSED_LABEL[a.incident_status]) {
+    return ` <span class="chip ok" title="所属事件 #${a.incident_id} 已关闭，已同步消减大屏计数">${esc(INC_CLOSED_LABEL[a.incident_status])}</span>`;
+  }
+  return '';
+}
 const CONF = { high: '高', medium: '中', low: '低' };
 const SRC = { custom: '自定义网段', ip2region: 'ip2region 离线库', maxmind: 'MaxMind GeoLite2', 'ip-api': 'ip-api 在线库', private: '内网地址', rdns: '反向 DNS', gazetteer: '区划地名库（离线城市定位）' };
 const TEXT = '#a9b8db';
@@ -384,7 +402,11 @@ function drillTo(tab, { params = {}, label = '', native = {} } = {}) {
     if (native.category && ![...cat.options].some((o) => o.value === native.category)) cat.add(new Option(native.category, native.category)); // 不在常见分类中的攻击类型
     cat.value = native.category || '';
     $('#alResult').value = native.result || '';
+    $('#alHandled').value = native.handled || '';
+    syncAlHandled();
     $('#alKind').value = native.kind || '';
+    alPg.page = 0;
+    alSel.clear();
     drillState.alerts = label ? { params, label } : null;
   }
   renderDrillBars();
@@ -420,6 +442,7 @@ document.addEventListener('click', (e) => {
   if (!k) return;
   const [tab, arg] = k.dataset.go.split(':');
   if (tab === 'attackers') drillTo('attackers', { native: { level: arg } });
+  else if (tab === 'alerts' && arg === 'success') drillTo('alerts', { native: { result: 'success', handled: '0' }, label: '疑似攻击成功（待核查）' });
   else if (tab === 'alerts') drillTo('alerts', { native: { result: arg } });
   else switchTab(tab);
 });
@@ -454,7 +477,15 @@ async function loadOverview() {
     ['高危以上攻击源', num((lc.critical || 0) + (lc.high || 0)), `严重 ${numShort(lc.critical || 0)} · 高危 ${numShort(lc.high || 0)}`, LV_COLOR.critical,
       `按攻击源 IP 的综合威胁等级统计：严重 ${num(lc.critical || 0)} · 高危 ${num(lc.high || 0)} · 中危 ${num(lc.medium || 0)} · 低危 ${num(lc.low || 0)}。触发过高危告警的 IP 至少为高危`, 'attackers:high'],
     ['攻击拦截率', `${o.block_rate}%`, `已拦截 ${numShort(t.blocked)}`, o.block_rate >= 80 ? '#52c41a' : o.block_rate >= 40 ? 'var(--hl)' : LV_COLOR.medium, `已拦截 ${num(t.blocked)} 次，点击查看已拦截的告警`, 'alerts:blocked'],
-    ['疑似成功攻击', num(t.success), '需优先排查是否失陷', t.success > 0 ? LV_COLOR.critical : '#52c41a', '', 'alerts:success'],
+    (() => {
+      const dis = o.success_dismissed || 0;
+      const raw = o.success_raw || (t.success + dis);
+      const sub = dis > 0 ? (t.success > 0 ? `已消减 ${numShort(dis)} · 待核查` : `已全部消减 ${numShort(dis)} 次`) : '需优先排查是否失陷';
+      const tip = dis > 0
+        ? `待核查 ${num(t.success)} 次 · 已消减/处置 ${num(dis)} 次（累计检出 ${num(raw)} 次）。点击查看疑似成功明细并核查消减`
+        : '需优先排查是否失陷，点击查看疑似成功明细并支持核查消减';
+      return ['疑似成功攻击', num(t.success), sub, t.success > 0 ? LV_COLOR.critical : '#52c41a', tip, 'alerts:success'];
+    })(),
     ['攻击面风险指数', `${o.surface_score}`, `风险发现 ${numShort(o.findings)} 项`,
       o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a', `风险发现 ${num(o.findings)} 项`, 'surface:'],
     ['攻击来源地域', num(o.country_count), `国家/地区 · 城市 ${numShort(o.city_count)}`, 'var(--hl)', '点击查看全部攻击源（可在下方“来源国家/地区”“攻击来源城市”图表中点击具体地域）', 'attackers:'],
@@ -559,7 +590,7 @@ $('#situation').addEventListener('click', (e) => {
     case 'trend': drillTo('alerts', { params: { from: to - 3600, to }, label: `近 60 分钟（${hour}）` }); break;
     case 'new': drillTo('attackers', { native: { sort: 'last' } }); break;
     case 'high': drillTo('attackers', { native: { level: 'high', sort: 'last' } }); break;
-    case 'success': drillTo('alerts', { params: { from: to - 3600, to }, native: { result: 'success' }, label: `近 60 分钟疑似成功的攻击（${hour}）` }); break;
+    case 'success': drillTo('alerts', { params: { from: to - 3600, to }, native: { result: 'success', handled: '0' }, label: `近 60 分钟疑似成功的攻击（待核查，${hour}）` }); break;
     case 'comp': switchTab('assess'); requestAnimationFrame(() => $('#asCompPanel').scrollIntoView({ block: 'start' })); break;
     default: switchTab('assess');
   }
@@ -1173,6 +1204,19 @@ $('#atkSearch').addEventListener('input', () => { clearTimeout(atkDebounce); atk
 ['#atkLevel', '#atkSort'].forEach((s) => $(s).addEventListener('change', () => { atkOffset = 0; loadAttackers(); }));
 
 // ---------------- 告警事件 ----------------
+const alSel = new Set();
+function syncAlHandled() {
+  const show = $('#alResult').value === 'success' || $('#alHandled').value !== '';
+  $('#alHandled').hidden = !show;
+  if ($('#alResult').value !== 'success') {
+    $('#alHandled').value = '';
+    $('#alHandled').hidden = true;
+  }
+}
+function renderAlBulk() {
+  $('#alSel').textContent = alSel.size;
+  $('#alBulk').hidden = !canOperate() || alSel.size === 0;
+}
 function fillAlertFilters() {
   const cat = $('#alCat');
   if (cat.options.length <= 1 && lastOverview) {
@@ -1183,15 +1227,25 @@ function fillAlertFilters() {
 }
 async function loadAlerts() {
   fillAlertFilters();
-  const q = new URLSearchParams({ ...drillParams('alerts'), q: $('#alSearch').value, severity: $('#alSev').value, category: $('#alCat').value, result: $('#alResult').value, kind: $('#alKind').value, limit: 300 });
+  syncAlHandled();
+  const q = new URLSearchParams({
+    ...drillParams('alerts'), q: $('#alSearch').value, severity: $('#alSev').value,
+    category: $('#alCat').value, result: $('#alResult').value, handled: $('#alHandled').value, kind: $('#alKind').value, limit: 300,
+  });
   const [list, sum] = await Promise.all([api('/api/alerts?' + q), api('/api/alerts/summary')]);
   const rt = sum.retained || {}, hits = sum.hits || {};
+  const succInfo = (sum.success_pending || sum.success_dismissed)
+    ? ` 疑似成功待核查 <b>${num(sum.success_pending || 0)}</b> 次${sum.success_dismissed ? `（已消减 ${num(sum.success_dismissed)} 次）` : ''}。`
+    : '';
   $('#alSummary').innerHTML = `当前保留告警 <b>${num(sum.retained_total)}</b> 条（严重 ${num(rt.critical || 0)} · 高危 ${num(rt.high || 0)} · 中危 ${num(rt.medium || 0)} · 低危 ${num(rt.low || 0)}），`
-    + `攻击命中共 <b>${num(sum.hits_total)}</b> 次（严重 ${num(hits.critical || 0)} · 高危 ${num(hits.high || 0)} · 中危 ${num(hits.medium || 0)}）。`
+    + `攻击命中共 <b>${num(sum.hits_total)}</b> 次（严重 ${num(hits.critical || 0)} · 高危 ${num(hits.high || 0)} · 中危 ${num(hits.medium || 0)}）。${succInfo}`
     + `<span class="muted">同一 IP 同一规则 ${esc(fmtDur(sum.window))}内最多记录 ${sum.per_rule} 条告警，其余重复命中只累加计数；最多保留最近 ${num(sum.max_alerts)} 条。当前列表显示最近 300 条，每页 50 条。</span>`;
+  // 清理不在当前列表中的勾选
+  const liveIds = new Set(list.filter((a) => a.result === 'success').map((a) => a.id));
+  for (const id of [...alSel]) if (!liveIds.has(id)) alSel.delete(id);
   // 内容没有变化时不重建表格：每 5 秒重建几百行会造成明显卡顿，也会打断阅读
-  const sig = JSON.stringify([list, drillState.alerts, canOperate()]);
-  if (sig === alertSig) return;
+  const sig = JSON.stringify([list, drillState.alerts, canOperate(), $('#alResult').value, $('#alHandled').value]);
+  if (sig === alertSig) { renderAlBulk(); return; }
   alertSig = sig;
   alertRows = list;
   renderAlertRows();
@@ -1202,17 +1256,36 @@ function renderAlertRows() {
   const list = alertRows;
   const { from, to } = ui.pager($('#alPager'), alPg, list.length, 50, () => { renderAlertRows(); $('#alTable').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   const ops = canOperate();
-  const rows = list.slice(from, to).map((a, j) => { const i = from + j; return `<tr>
+  const hasSucc = ops && ($('#alResult').value === 'success' || list.some((a) => a.result === 'success'));
+  const pageSlice = list.slice(from, to);
+  const pageSucc = pageSlice.filter((a) => a.result === 'success');
+  const allChecked = pageSucc.length > 0 && pageSucc.every((a) => alSel.has(a.id));
+  const rows = pageSlice.map((a, j) => {
+    const i = from + j;
+    const succ = a.result === 'success';
+    const handled = succ && isAlertHandled(a);
+    const reviewBtn = ops && succ
+      ? (!handled
+        ? `<button type="button" class="btn primary" data-al="review" data-i="${i}" title="复核排除、标记误报或确认处置，同步消减大屏疑似攻击成功计数">消减处置</button> `
+        : (a.review ? `<button type="button" class="btn" data-al="restore" data-i="${i}" title="撤销消减，恢复为待核查并恢复大屏计数">恢复</button> ` : ''))
+      : '';
+    return `<tr class="${handled ? 'al-handled' : ''}">
+    ${hasSucc ? `<td class="chk">${succ ? `<input type="checkbox" data-al-sel="${a.id}" ${alSel.has(a.id) ? 'checked' : ''} aria-label="选择告警 #${a.id}">` : ''}</td>` : ''}
     <td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)}</td>
     <td><b>${esc(a.name)}</b><div class="muted">${esc(a.category)} · ${esc(PHASE[a.phase] || a.phase)}</div></td>
     <td>${ipLink(a.src_ip)}<div class="muted">${esc(a.location || '')}</div></td>
     <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${a.status ? ` <span class="muted">[${a.status}]</span>` : ''}${assetLine(a)}</td>
-    <td>${resTag(a.result, a.proven)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
-    <td class="nowrap">${a.incident_id ? `<button type="button" class="btn link" data-al="inc" data-i="${i}" title="打开所属的安全事件">事件 #${a.incident_id}</button>` : ''}
+    <td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
+    <td class="nowrap">${reviewBtn}${a.incident_id ? `<button type="button" class="btn link" data-al="inc" data-i="${i}" title="打开所属的安全事件">事件 #${a.incident_id}</button>` : ''}
       ${ops ? `<button type="button" class="btn" data-al="fp" data-i="${i}" title="生成误报抑制规则，之后同类命中不再告警">标记误报</button>` : ''}
-      ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`; }).join('');
-  const none = drillState.alerts && meta.archive ? '内存中没有符合条件的告警（只保留最近的告警），可点击上方“在归档库中查询”查看更早的告警' : '暂无符合条件的告警';
-  $('#alTable').innerHTML = `<thead><tr><th>时间</th><th>等级</th><th>攻击类型</th><th>来源</th><th>目标</th><th>结果研判</th><th>证据 / 载荷</th><th>处置</th></tr></thead><tbody>${rows || empty(8, none)}</tbody>`;
+      ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`;
+  }).join('');
+  const cols = hasSucc ? 9 : 8;
+  const none = $('#alResult').value === 'success' && $('#alHandled').value === '0'
+    ? '暂无待核查的疑似成功告警（可在上方切换核查状态为“已消减 / 已处置”查看记录或恢复）'
+    : (drillState.alerts && meta.archive ? '内存中没有符合条件的告警（只保留最近的告警），可点击上方“在归档库中查询”查看更早的告警' : '暂无符合条件的告警');
+  $('#alTable').innerHTML = `<thead><tr>${hasSucc ? `<th class="chk"><input type="checkbox" id="alAll" ${allChecked ? 'checked' : ''} aria-label="全选本页疑似成功告警"></th>` : ''}<th>时间</th><th>等级</th><th>攻击类型</th><th>来源</th><th>目标</th><th>结果研判</th><th>证据 / 载荷</th><th>处置</th></tr></thead><tbody>${rows || empty(cols, none)}</tbody>`;
+  renderAlBulk();
 }
 let alertRows = [];
 let alertSig = '';
@@ -1224,7 +1297,78 @@ function assetLine(a) {
   return `<div class="asset-line">${a.asset ? `资产 ${esc(a.asset)} ${imp}${a.owner ? ` <span class="muted">负责人 ${esc(a.owner)}</span>` : ''}` : ''}`
     + `${a.vuln ? `<div class="lv-high">关联漏洞：${esc(a.vuln)}</div>` : ''}</div>`;
 }
+// 疑似成功告警消减 / 核查（单条或批量），同步更新大屏计数与事件状态
+async function openAlertReview(alerts, onDone, presetReview = 'excluded') {
+  const list = (alerts || []).filter((a) => a && a.result === 'success');
+  if (!list.length) return;
+  const single = list.length === 1;
+  const activeIncs = [...new Set(list.filter((a) => a.incident_id && !(a.incident_status && INC_CLOSED_LABEL[a.incident_status])).map((a) => a.incident_id))];
+  const fields = [
+    {
+      name: 'review', label: '核查结论', type: 'select', value: presetReview,
+      options: [
+        ['excluded', '复核排除（如兜底页 / 参数被忽略，攻击未实际成功）'],
+        ['false_positive', '标记误报（正常业务请求触发规则）'],
+        ['resolved', '确认处置（已完成排查、封禁或漏洞修复）'],
+      ],
+    },
+    { name: 'note', label: '核查 / 处置说明', type: 'textarea', maxlength: 500, placeholder: '可选，如：已核查响应为业务兜底页 / 已封禁攻击源并确认主机无失陷' },
+  ];
+  if (activeIncs.length) {
+    fields.push({
+      name: 'link_incident', type: 'checkbox', value: false,
+      label: activeIncs.length === 1
+        ? `同时联动关闭所属事件 #${activeIncs[0]}（同步消减该事件全部疑似成功计数）`
+        : `同时联动关闭关联的 ${activeIncs.length} 个未关闭事件（同步消减其全部疑似成功计数）`,
+    });
+  }
+  const f = await ui.form({
+    title: single ? `消减处置 · ${list[0].name}` : `批量消减 ${list.length} 条疑似成功告警`,
+    message: '确认后将同步消减大屏「疑似成功攻击」与「近 1 小时疑似成功」计数，可随时在“已消减 / 已处置”视图中恢复。',
+    ok: '确认消减',
+    fields,
+  });
+  if (!f) return;
+  try {
+    const r = await api('/api/alerts/review', 'POST', {
+      ids: list.map((a) => a.id), review: f.review, note: (f.note || '').trim(), link_incident: !!f.link_incident,
+    });
+    const incMsg = (r.incidents || []).length ? `，并联动关闭 ${r.incidents.length} 个事件` : '';
+    ui.toast(`已消减 ${list.length} 条疑似成功告警${incMsg}，大屏计数已同步更新`);
+    alSel.clear();
+    alertSig = '';
+    if (onDone) await onDone();
+    if (currentTab === 'alerts') loadAlerts().catch(console.error);
+    if (typeof refreshIncBadge === 'function') refreshIncBadge();
+  } catch (err) { ui.toast(err.message, 'err'); }
+}
+async function restoreAlerts(ids, onDone) {
+  if (!ids || !ids.length) return;
+  try {
+    await api('/api/alerts/review', 'POST', { ids, review: '' });
+    ui.toast(`已恢复 ${ids.length} 条告警为待核查，大屏计数已同步更新`);
+    alSel.clear();
+    alertSig = '';
+    if (onDone) await onDone();
+    if (currentTab === 'alerts') loadAlerts().catch(console.error);
+  } catch (err) { ui.toast(err.message, 'err'); }
+}
 $('#alTable').addEventListener('click', (e) => {
+  if (e.target.matches('input[type=checkbox]')) {
+    if (e.target.id === 'alAll') {
+      const from = alPg.page * 50, to = Math.min(alertRows.length, from + 50);
+      alertRows.slice(from, to).forEach((a) => {
+        if (a.result !== 'success') return;
+        if (e.target.checked) alSel.add(a.id); else alSel.delete(a.id);
+      });
+      $$('#alTable input[data-al-sel]').forEach((c) => { c.checked = e.target.checked; });
+    } else {
+      const id = +e.target.dataset.alSel;
+      if (e.target.checked) alSel.add(id); else alSel.delete(id);
+    }
+    renderAlBulk();
+    return;
+  }
   const b = e.target.closest('button[data-al]');
   if (!b) return;
   const a = alertRows[+b.dataset.i];
@@ -1232,10 +1376,37 @@ $('#alTable').addEventListener('click', (e) => {
   if (b.dataset.al === 'inc') openIncident(a.incident_id);
   else if (b.dataset.al === 'fp') openSuppress(a);
   else if (b.dataset.al === 'raw') openRawlogAround(a.src_ip, a.time);
+  else if (b.dataset.al === 'review') openAlertReview([a]);
+  else if (b.dataset.al === 'restore') restoreAlerts([a.id]);
+});
+$('#alBulk').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-al-bulk]');
+  if (!b) return;
+  const act = b.dataset.alBulk;
+  if (act === 'clear') {
+    alSel.clear();
+    $$('#alTable input[type=checkbox]').forEach((c) => { c.checked = false; });
+    renderAlBulk();
+    return;
+  }
+  const picked = alertRows.filter((a) => alSel.has(a.id) && a.result === 'success');
+  if (!picked.length) return;
+  if (act === 'restore') {
+    const rev = picked.filter((a) => a.review).map((a) => a.id);
+    if (!rev.length) { ui.toast('所选告警中没有可恢复的明细核查记录（因事件关闭消减的请在事件中重新打开）', 'info'); return; }
+    restoreAlerts(rev);
+    return;
+  }
+  openAlertReview(picked, null, act);
 });
 let alDebounce;
 $('#alSearch').addEventListener('input', () => { clearTimeout(alDebounce); alDebounce = setTimeout(() => { alPg.page = 0; loadAlerts(); }, 300); });
-['#alSev', '#alCat', '#alResult', '#alKind'].forEach((s) => $(s).addEventListener('change', () => { alPg.page = 0; loadAlerts(); }));
+['#alSev', '#alCat', '#alResult', '#alHandled', '#alKind'].forEach((s) => $(s).addEventListener('change', () => {
+  if (s === '#alResult') syncAlHandled();
+  alPg.page = 0;
+  alSel.clear();
+  loadAlerts();
+}));
 
 // ---------------- 历史告警（PostgreSQL 归档，可选） ----------------
 let alMode = 'live';
@@ -1650,7 +1821,7 @@ async function openIP(ip) {
   const ports = sortedEntries(p.ports, 30).map(([k, v]) => `<span class="chip">${esc(k)} × ${v}</span>`).join('');
   const status = sortedEntries(p.status, 10).map(([k, v]) => `<span class="chip">${esc(k)} × ${v}</span>`).join('');
   const uas = sortedEntries(p.uas, 8).map(([k, v]) => `<div class="mono">${esc(k)} <span class="muted">× ${v}</span></div>`).join('');
-  const recent = (p.recent || []).slice().reverse().map((a) => `<tr><td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)} ${esc(a.name)}</td><td>${resTag(a.result)}</td><td class="mono">${esc(a.target)}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td></tr>`).join('');
+  const recent = (p.recent || []).slice().reverse().map((a) => `<tr><td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)} ${esc(a.name)}</td><td>${resTag(a.result, a.proven)}${alertReviewTag(a)}</td><td class="mono">${esc(a.target)}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td></tr>`).join('');
 
   const v6 = ip.includes(':');
   const advice = [];

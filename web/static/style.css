@@ -339,6 +339,8 @@ table { border-collapse: collapse; width: 100%; }
 .res-blocked { color: var(--ok); } .res-success { color: var(--critical); font-weight: 600; } .res-error { color: var(--high); } .res-passed { color: var(--medium); } .res-failed, .res-unknown { color: var(--muted); } .res-allowed { color: var(--high); }
 .chip { display: inline-block; padding: 1px 8px; margin: 2px 4px 2px 0; border-radius: 10px; background: rgba(88,140,220,.13); border: 1px solid rgba(110,150,220,.12); font-size: 12px; white-space: nowrap; }
 .chip.warn { background: rgba(255,122,69,.13); border-color: rgba(255,122,69,.26); color: var(--high-text); }
+.chip.ok { background: rgba(82,196,26,.14); border-color: rgba(82,196,26,.3); color: var(--good-text); }
+tr.al-handled { opacity: .72; }
 .chips { line-height: 2; }
 /* 同源关联依据：理由较长时允许换行 */
 td.reasons { min-width: 240px; line-height: 1.9; }

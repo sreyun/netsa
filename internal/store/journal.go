@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // 处置记录预写日志：快照默认每分钟保存一次，进程异常退出（断电、kill -9、OOM）时最近一分钟的数据会丢。
@@ -16,8 +17,17 @@ import (
 
 const maxJournalLine = 8 << 20 // 单个事件的上限（处置记录最多 200 条，正常远小于该值）
 
+type alertReviewJournal struct {
+	ID         uint64    `json:"id"`
+	Review     string    `json:"review"`
+	ReviewNote string    `json:"review_note,omitempty"`
+	ReviewBy   string    `json:"review_by,omitempty"`
+	ReviewAt   time.Time `json:"review_at"`
+}
+
 type journalEntry struct {
-	Incident *Incident `json:"incident"`
+	Incident    *Incident           `json:"incident,omitempty"`
+	AlertReview *alertReviewJournal `json:"alert_review,omitempty"`
 }
 
 // OpenIncidentJournal 重放并打开处置记录预写日志（在 Load 之后调用）。path 为空表示不启用。
@@ -54,11 +64,33 @@ func (s *Store) replayJournalLocked(path string) (int, error) {
 	}
 	defer f.Close()
 	n := 0
+	var alertIdx map[uint64]int
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), maxJournalLine)
 	for sc.Scan() {
 		var e journalEntry
-		if err := json.Unmarshal(sc.Bytes(), &e); err != nil || e.Incident == nil || e.Incident.ID == 0 {
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			log.Printf("[store] 忽略处置记录日志中无法解析的一行（可能是写入时断电）")
+			continue
+		}
+		if e.AlertReview != nil && e.AlertReview.ID != 0 {
+			if alertIdx == nil {
+				alertIdx = make(map[uint64]int, len(s.alerts))
+				for i, a := range s.alerts {
+					if a != nil {
+						alertIdx[a.ID] = i
+					}
+				}
+			}
+			if idx, ok := alertIdx[e.AlertReview.ID]; ok {
+				if cur := s.alerts[idx]; cur != nil && e.AlertReview.ReviewAt.After(cur.ReviewAt) {
+					s.reviewAlertLocked(idx, e.AlertReview.Review, e.AlertReview.ReviewNote, e.AlertReview.ReviewBy, e.AlertReview.ReviewAt)
+					n++
+				}
+			}
+			continue
+		}
+		if e.Incident == nil || e.Incident.ID == 0 {
 			log.Printf("[store] 忽略处置记录日志中无法解析的一行（可能是写入时断电）")
 			continue
 		}
@@ -102,6 +134,29 @@ func (s *Store) journalLocked(list ...*Incident) {
 	}
 	if err := s.journal.Sync(); err != nil {
 		log.Printf("[store] 处置记录日志落盘失败: %v", err)
+	}
+}
+
+// journalReviewsLocked 把疑似成功告警的核查结论追加到预写日志并落盘（调用方持写锁）。
+func (s *Store) journalReviewsLocked(list ...alertReviewJournal) {
+	if s.journal == nil || len(list) == 0 {
+		return
+	}
+	buf := make([]byte, 0, 512*len(list))
+	for i := range list {
+		line, err := json.Marshal(journalEntry{AlertReview: &list[i]})
+		if err != nil || len(line) >= maxJournalLine {
+			log.Printf("[store] 告警 #%d 写入核查日志失败: %v", list[i].ID, err)
+			continue
+		}
+		buf = append(append(buf, line...), '\n')
+	}
+	if _, err := s.journal.Write(buf); err != nil {
+		log.Printf("[store] 写入告警核查日志失败: %v", err)
+		return
+	}
+	if err := s.journal.Sync(); err != nil {
+		log.Printf("[store] 告警核查日志落盘失败: %v", err)
 	}
 }
 

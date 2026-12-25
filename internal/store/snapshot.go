@@ -28,26 +28,27 @@ var ErrSnapshotTooNew = errors.New("快照由更新版本的程序写入，当�
 
 // snapshotMeta 是快照头部中规模有上限、在一次读锁内编码即可的部分。
 type snapshotMeta struct {
-	ID         string                `json:"id,omitempty"` // 完整快照的标识，写在最前面：恢复时只读开头就能判断增量快照是否属于它
-	Version    int                   `json:"version"`
-	SavedAt    time.Time             `json:"saved_at"`
-	NextID     uint64                `json:"next_id"`
-	Buckets    map[int64]*Bucket     `json:"buckets"`
-	Totals     Totals                `json:"totals"`
-	Categories map[string]int64      `json:"categories"`
-	Rules      map[string]int64      `json:"rules"`
-	RuleNames  map[string]string     `json:"rule_names"`
-	RuleMeta   map[string]ruleMeta   `json:"rule_meta,omitempty"`
-	RuleTally  map[string]*ruleTally `json:"rule_tally,omitempty"`
-	Outbound   []*OutboundDst        `json:"outbound,omitempty"`
-	SevCount   [5]int64              `json:"sev_count"`
-	Phases     map[string]int64      `json:"phases"`
-	Results    map[string]int64      `json:"results"`
-	MinTime    time.Time             `json:"min_time"`
-	MaxTime    time.Time             `json:"max_time"`
-	Scores     []ScorePoint          `json:"score_history,omitempty"`
-	NextInc    uint64                `json:"next_incident,omitempty"`
-	DeltaBase  string                `json:"delta_base,omitempty"` // 增量快照所基于的完整快照标识
+	ID               string                `json:"id,omitempty"` // 完整快照的标识，写在最前面：恢复时只读开头就能判断增量快照是否属于它
+	Version          int                   `json:"version"`
+	SavedAt          time.Time             `json:"saved_at"`
+	NextID           uint64                `json:"next_id"`
+	Buckets          map[int64]*Bucket     `json:"buckets"`
+	Totals           Totals                `json:"totals"`
+	DismissedSuccess int64                 `json:"dismissed_success,omitempty"`
+	Categories       map[string]int64      `json:"categories"`
+	Rules            map[string]int64      `json:"rules"`
+	RuleNames        map[string]string     `json:"rule_names"`
+	RuleMeta         map[string]ruleMeta   `json:"rule_meta,omitempty"`
+	RuleTally        map[string]*ruleTally `json:"rule_tally,omitempty"`
+	Outbound         []*OutboundDst        `json:"outbound,omitempty"`
+	SevCount         [5]int64              `json:"sev_count"`
+	Phases           map[string]int64      `json:"phases"`
+	Results          map[string]int64      `json:"results"`
+	MinTime          time.Time             `json:"min_time"`
+	MaxTime          time.Time             `json:"max_time"`
+	Scores           []ScorePoint          `json:"score_history,omitempty"`
+	NextInc          uint64                `json:"next_incident,omitempty"`
+	DeltaBase        string                `json:"delta_base,omitempty"` // 增量快照所基于的完整快照标识
 }
 
 // snapshotHead 是快照中除画像以外的部分。告警、事件、每日汇总、攻击面与链路的规模可达数万条，保存时分段编码
@@ -187,7 +188,7 @@ func (s *Store) writeSnapshot(f io.Writer, compress, delta bool, id string) erro
 
 	s.mu.RLock()
 	meta := snapshotMeta{
-		Version: snapshotVersion, SavedAt: time.Now(), NextID: s.nextID, Buckets: s.buckets, Totals: s.totals,
+		Version: snapshotVersion, SavedAt: time.Now(), NextID: s.nextID, Buckets: s.buckets, Totals: s.totals, DismissedSuccess: s.dismissedSuccess,
 		Categories: s.categories, Rules: s.rules, RuleNames: s.ruleNames, RuleMeta: s.ruleMeta, RuleTally: s.tally, SevCount: s.sevCount, Phases: s.phases,
 		Results: s.results, MinTime: s.minTime, MaxTime: s.maxTime, Scores: s.scores, NextInc: s.nextInc, Outbound: s.outboundList(),
 	}
@@ -660,6 +661,7 @@ func (s *Store) loadLocked(snap *snapshot) error {
 		s.buckets = snap.Buckets
 	}
 	s.totals = snap.Totals
+	s.dismissedSuccess = snap.DismissedSuccess
 	for _, m := range []struct {
 		dst *map[string]int64
 		src map[string]int64
@@ -782,6 +784,20 @@ func (s *Store) loadLocked(snap *snapshot) error {
 		}
 		if cur := s.incidents[s.incByKey[inc.Key]]; cur == nil || cur.ID < id {
 			s.incByKey[inc.Key] = id
+		}
+	}
+	// 旧快照中的事件没有记录按分钟的疑似成功分布：按保留的告警回填，升级后立即支持近 60 分钟计数消减
+	needSuccessAt := map[uint64]bool{}
+	for id, inc := range s.incidents {
+		if inc.Success > 0 && len(inc.SuccessAt) == 0 {
+			needSuccessAt[id] = true
+		}
+	}
+	if len(needSuccessAt) > 0 {
+		for _, a := range s.alerts {
+			if a != nil && a.Result == model.ResultSuccess && needSuccessAt[a.IncidentID] {
+				s.incidents[a.IncidentID].addSuccessAt(a.Time)
+			}
 		}
 	}
 	return nil

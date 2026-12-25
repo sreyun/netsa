@@ -408,4 +408,12 @@ type Alert struct {
 	Owner      string `json:"owner,omitempty"`       // 资产负责人
 	Vuln       string `json:"vuln,omitempty"`        // 关联的未修复漏洞
 	Proven     bool   `json:"proven,omitempty"`      // 有响应码之外的第二份成功证据
+	// Review 是分析员对“疑似成功”告警的复核 / 处置结论：
+	// excluded（复核排除）/ false_positive（误报）/ resolved（已处置）；空表示待核查。
+	Review     string    `json:"review,omitempty"`
+	ReviewNote string    `json:"review_note,omitempty"`
+	ReviewBy   string    `json:"review_by,omitempty"`
+	ReviewAt   time.Time `json:"review_at,omitempty"`
+	// IncidentStatus 在查询返回时按所属事件的当前状态填充（不持久化），便于前端识别“所属事件已关闭”的联动消减。
+	IncidentStatus string `json:"incident_status,omitempty"`
 }

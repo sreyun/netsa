@@ -88,6 +88,18 @@ func (s *Store) appendAlertLocked(a *model.Alert) {
 	if len(s.alerts) < s.maxAlerts {
 		s.alerts = append(s.alerts, a)
 	} else {
+		// 被覆写的旧告警若已被人工核查消减，保留其消减计数，避免告警出队后大屏数字反弹
+		if old := s.alerts[s.alertHead]; old != nil && old.Result == model.ResultSuccess && old.Review != "" && !s.excluded[old.RuleID] {
+			if old.IncidentID != 0 {
+				if inc := s.incidents[old.IncidentID]; inc != nil {
+					inc.DismissedEvicted++
+				} else {
+					s.dismissedSuccess++
+				}
+			} else {
+				s.dismissedSuccess++
+			}
+		}
 		s.alerts[s.alertHead] = a
 		s.alertHead = (s.alertHead + 1) % s.maxAlerts
 	}

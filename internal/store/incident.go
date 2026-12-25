@@ -68,34 +68,36 @@ type IncidentNote struct {
 
 // Incident 是一个安全事件：同一来源在一段时间内的告警合并在一起处置。
 type Incident struct {
-	ID         uint64         `json:"id"`
-	Key        string         `json:"key"` // 来源 IP
-	Location   string         `json:"location,omitempty"`
-	Severity   model.Severity `json:"severity"`
-	Status     string         `json:"status"`
-	Assignee   string         `json:"assignee,omitempty"`
-	Alerts     int            `json:"alerts"`           // 生成的告警条数（受 detect.alerts_per_rule 节流）
-	Hits       int            `json:"hits"`             // 命中次数：含被规则节流、未生成告警的重复命中
-	Muted      int            `json:"muted"`            // 其中未生成告警的命中数（Hits - Alerts）
-	Success    int            `json:"success"`          // 疑似攻击成功（只凭 2xx 或有证据）的告警数
-	Proven     int            `json:"proven,omitempty"` // 其中有第二份证据（响应码之外）的告警数
-	Categories map[string]int `json:"categories"`
-	Phases     map[string]int `json:"phases"`
-	Rules      map[string]int `json:"rules"`       // 规则 → 命中次数（含被节流的重复命中）
-	RuleAlerts map[string]int `json:"rule_alerts"` // 规则 → 告警条数
-	Targets    map[string]int `json:"targets"`
-	Assets     map[string]int `json:"assets,omitempty"`      // 涉及的资产
-	Feeds      map[string]int `json:"feeds,omitempty"`       // 命中的威胁情报源 → 次数（自学习据此统计情报源的准确率）
-	AssetLevel string         `json:"asset_level,omitempty"` // 涉及资产的最高重要性
-	FirstSeen  time.Time      `json:"first_seen"`            // 首条告警的日志时间
-	LastSeen   time.Time      `json:"last_seen"`
-	Created    time.Time      `json:"created"` // 以下为系统时间
-	Updated    time.Time      `json:"updated"`
-	Due        time.Time      `json:"due"` // 处置截止时间
-	Closed     time.Time      `json:"closed,omitempty"`
-	Reminded   bool           `json:"reminded,omitempty"` // 已发送超时提醒
-	Notes      []IncidentNote `json:"notes"`
-	ClosedSev  model.Severity `json:"closed_severity,omitempty"` // 关闭时的最高等级：之后出现更高等级的告警时自动重新打开
+	ID               uint64         `json:"id"`
+	Key              string         `json:"key"` // 来源 IP
+	Location         string         `json:"location,omitempty"`
+	Severity         model.Severity `json:"severity"`
+	Status           string         `json:"status"`
+	Assignee         string         `json:"assignee,omitempty"`
+	Alerts           int            `json:"alerts"`                      // 生成的告警条数（受 detect.alerts_per_rule 节流）
+	Hits             int            `json:"hits"`                        // 命中次数：含被规则节流、未生成告警的重复命中
+	Muted            int            `json:"muted"`                       // 其中未生成告警的命中数（Hits - Alerts）
+	Success          int            `json:"success"`                     // 疑似攻击成功（只凭 2xx 或有证据）的告警数
+	SuccessAt        map[int64]int  `json:"success_at,omitempty"`        // 按分钟记录的疑似成功命中数（用于联动消减近 60 分钟计数）
+	DismissedEvicted int            `json:"dismissed_evicted,omitempty"` // 已被人工核查且随后从告警环形缓冲区淘汰的疑似成功告警数
+	Proven           int            `json:"proven,omitempty"`            // 其中有第二份证据（响应码之外）的告警数
+	Categories       map[string]int `json:"categories"`
+	Phases           map[string]int `json:"phases"`
+	Rules            map[string]int `json:"rules"`       // 规则 → 命中次数（含被节流的重复命中）
+	RuleAlerts       map[string]int `json:"rule_alerts"` // 规则 → 告警条数
+	Targets          map[string]int `json:"targets"`
+	Assets           map[string]int `json:"assets,omitempty"`      // 涉及的资产
+	Feeds            map[string]int `json:"feeds,omitempty"`       // 命中的威胁情报源 → 次数（自学习据此统计情报源的准确率）
+	AssetLevel       string         `json:"asset_level,omitempty"` // 涉及资产的最高重要性
+	FirstSeen        time.Time      `json:"first_seen"`            // 首条告警的日志时间
+	LastSeen         time.Time      `json:"last_seen"`
+	Created          time.Time      `json:"created"` // 以下为系统时间
+	Updated          time.Time      `json:"updated"`
+	Due              time.Time      `json:"due"` // 处置截止时间
+	Closed           time.Time      `json:"closed,omitempty"`
+	Reminded         bool           `json:"reminded,omitempty"` // 已发送超时提醒
+	Notes            []IncidentNote `json:"notes"`
+	ClosedSev        model.Severity `json:"closed_severity,omitempty"` // 关闭时的最高等级：之后出现更高等级的告警时自动重新打开
 	// AIFrom 是外部模型判为误报、等级被自动下调前的等级；为 0 表示没有下调
 	AIFrom model.Severity `json:"ai_from,omitempty"`
 	// GradeV 是事件按哪一版定级规则生成，用于升级时修正旧事件的等级
@@ -258,6 +260,7 @@ func (s *Store) attachIncidentLocked(a *model.Alert, p *IPProfile) uint64 {
 	incBounded(&inc.RuleAlerts, a.RuleID, maxIncRules)
 	if a.Result == model.ResultSuccess {
 		inc.Success++
+		inc.addSuccessAt(a.Time)
 	}
 	if a.Proven {
 		inc.Proven++
@@ -338,6 +341,7 @@ func (s *Store) muteIncidentLocked(ip string, h incidentHit) {
 	incBounded(&inc.Phases, h.phase, 10)
 	if h.result == model.ResultSuccess {
 		inc.Success++
+		inc.addSuccessAt(h.at)
 	}
 	if h.proven {
 		inc.Proven++
@@ -385,6 +389,12 @@ func (s *Store) evictIncidentsLocked() {
 		return list[a].Updated.Before(list[b].Updated)
 	})
 	for _, victim := range list[:len(list)-maxIncidents*9/10] {
+		// 淘汰已关闭事件（或含已淘汰核查记录的活跃事件）前保留其消减计数，避免淘汰后大屏数字反弹
+		if !victim.active() && victim.Success > 0 {
+			s.dismissedSuccess += int64(victim.Success)
+		} else if victim.active() && victim.DismissedEvicted > 0 {
+			s.dismissedSuccess += int64(min(victim.DismissedEvicted, victim.Success))
+		}
 		delete(s.incidents, victim.ID)
 		if s.incByKey[victim.Key] == victim.ID {
 			delete(s.incByKey, victim.Key)
@@ -573,7 +583,7 @@ func (s *Store) Incident(id uint64) *IncidentDetail {
 			idx = n - 1 - k
 		}
 		if a := s.alerts[idx]; a.IncidentID == id {
-			d.AlertList = append(d.AlertList, a)
+			d.AlertList = append(d.AlertList, s.alertViewLocked(a))
 		}
 	}
 	return d
@@ -662,6 +672,14 @@ func (s *Store) UpdateIncidents(ids []uint64, user string, u IncidentUpdate) ([]
 			if u.Status == IncFalsePositive || u.Status == IncIgnored {
 				if n := s.surf.retractSuccess(i.Key); n > 0 {
 					actions = append(actions, fmt.Sprintf("撤销该来源 %d 条没有证据的疑似攻击成功记录", n))
+				}
+			}
+			if i.Success > 0 {
+				switch {
+				case wasActive && !i.active():
+					actions = append(actions, fmt.Sprintf("同步消减疑似攻击成功计数 %d 次", i.Success))
+				case !wasActive && i.active():
+					actions = append(actions, fmt.Sprintf("恢复疑似攻击成功计数 %d 次", i.Success))
 				}
 			}
 		}
