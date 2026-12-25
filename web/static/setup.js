@@ -198,14 +198,49 @@ $('#shTable').addEventListener('change', async (e) => {
   if (!s) return;
   if (s.value === 'block' && !(await ui.confirm('切换为拦截后，命中这条规则的请求会直接返回 403。确定？'))) { renderShield(); return; }
   try { await api('/api/shield/rules/' + encodeURIComponent(s.dataset.sh), 'PUT', { mode: s.value }); setMsg('#shMsg', '已保存，执行代理下次同步时生效', true); } catch (err) { setMsg('#shMsg', err.message); }
-  loadShield().catch(console.error);
+  Promise.all([loadShield(), loadIpsKpis(), loadSuricataPreview()]).catch(console.error);
 });
 segInit('#shDefault', async (b) => {
   if (b.dataset.m === 'block' && !(await ui.confirm('默认模式改为拦截后，所有没有单独设置的规则都会直接拦截命中的请求。建议先逐条切换。确定？'))) { loadShield().catch(console.error); return; }
   try { await api('/api/shield', 'PUT', { mode: b.dataset.m }); setMsg('#shMsg', '已保存', true); } catch (err) { setMsg('#shMsg', err.message); }
-  loadShield().catch(console.error);
+  Promise.all([loadShield(), loadIpsKpis(), loadSuricataPreview()]).catch(console.error);
 });
-loaders.protect = () => Promise.all([loadBlockPanel(), loadShield()]).catch(console.error);
+
+async function runShieldBatch(preset, msg) {
+  if (!(await ui.confirm(msg, { title: '批量修改虚拟补丁模式', ok: '确认执行', danger: preset !== 'observe_all' }))) return;
+  try {
+    const r = await api('/api/shield/batch', 'POST', { preset });
+    setMsg('#shMsg', r.updated > 0 ? `已更新 ${num(r.updated)} 条规则` : '没有需要变更的规则', true);
+    await Promise.all([loadShield(), loadIpsKpis(), loadSuricataPreview()]);
+  } catch (err) { setMsg('#shMsg', err.message); }
+}
+$('#shBatchRec')?.addEventListener('click', () => runShieldBatch('recommended', '将近 7 天有多个来源命中或疑似成功且 0 误报的观察规则一键切换为“拦截（403）”？'));
+$('#shBatchCrit')?.addEventListener('click', () => runShieldBatch('critical', '将所有严重级虚拟补丁一键切换为“拦截（403）”？建议结合业务确认不会误伤后执行。'));
+$('#shBatchObs')?.addEventListener('click', () => runShieldBatch('observe_all', '将默认模式设为“观察”并清空所有单条覆写，一键回退纯观察模式？'));
+
+// ---------------- Suricata IDS/IPS 与 OpenResty 规则导出 ----------------
+let suriMode = 'auto';
+async function loadSuricataPreview() {
+  const panel = $('#ipsExportPanel');
+  if (!panel) return;
+  panel.hidden = !canOperate();
+  if (panel.hidden) return;
+  $('#suriDl').href = `/api/ips/suricata?mode=${encodeURIComponent(suriMode)}&download=1`;
+  try {
+    const r = await api('/api/ips/suricata?mode=' + encodeURIComponent(suriMode));
+    $('#suriSummary').textContent = `版本 ${r.version} · 共 ${num(r.count)} 条 Suricata 规则（封禁 IP ${num(r.ip_count)} 个，虚拟补丁 ${num(r.rule_count)} 条${r.skipped ? `，跳过不兼容正则 ${num(r.skipped)} 条` : ''}）`;
+    $('#suriPreview').textContent = r.preview || '# 暂无规则';
+  } catch (err) {
+    $('#suriPreview').textContent = '加载预览失败：' + err.message;
+  }
+}
+segInit('#suriMode', (b) => {
+  suriMode = b.dataset.m || 'auto';
+  loadSuricataPreview().catch(console.error);
+});
+$('#suriRefresh')?.addEventListener('click', () => loadSuricataPreview().catch(console.error));
+
+loaders.protect = () => Promise.all([loadBlockPanel(), loadShield(), loadSuricataPreview()]).catch(console.error);
 
 // ---- 推送与报告设置（管理员）：详情链接地址、去重窗口、日报时间、断流阈值、周报 / 月报与发信服务器
 async function loadOpsSettings() {

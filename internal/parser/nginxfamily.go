@@ -241,6 +241,10 @@ func (NginxError) Parse(line string) (*model.Event, bool) {
 	body, trailer := msg[:i], errorTrailer(msg[i+2:])
 	ev := &model.Event{Time: ParseTime(tm), Kind: model.KindWeb, Format: "nginx_error", SrcIP: trailer["client"]}
 	switch {
+	case strings.Contains(body, "netsa-shield "):
+		if !netsaShieldLine(ev, body[strings.Index(body, "netsa-shield ")+len("netsa-shield "):]) {
+			return nil, false
+		}
 	case strings.Contains(body, "ModSecurity: "):
 		if !modsecErrorLine(ev, body[strings.Index(body, "ModSecurity: ")+len("ModSecurity: "):]) {
 			return nil, false
@@ -437,6 +441,54 @@ func naxsiLine(ev *model.Event, s string) bool {
 	}
 	if ev.SrcIP == "" {
 		ev.SrcIP = kv["ip"]
+	}
+	return true
+}
+
+// netsaShieldLine 解析 OpenResty netsa_shield.lua 输出的虚拟补丁命中/拦截日志：
+//
+//	block rule=sqli-union client=203.0.113.5 request=GET /login?id=1%20union%20select
+//	observe rule=cve-2021-44228 client=203.0.113.5 request=GET /
+//
+// 让 netsa 自身下发的虚拟补丁与 IP 封禁在 Web 层面的实时阻断效果闭环回流平台。
+func netsaShieldLine(ev *model.Event, s string) bool {
+	act, rest, ok := strings.Cut(strings.TrimSpace(s), " ")
+	if !ok || (act != "block" && act != "observe") {
+		return false
+	}
+	rule := ""
+	if i := strings.Index(rest, "rule="); i >= 0 {
+		rule, _, _ = strings.Cut(rest[i+5:], " ")
+	}
+	if rule == "" {
+		return false
+	}
+	if ev.SrcIP == "" {
+		if i := strings.Index(rest, "client="); i >= 0 {
+			ev.SrcIP, _, _ = strings.Cut(rest[i+7:], " ")
+		}
+	}
+	if i := strings.Index(rest, "request="); i >= 0 && ev.URI == "" {
+		req := rest[i+8:]
+		if j := strings.Index(req, ", client:"); j >= 0 {
+			req = req[:j]
+		}
+		setRequest(ev, unescapeNginx(strings.TrimSpace(req)))
+	}
+	ev.Format = "netsa_shield"
+	ev.ThreatCategory = "netsa-shield " + rule
+	ev.ThreatSeverity = "high"
+	if act == "block" {
+		ev.Action = model.ActionDeny
+		ev.Status = 403
+		if rule == "blocklist" {
+			ev.Threat = "netsa IPS 封禁名单拦截"
+		} else {
+			ev.Threat = "netsa 虚拟补丁拦截（" + rule + "）"
+		}
+	} else {
+		ev.Action = model.ActionLog
+		ev.Threat = "netsa 虚拟补丁观察命中（" + rule + "）"
 	}
 	return true
 }

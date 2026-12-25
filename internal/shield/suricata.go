@@ -15,10 +15,24 @@ import (
 // SuricataSIDBase 是 netsa 规则使用的 SID 区间起点（900 万段，避开 ET Open 等公开规则集）。
 const SuricataSIDBase = 9100000
 
-// SuricataRules 生成规则文本，返回生成的规则数与无法转换而跳过的规则编号。
+// SuricataRules 生成规则文本（默认按虚拟补丁自身模式：拦截用 drop，观察用 alert，封禁名单用 drop），
+// 返回生成的规则数与无法转换而跳过的规则编号。
 func SuricataRules(p Payload) (text string, n int, skipped []string) {
+	return SuricataRulesWithMode(p, "auto")
+}
+
+// SuricataRulesWithMode 按指定运行模式生成 Suricata 规则：
+//   - "auto" / ""：遵循虚拟补丁逐条配置（block → drop，observe → alert），封禁名单为 drop；
+//   - "ids"：纯 IDS 告警检测模式，全部规则与封禁名单均输出 alert；
+//   - "ips"：全量 IPS 阻断模式，全部启用的规则与封禁名单均输出 drop。
+func SuricataRulesWithMode(p Payload, mode string) (text string, n int, skipped []string) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "ids" && mode != "ips" {
+		mode = "auto"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# 由 netsa guard 自动生成（版本 %s），请勿手工修改：内容会在下次同步时被覆盖\n", p.Version)
+	modeLabel := map[string]string{"auto": "按虚拟补丁配置（混合）", "ids": "IDS 告警模式（全部 alert）", "ips": "IPS 拦截模式（全部 drop）"}[mode]
+	fmt.Fprintf(&b, "# 由 netsa 自动生成（版本 %s，模式：%s），请勿手工修改\n", p.Version, modeLabel)
 	used := map[int]bool{}
 	sid := func(id string) int {
 		h := fnv.New32a()
@@ -34,13 +48,24 @@ func SuricataRules(p Payload) (text string, n int, skipped []string) {
 		ips := append([]string(nil), p.IPs...)
 		sort.Strings(ips)
 		used[SuricataSIDBase] = true
-		fmt.Fprintf(&b, "drop ip [%s] any -> $HOME_NET any (msg:\"netsa 封禁名单中的来源\"; classtype:misc-attack; sid:%d; rev:1;)\n", strings.Join(ips, ","), SuricataSIDBase)
+		ipAct := "drop"
+		if mode == "ids" {
+			ipAct = "alert"
+		}
+		fmt.Fprintf(&b, "%s ip [%s] any -> $HOME_NET any (msg:\"netsa 封禁名单中的来源\"; classtype:misc-attack; sid:%d; rev:1;)\n", ipAct, strings.Join(ips, ","), SuricataSIDBase)
 		n++
 	}
 	for _, r := range p.Rules {
 		action := "alert"
-		if r.Mode == ModeBlock {
+		switch mode {
+		case "ips":
 			action = "drop"
+		case "ids":
+			action = "alert"
+		default:
+			if r.Mode == ModeBlock {
+				action = "drop"
+			}
 		}
 		var opts string
 		switch r.Kind {

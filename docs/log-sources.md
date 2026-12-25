@@ -101,6 +101,9 @@ WAF 判定在告警中显示为“设备告警: <WAF 给出的名称>”，结�
 ## 其他 Web 服务器
 
 - **Apache**：默认 combined 格式直接识别。
+- **HAProxy**：HTTP 与 TCP 模式标准访问日志直接识别（自动提取真实客户端 IP、Host/Header、状态码与终止标记，TCP 拒绝类终止标记记为防火墙拦截）。
+- **Envoy / Istio**：默认访问日志格式直接识别（自动解析方法、URI、状态码、XFF、User-Agent 与上游 Host）。
+- **Cloudflare Logpush 与云 WAF JSON**：Cloudflare HTTP / WAF 事件 JSON、雷池（SafeLine）/ 阿里云 / 腾讯云 WAF JSON 拦截日志自动识别；OpenResty `netsa-shield` 错误日志中的 `block` / `observe` 记录同样自动回流识别，用于校验 IPS 虚拟补丁拦截效果。
 - **IIS**：W3C 扩展日志（`u_ex*.log`），按文件中的 `#Fields:` 指令自动映射字段，建议勾选 `X-Forwarded-For` 自定义字段。
 - **Caddy / Traefik**：JSON 访问日志直接识别（Caddy `request.remote_ip`、`request.headers`；Traefik `ClientHost`、`RequestPath` 等）。
 
@@ -114,6 +117,7 @@ WAF 判定在告警中显示为“设备告警: <WAF 给出的名称>”，结�
 - **Windows**：`netsh advfirewall set allprofiles logging droppedconnections enable`，日志 `%windir%\system32\LogFiles\Firewall\pfirewall.log`
 - **Suricata**：跟踪 `eve.json`，`alert` 事件按签名映射为攻击；建议在 `suricata.yaml` 中为 netsa 单独输出一个只含 `alert` 类型的 eve 文件，减少无关事件
 - **Snort**：跟踪 fast 格式的 `alert` 文件，或通过 syslog 发送
+- **CEF（0 / 1）与 LEEF（1.0 / 2.0）**：标准 SIEM / 商业安全设备格式自动识别，依据请求方法/URI 自动区分 Web WAF 事件与网络防火墙/IPS 事件，并保留设备判定的攻击名、严重度与动作（拦截/放行）
 
 接入后在大屏 **数据源** 页查看自动识别的格式、解析成功/失败数与失败样例。注意 `timezone` 需与日志产生方一致（syslog 等日志不含时区）。
 
@@ -153,6 +157,10 @@ WAF 判定在告警中显示为“设备告警: <WAF 给出的名称>”，结�
 | **Elastic Defend / ECS** | `event.category: process` 的 JSON | 进程启动 |
 | **Linux auditd** | `audit.log` 或经 syslog 转发；建议 `log_format = ENRICHED` | `EXECVE` 记录（与同一事件的 `SYSCALL` 记录合并出进程路径与账号）；建议规则 `-a always,exit -F arch=b64 -S execve -k exec` |
 | **Wazuh / OSSEC** | `alerts.json` | 按告警等级（12 以上严重、10 高危、7 中危、4 低危）与 MITRE 编号归类；网络来源的告警（SSH 暴力破解等）以来源地址为攻击者 |
+| **Kubernetes API 审计** | `audit.k8s.io/v1` JSON（文件、Syslog 或 Webhook） | 聚焦 Pod `exec`/`attach`/`portforward`、特权容器与宿主机挂载、RBAC 提权变更、Secrets 敏感读取、匿名访问与 401/403 拒绝；常规只读请求自动跳过不计解析失败 |
+| **Falco 容器运行时** | `json_output: true` JSON 告警 | 按优先级与 MITRE 标签纳入主机/容器失陷研判 |
+| **多云控制面审计** | AWS CloudTrail、阿里云 ActionTrail、腾讯云 CloudAudit、华为云 CTS JSON | 检测审计日志停用/删除、MFA 停用、安全组 `0.0.0.0/0` 全网放通、IAM/RAM 创建密钥与高权策略变更、控制台登录失败与 API 越权；常规 Describe/List 自动跳过 |
+| **堡垒机审计** | JumpServer 等 JSON 命令审计日志 | 检测高风险/拦截运维命令，常规低危命令自动跳过 |
 
 `type` 可写 `edr`（或 `sysmon`、`hids`），也可以自动识别。事件的主体是上报日志的主机：Winlogbeat 的 `host.ip`、Wazuh 的 `agent.ip`；日志里没有本机地址时，经 syslog 接收的取发送端地址。检测内容见[主机进程检测](detection.md#主机进程检测)。
 
@@ -174,10 +182,24 @@ WAF 判定在告警中显示为“设备告警: <WAF 给出的名称>”，结�
 
 | 类型 | 支持的格式 | 检测 |
 | --- | --- | --- |
-| 主机 / VPN 认证（`type: auth`） | Linux `auth.log` / `secure`（sshd、PAM、useradd、usermod）、Windows 安全事件（NXLog / Winlogbeat JSON、Snare 及中英文事件文本，4624 / 4625 / 4740 / 4720 / 4728 / 4732 / 4756 / 1102 / 4697 / 7045 / 4698 / 4771 / 4776）、FortiGate SSL VPN 与管理登录、Cisco ASA AAA / AnyConnect、OpenVPN、SQL Server 登录、[应用登录日志](#应用登录日志) | 暴力破解（`auth_failures`）、密码喷洒 / 账号枚举（`auth_users` 个不同账号）、**多次失败后登录成功（账号疑似失陷）**、公网 IP 直接登录特权账号、安全日志被清除、新建账号、加入管理员组、新安装服务 / 计划任务、**账号盗用**（不可能的旅行、首次从新的国家登录、多地并发登录） |
+| 主机 / VPN / 数据库 / 邮件认证（`type: auth`） | Linux `auth.log` / `secure`（sshd、PAM、**`sudo` / `su` 提权**、useradd、usermod）、Windows 安全事件（NXLog / Winlogbeat JSON、Snare 及中英文事件文本，含 **AD Kerberos 4768 / 4769** 与 4624 / 4625 / 4740 / 4720 / 4728 / 4732 / 4756 / 1102 / 4697 / 7045 / 4698 / 4771 / 4776）、FortiGate SSL VPN 与管理登录、Cisco ASA AAA / AnyConnect、OpenVPN、**SQL Server / MySQL / PostgreSQL / Redis / MongoDB** 登录认证、**Postfix / Dovecot / Exchange（SMTP / IMAP / POP3）** 邮件认证、[应用登录日志](#应用登录日志) | 暴力破解（`auth_failures`）、密码喷洒 / 账号枚举（`auth_users` 个不同账号）、**多次失败后登录成功（账号疑似失陷）**、**Linux `sudo` 越权与高危提权**、**AD Kerberoasting（RC4 票据）与 AS-REP Roasting（免预认证）**、公网 IP 直接登录特权账号、安全日志被清除、新建账号、加入管理员组、新安装服务 / 计划任务、**账号盗用**（不可能的旅行、首次从新的国家登录、多地并发登录） |
 | DNS（`type: dns`） | BIND querylog、dnsmasq、CoreDNS、Windows DNS 调试日志、Zeek `dns.log`、Suricata eve.json（`event_type: dns`）及 JSON DNS 日志 | **DNSLog 带外回连**（内网主机解析 dnslog.cn、ceye.io、oast.* 等，说明盲打的 RCE / SSRF / Log4j 已被触发）、矿池域名（挖矿木马）、DNS 隧道（超长高熵子域名、同一主域名下大量不同子域名）、DGA 随机域名与 NXDOMAIN 风暴、动态域名 / 内网穿透服务；配置了域名情报时，解析情报标记的远控、恶意软件、钓鱼、矿池域名（见[在线情报](integrations.md#在线情报)） |
 
 DNS 与主机事件的主体是**内网主机本身**（判断其是否失陷），不受 `detect.whitelist` 影响；命中后计入“失陷研判”与 ATT&CK 矩阵（T1071.004、T1568.002、T1496、T1070.001、T1136、T1098 等）。认证日志也可经 syslog 接收，没有远程来源的主机事件（如日志被清除）以发送日志的设备为主体。
+
+## HTTP Webhook 推送接入
+
+对于不支持 Syslog 的云服务与采集器（如 Cloudflare Logpush、Fluent Bit HTTP Output、Vector、云 WAF 推送、Falco Webhook、Kubernetes Audit Webhook），可使用运营分析员及以上权限的 API 令牌直接推送到：
+
+```bash
+curl -X POST "https://soc.example.com/api/ingest/webhook?source=cloudflare&type=auto" \
+  -H "Authorization: Bearer <API令牌>" \
+  -H "Content-Type: application/x-ndjson" \
+  --data-binary @events.ndjson
+```
+
+- 请求体支持单条 JSON 对象、JSON 数组、NDJSON（每行一条 JSON）或纯文本日志行；单次上限 4 MB / 2000 条。
+- `source` 标识接入来源（平台内记录为 `webhook:<source>`），`type` 可留空或写 `auto` / `web` / `waf` / `firewall` / `auth` / `cloud` / `k8s` / `dns` 等，各来源独立缓存格式识别器。
 
 ## Syslog 发送端管理与数据源健康
 

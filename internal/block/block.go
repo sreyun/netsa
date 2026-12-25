@@ -111,14 +111,15 @@ type Manager struct {
 	items     map[uint64]*Item
 	next      uint64
 	auto      AutoState
-	throttled int  // 超过每小时上限、只记录未执行的自动封禁次数
-	dirty     bool // 效果统计有变化，等待下一次 Tick 保存
+	freq      map[string][]time.Time // 高频攻击 IPS 滑动窗口：外部 IP → 最近告警时间戳
+	throttled int                    // 超过每小时上限、只记录未执行的自动封禁次数
+	dirty     bool                   // 效果统计有变化，等待下一次 Tick 保存
 }
 
 // New 创建封禁管理器并加载记录。总是返回管理器：是否启用可以在页面上随时切换，未启用时各方法返回
 // ErrDisabled 或空结果，记录保留。
 func New(opt Options) (*Manager, error) {
-	m := &Manager{opt: opt, items: map[uint64]*Item{}, client: &http.Client{Timeout: 10 * time.Second}, events: make(chan event, 1000), nowFunc: time.Now}
+	m := &Manager{opt: opt, items: map[uint64]*Item{}, freq: map[string][]time.Time{}, client: &http.Client{Timeout: 10 * time.Second}, events: make(chan event, 1000), nowFunc: time.Now}
 	if err := m.loadSettings(); err != nil {
 		return nil, err
 	}
@@ -379,6 +380,53 @@ func (m *Manager) Release(id uint64, user, note string) (*Item, error) {
 	}
 	m.audit(user, fmt.Sprintf("解除封禁 #%d %s", it.ID, it.IP))
 	m.emit(event{Action: "unblock", ID: it.ID, IP: it.IP})
+	cp := *it
+	return &cp, nil
+}
+
+// Promote 将观察模式或限流下“仅记录”的自动封禁条目转为正式生效封禁（管理员）。
+// 同样严格校验内网、保护名单与白名单边界；若同一 IP 已有生效中的封禁则拒绝重复下发。
+func (m *Manager) Promote(id uint64, ttl time.Duration, user, note string) (*Item, error) {
+	if m.off() {
+		return nil, ErrDisabled
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	it := m.items[id]
+	if it == nil {
+		return nil, ErrNotFound
+	}
+	if it.Status != StatusObserved {
+		return nil, ErrState
+	}
+	if _, err := m.check(it.IP); err != nil {
+		return nil, err
+	}
+	for _, other := range m.items {
+		if other.ID != it.ID && other.IP == it.IP && other.Status == StatusActive {
+			return nil, ErrState
+		}
+	}
+	if ttl > 0 {
+		if ttl > m.opt.Cfg.MaxTTL {
+			ttl = m.opt.Cfg.MaxTTL
+		}
+		it.TTL = ttl
+	}
+	if it.TTL <= 0 {
+		it.TTL = m.opt.Cfg.DefaultTTL
+	}
+	now := m.nowFunc()
+	if strings.TrimSpace(note) == "" {
+		note = "由观察记录转为正式封禁"
+	}
+	it.Status, it.DecidedBy, it.Decided, it.Expires, it.Closed, it.Note = StatusActive, user, now, now.Add(it.TTL), time.Time{}, strings.TrimSpace(note)
+	m.rebuildActiveLocked()
+	if err := m.saveLocked(); err != nil {
+		log.Printf("[block] 保存封禁记录失败: %v", err)
+	}
+	m.audit(user, fmt.Sprintf("观察记录转正式封禁 #%d %s，%s 到期", it.ID, it.IP, it.Expires.Format(time.DateTime)))
+	m.emit(event{Action: "block", ID: it.ID, IP: it.IP, Reason: it.Reason, Expires: it.Expires})
 	cp := *it
 	return &cp, nil
 }

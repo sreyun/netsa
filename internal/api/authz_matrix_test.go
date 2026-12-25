@@ -29,7 +29,8 @@ var routePolicy = map[string]string{
 	"GET /api/settings/ops": auth.RoleAdmin, "PUT /api/settings/ops": auth.RoleAdmin,
 	"PUT /api/block/auto": auth.RoleAdmin, "PUT /api/block/settings": auth.RoleAdmin, "POST /api/block/release-auto": auth.RoleAdmin,
 	"GET /api/guard/sync": auth.RoleViewer, "GET /api/guard/agents": auth.RoleViewer, "DELETE /api/guard/agents/{name}": auth.RoleAdmin,
-	"POST /api/guard/events": auth.RoleAnalyst, "GET /api/shield": auth.RoleViewer, "PUT /api/shield": auth.RoleAdmin, "PUT /api/shield/rules/{id}": auth.RoleAdmin,
+	"POST /api/guard/events": auth.RoleAnalyst, "POST /api/ingest/webhook": auth.RoleAnalyst, "GET /api/shield": auth.RoleViewer, "PUT /api/shield": auth.RoleAdmin, "PUT /api/shield/rules/{id}": auth.RoleAdmin, "POST /api/shield/batch": auth.RoleAdmin,
+	"GET /api/ips/summary": auth.RoleViewer, "GET /api/ips/suricata": auth.RoleAnalyst, "GET /api/ips/shield-bundle": auth.RoleAnalyst,
 	"GET /api/rules": auth.RoleViewer, "GET /api/rules/stats": auth.RoleViewer, "GET /api/rules/managed": auth.RoleViewer, "GET /api/exposure": auth.RoleViewer,
 	"GET /api/stream": auth.RoleViewer, "GET /api/export/blocklist": auth.RoleViewer, "GET /api/report": auth.RoleViewer, "GET /api/archive/status": auth.RoleViewer,
 	"GET /api/archive/alerts": auth.RoleViewer, "GET /api/archive/stats": auth.RoleViewer, "GET /api/archive/export": auth.RoleViewer, "GET /api/incidents": auth.RoleViewer,
@@ -39,7 +40,7 @@ var routePolicy = map[string]string{
 	"GET /api/block/edl": auth.RoleViewer, // 防火墙用只读令牌拉取
 
 	// 运营分析员：处置事件、误报抑制、原始日志（可能有 Cookie、令牌、个人信息）、平台账号的学习记录
-	"POST /api/alerts/review": auth.RoleAnalyst, "GET /api/incidents/assignees": auth.RoleAnalyst, "GET /api/incidents/{id}/evidence": auth.RoleAnalyst, "POST /api/incidents/bulk": auth.RoleAnalyst, "POST /api/incidents/ai-batch": auth.RoleAnalyst,
+	"POST /api/alerts/review": auth.RoleAnalyst, "POST /api/surface/findings/review": auth.RoleAnalyst, "POST /api/compromised/dispose": auth.RoleAnalyst, "GET /api/incidents/assignees": auth.RoleAnalyst, "GET /api/incidents/{id}/evidence": auth.RoleAnalyst, "POST /api/incidents/bulk": auth.RoleAnalyst, "POST /api/incidents/ai-batch": auth.RoleAnalyst,
 	"POST /api/incidents/{id}": auth.RoleAnalyst, "POST /api/incidents/{id}/ai": auth.RoleAnalyst, "GET /api/learn": auth.RoleAnalyst,
 	"POST /api/learn/suggestions/{id}/{action}": auth.RoleAnalyst, "GET /api/rawlog/search": auth.RoleAnalyst, "GET /api/rawlog/export": auth.RoleAnalyst,
 	"POST /api/suppressions": auth.RoleAnalyst, "DELETE /api/suppressions/{id}": auth.RoleAnalyst,

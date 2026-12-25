@@ -12,12 +12,12 @@ import (
 
 // WebParsers 返回内置的 Web 访问日志解析器（顺序即识别优先级）。
 func WebParsers() []Parser {
-	return []Parser{Nginx{}, NginxJSON{}, APISIX{}, NginxProxyManager{}, NginxError{}, DefaultW3C()}
+	return []Parser{Nginx{}, NginxJSON{}, APISIX{}, NginxProxyManager{}, HAProxy{}, Envoy{}, NginxError{}, DefaultW3C()}
 }
 
 // FirewallParsers 返回内置的防火墙/安全设备日志解析器，顺序即识别优先级。
 func FirewallParsers() []Parser {
-	return []Parser{Netfilter{}, PFSense{}, WindowsFirewall{}, CiscoASA{}, PaloAlto{}, SnortFast{}, CloudDDoS{}, OpenCanary{}, JSONFirewall{}, AttackDefense{}, KVFirewall{}}
+	return []Parser{CEF{}, LEEF{}, Netfilter{}, PFSense{}, WindowsFirewall{}, CiscoASA{}, PaloAlto{}, SnortFast{}, CloudDDoS{}, OpenCanary{}, JSONFirewall{}, AttackDefense{}, KVFirewall{}}
 }
 
 // AllParsers 返回全部内置解析器。
@@ -60,15 +60,18 @@ func NewAuto(typ, logFormat string) (*Auto, error) {
 	switch strings.ToLower(typ) {
 	case "", "auto":
 		cands = append(cands, AllParsers()...)
-	case "nginx", "web", "apache", "iis":
+	case "nginx", "web", "apache", "iis", "proxy", "waf":
 		cands = append(cands, WebParsers()...)
+		if strings.ToLower(typ) == "waf" {
+			cands = append(cands, CEF{}, LEEF{}, JSONFirewall{})
+		}
 	case "firewall", "fw", "ids", "ips":
 		cands = append(cands, FirewallParsers()...)
 	case "dns":
 		cands = append(cands, BindDNS{}, Dnsmasq{}, CoreDNS{}, WindowsDNS{}, ZeekDNS{}, JSONDNS{})
-	case "auth", "host", "secure", "vpn":
+	case "auth", "host", "secure", "vpn", "db", "database", "mail":
 		cands = append(cands, LinuxAuth{}, WindowsSecurity{}, VPNAuth{}, AppLogin{})
-	case "edr", "hids", "process", "sysmon":
+	case "edr", "hids", "process", "sysmon", "k8s", "kubernetes", "container", "cloud", "bastion":
 		cands = append(cands, ProcessParsers()...)
 	case "zeek", "bro":
 		cands = append(append(cands, ZeekParsers()...), ZeekDNS{})

@@ -159,9 +159,12 @@ type AutoBlockConfig struct {
 	TTL time.Duration `yaml:"ttl"`
 	// MaxPerHour 每小时最多自动封禁的地址数（默认 30），超过的只记录不执行
 	MaxPerHour int `yaml:"max_per_hour"`
-	// Triggers 触发条件，为空表示全部：proven_success（有证据的攻击成功）、decoy（命中诱饵）、
-	// bruteforce_success（暴力破解成功）、confirmed_repeat（已确认的攻击者再次发起高危攻击）
+	// Triggers 触发条件，为空表示默认高置信集合（proven_success、decoy、bruteforce_success、confirmed_repeat）；
+	// 也可显式开启 critical_alert（严重级告警）、suspected_success（疑似攻击成功）、threat_intel（高危威胁情报命中）、high_freq_attack（高频攻击）
 	Triggers []string `yaml:"triggers"`
+	// FreqWindow / FreqThreshold 为 high_freq_attack 触发条件的滑动统计窗口与次数阈值（默认 5 分钟内 >= 10 次中高危告警）
+	FreqWindow    time.Duration `yaml:"freq_window"`
+	FreqThreshold int           `yaml:"freq_threshold"`
 }
 
 // TicketConfig 是一个工单系统（tickets 段）。

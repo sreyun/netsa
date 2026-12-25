@@ -36,11 +36,10 @@ type ruleQuality struct {
 
 const rqWindow = 7 * 24 * time.Hour
 
-// rulesQuality 统计最近 7 天（内存中保留的告警范围内）各规则的告警质量，按告警量排序，帮助找出噪声最大的规则。
-func (s *Server) rulesQuality(w http.ResponseWriter, r *http.Request) {
+// collectRuleQuality 计算近 7 天规则质量统计（供页面展示与虚拟补丁智能推荐共用）。
+func (s *Server) collectRuleQuality() (out []ruleQuality, total int, days float64, first, now time.Time) {
 	// 统计窗口以最新一条告警为终点（离线分析、补读的历史日志同样适用），向前 7 天
 	all := s.Store.Alerts(store.AlertQuery{Limit: 1 << 20})
-	now := time.Time{}
 	for _, a := range all {
 		if a.Time.After(now) {
 			now = a.Time
@@ -62,7 +61,7 @@ func (s *Server) rulesQuality(w http.ResponseWriter, r *http.Request) {
 		targets map[string]int
 	}
 	rules := map[string]*agg{}
-	first := now
+	first = now
 	for _, a := range alerts {
 		if a.RuleID == "" {
 			continue
@@ -90,7 +89,7 @@ func (s *Server) rulesQuality(w http.ResponseWriter, r *http.Request) {
 			first = a.Time
 		}
 	}
-	days := max(now.Sub(first).Hours()/24, 1)
+	days = max(now.Sub(first).Hours()/24, 1)
 	if s.Learn != nil {
 		for _, st := range s.Learn.Report().Rules {
 			if g := rules[st.Rule]; g != nil {
@@ -98,11 +97,10 @@ func (s *Server) rulesQuality(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	total := 0
 	for _, g := range rules {
 		total += g.q.Alerts
 	}
-	out := make([]ruleQuality, 0, len(rules))
+	out = make([]ruleQuality, 0, len(rules))
 	for _, g := range rules {
 		q := g.q
 		q.Severity = g.sev.String()
@@ -120,6 +118,12 @@ func (s *Server) rulesQuality(w http.ResponseWriter, r *http.Request) {
 		}
 		return out[i].Rule < out[j].Rule
 	})
+	return out, total, days, first, now
+}
+
+// rulesQuality 统计最近 7 天（内存中保留的告警范围内）各规则的告警质量，按告警量排序，帮助找出噪声最大的规则。
+func (s *Server) rulesQuality(w http.ResponseWriter, r *http.Request) {
+	out, total, days, first, now := s.collectRuleQuality()
 	top5 := 0
 	for i := 0; i < len(out) && i < 5; i++ {
 		top5 += out[i].Alerts

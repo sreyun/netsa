@@ -97,9 +97,28 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Block != nil {
 		pending, active := s.Block.Counts()
+		_, stats := s.Block.Auto()
+		blockedHits, leakedHits, _ := s.Block.EffectTotals()
 		p.metric("netsa_block_pending", "gauge", "待审批的封禁申请数", float64(pending))
 		p.metric("netsa_block_active", "gauge", "生效中的封禁数", float64(active))
+		p.metric("netsa_block_observed", "gauge", "观察模式下记录的待评估封禁地址数（近 24 小时）", float64(stats.Observed))
+		p.metric("netsa_block_leaking", "gauge", "生效中但仍有访问到达业务的封禁数", float64(s.Block.Leaking()))
+		p.metric("netsa_block_hits_total", "counter", "生效封禁已拦截的请求数", float64(blockedHits))
+		p.metric("netsa_block_leaked_hits_total", "counter", "生效封禁后仍到达业务的请求数", float64(leakedHits))
 		p.metric("netsa_block_webhook_failed_total", "counter", "封禁 Webhook 推送失败次数", float64(s.Block.WebhookFailed()))
+	}
+	if s.Shield != nil || s.Guard != nil {
+		ips := s.collectIPSSummary()
+		if s.Shield != nil {
+			p.metric("netsa_shield_rules", "gauge", "虚拟补丁规则数（按模式）", float64(ips.ShieldBlock), "mode", "block")
+			p.metric("netsa_shield_rules", "gauge", "虚拟补丁规则数（按模式）", float64(ips.ShieldObserve), "mode", "observe")
+			p.metric("netsa_shield_rules", "gauge", "虚拟补丁规则数（按模式）", float64(ips.ShieldOff), "mode", "off")
+		}
+		if s.Guard != nil {
+			p.metric("netsa_guard_agents", "gauge", "执行代理数量（按状态）", float64(ips.AgentsOnline), "status", "online")
+			p.metric("netsa_guard_agents", "gauge", "执行代理数量（按状态）", float64(max(ips.AgentsTotal-ips.AgentsOnline, 0)), "status", "offline")
+			p.metric("netsa_guard_agents", "gauge", "执行代理数量（按状态）", float64(ips.AgentsError), "status", "error")
+		}
 	}
 	if s.Playbooks != nil {
 		runs, dropped := s.Playbooks.Stats()
@@ -190,6 +209,9 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	p.metric("netsa_attacks_success_pending", "gauge", "当前待核查的疑似攻击成功数（与大屏一致）", float64(m.SuccessPending))
 	p.metric("netsa_attacks_success_recent_pending", "gauge", "最近 60 分钟待核查的疑似攻击成功数（与大屏一致）", float64(m.RecentSuccess))
 	p.metric("netsa_attacks_success_dismissed", "gauge", "已通过处置或核查消减的疑似攻击成功数", float64(m.SuccessDismissed))
+	p.metric("netsa_surface_score", "gauge", "攻击面风险指数（已扣除人工处置的风险发现）", float64(m.SurfaceScore))
+	p.metric("netsa_surface_findings_pending", "gauge", "待处置的攻击面风险发现数", float64(m.FindingsPending))
+	p.metric("netsa_surface_findings_dismissed", "gauge", "已处置消减的攻击面风险发现数", float64(m.FindingsDismissed))
 	p.metric("netsa_alerts_total", "counter", "产生的告警数", float64(m.Totals.Alerts))
 	if s.Exposure != nil {
 		p.metric("netsa_exposure_enabled", "gauge", "是否启用对外发布服务清单（DNAT 映射）", b2f(s.Exposure.Enforcing()))

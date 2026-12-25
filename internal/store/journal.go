@@ -25,10 +25,19 @@ type alertReviewJournal struct {
 	ReviewAt   time.Time `json:"review_at"`
 }
 
+type findingReviewJournal struct {
+	ID         string    `json:"id"`
+	Status     string    `json:"status"`
+	StatusNote string    `json:"status_note,omitempty"`
+	StatusBy   string    `json:"status_by,omitempty"`
+	StatusAt   time.Time `json:"status_at"`
+}
+
 type journalEntry struct {
-	Incident     *Incident           `json:"incident,omitempty"`
-	AlertReview  *alertReviewJournal `json:"alert_review,omitempty"`
-	SuccessClear *SuccessClearRecord `json:"success_clear,omitempty"`
+	Incident      *Incident             `json:"incident,omitempty"`
+	AlertReview   *alertReviewJournal   `json:"alert_review,omitempty"`
+	SuccessClear  *SuccessClearRecord   `json:"success_clear,omitempty"`
+	FindingReview *findingReviewJournal `json:"finding_review,omitempty"`
 }
 
 // OpenIncidentJournal 重放并打开处置记录预写日志（在 Load 之后调用）。path 为空表示不启用。
@@ -123,6 +132,19 @@ func (s *Store) replayJournalLocked(path string) (int, error) {
 			}
 			continue
 		}
+		if e.FindingReview != nil && e.FindingReview.ID != "" {
+			if f := s.surf.Findings[e.FindingReview.ID]; f != nil && e.FindingReview.StatusAt.After(f.StatusAt) {
+				f.Status = e.FindingReview.Status
+				if f.Status == "" {
+					f.StatusNote, f.StatusBy = "", ""
+				} else {
+					f.StatusNote, f.StatusBy = e.FindingReview.StatusNote, e.FindingReview.StatusBy
+				}
+				f.StatusAt = e.FindingReview.StatusAt
+				n++
+			}
+			continue
+		}
 		if e.Incident == nil || e.Incident.ID == 0 {
 			log.Printf("[store] 忽略处置记录日志中无法解析的一行（可能是写入时断电）")
 			continue
@@ -209,6 +231,29 @@ func (s *Store) journalClearLocked(rec *SuccessClearRecord) {
 	}
 	if err := s.journal.Sync(); err != nil {
 		log.Printf("[store] 核销日志落盘失败: %v", err)
+	}
+}
+
+// journalFindingReviewsLocked 把攻击面风险发现的处置记录追加到预写日志并落盘（调用方持写锁）。
+func (s *Store) journalFindingReviewsLocked(list ...findingReviewJournal) {
+	if s.journal == nil || len(list) == 0 {
+		return
+	}
+	buf := make([]byte, 0, 512*len(list))
+	for i := range list {
+		line, err := json.Marshal(journalEntry{FindingReview: &list[i]})
+		if err != nil || len(line) >= maxJournalLine {
+			log.Printf("[store] 风险发现 %s 写入处置日志失败: %v", list[i].ID, err)
+			continue
+		}
+		buf = append(append(buf, line...), '\n')
+	}
+	if _, err := s.journal.Write(buf); err != nil {
+		log.Printf("[store] 写入风险发现处置日志失败: %v", err)
+		return
+	}
+	if err := s.journal.Sync(); err != nil {
+		log.Printf("[store] 风险发现处置日志落盘失败: %v", err)
 	}
 }
 

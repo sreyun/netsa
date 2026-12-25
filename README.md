@@ -2,9 +2,9 @@
 
 # netsa
 
-### 开源的网络安全态势感知与攻击面分析平台
+### 开源的网络安全态势感知、攻击面分析与 IDS / IPS 联动防护平台
 
-**一个二进制，把 Web、防火墙 / IDS、流量、主机与 DNS 日志，变成可溯源、可处置、会自我纠错的安全态势。**<br>
+**一个二进制，把 Web、WAF、防火墙 / IDS、流量、主机、数据库与云原生日志，变成可溯源、可处置、可主动阻断的安全平台。**<br>
 不需要 Elasticsearch、Kafka 或数据库，内网离线可用，5 分钟跑起来。
 
 [![CI](https://github.com/sreyun/netsa/actions/workflows/ci.yml/badge.svg)](https://github.com/sreyun/netsa/actions/workflows/ci.yml)
@@ -27,7 +27,7 @@
 
 <div align="center">
 
-| 50+ | 87 + libinjection | 261 | ~46 万条/秒 | 0 |
+| 65+ | 87 + libinjection | 261 | ~46 万条/秒 | 0 |
 |:---:|:---:|:---:|:---:|:---:|
 | 自动识别的日志格式 | 特征规则 + 语法分析 | 国产 OA / 中间件漏洞接口签名 | 单机端到端吞吐 | 外部依赖组件 |
 
@@ -151,7 +151,7 @@ go build -o bin/netsa ./cmd/netsa
 | | 日志平台 + 自写规则（如 ELK） | 主机安全平台（多组件） | **netsa** |
 |---|---|---|---|
 | 部署 | 搜索集群 + 采集 + 看板，多组件运维 | 管理端 + 索引 + 看板 + 每台主机装代理 | **单个二进制 / 一个容器**，地图与定位库内置 |
-| 接入日志 | 每种格式写解析规则 | 以主机日志为主 | **50+ 格式自动识别**，每个发送端独立识别格式与时区 |
+| 接入日志 | 每种格式写解析规则 | 以主机日志为主 | **65+ 格式自动识别**（含 CEF/LEEF、K8s/Falco、多云审计、数据库与邮件），支持文件 / Syslog / HTTP Webhook |
 | 告警质量 | 规则命中即告警 | 规则命中即告警 | **证据复核**：响应基线、会话证据、兜底页面识别，排除“表面成功” |
 | 国产生态 | 需要自己写 | 需要自己写 | **261 条国产 OA / 中间件漏洞接口签名**，注明产品与 CVE / CNVD |
 | 越用越准 | 靠人维护白名单 | 靠人维护白名单 | **自学习 + 自我纠错闭环**，没有人工结论也能发现自己学错了 |
@@ -166,7 +166,9 @@ go build -o bin/netsa ./cmd/netsa
 - **能溯源到城市，能关联到团伙**：还原 CDN 与代理背后的真实 IP，识别 XFF 伪造；同一工具指纹、同一 OAST 关联标识、TLS 指纹、诱饵线索把轮换出口的同一攻击者归并到一起；资产攻击链路把一台服务器从被扫描到被控制、横向移动的过程按时间串起来。
 - **会自我纠错的自学习**：从分析员的结论中学习；没有人工结论时，用成功证据、攻击后回连、诱饵命中、授权扫描登记等客观结论核实自己与 AI 的判断。学错了自动撤销、回溯修正已经产生的事件，停用的误报规则也不再抬高攻击源的评分与排行；纠错本身错了也能自动恢复。从防火墙日志学习内网网段时要求多个地址作证，不会把防火墙自己的公网接口所在网段学成内网。已经结束的低风险事件自动归档，待处置列表只留真正需要处理的。
 - **AI 研判可选、可评估**：支持 OpenAI 兼容接口与 Anthropic Messages 接口，内网 vLLM、云端模型都能接入；按人工结论与客观结论统计模型一致率，模型误判多了自动收紧它的权限。
-- **安全运营闭环**：事件聚合与处置时限、误报抑制、授权扫描登记、钉钉 / 企业微信 / 飞书推送、联动封禁（审批或自动封禁，执行代理同步到 nftables / nginx，虚拟补丁）、原始日志留存与一键取证包、周报月报、等保 2.0 自查、防篡改审计链。日常设置都在页面上完成，保存即生效。
+- **全链路处置消减联动**：大屏「疑似成功攻击 / 近 1 小时疑似成功」、攻击面「风险发现」、安全评估「疑似失陷资产」全部打通处置闭环——核查消减或关闭事件后，大屏数字、失陷资产红字与安全评估得分即时更新且持久化（支持历史核销记录查看与一键撤销，已修复项出现新攻击证据时自动重开）。
+- **专业级 IDS / IPS 联动防护闭环**：从被动检测（IDS）到主动阻断（IPS）一站打通——支持 8 项自动封禁触发条件（含滑动窗口高频攻击自动拦截）、观察记录一键转为正式封禁、管理员一步手动封禁、`netsa guard` 执行代理同步 nftables / ipset / nginx、OpenResty Web 虚拟补丁批量切换（推荐规则 / 严重级 / 全部切回观察）及 `netsa-shield` 拦截日志闭环回流验证、Suricata IDS（`alert`）/ IPS（`drop`）规则在线预览与导出。
+- **安全运营闭环**：事件聚合与处置时限、误报抑制、授权扫描登记、钉钉 / 企业微信 / 飞书推送、联动封禁与虚拟补丁、原始日志留存与一键取证包、周报月报、等保 2.0 自查、防篡改审计链。日常设置都在页面上完成，保存即生效。
 - **一个搜索框直达一切**：`Ctrl+K` 输入 IP、事件编号、资产、站点、规则或攻击类型，按类别分组、键盘直达攻击源画像、事件、攻击链路与攻击活动，搜不到时一键转到告警与原始日志检索。
 - **单机就够快**：开发机（i7-10700，16 线程）端到端约 46 万条/秒；Aho-Corasick 预筛让正常请求基本不必执行正则，检测约 3µs/条；数量最多的防火墙会话日志剥离报文头约 1µs/条。查询接口大多在毫秒级，攻击源、攻击面等列表只取页面需要的部分；页面脚本按内容缓存，再次打开只需确认是否更新。画像数与检测窗口都有硬上限，扫描洪峰下内存可控。
 
@@ -181,18 +183,18 @@ go build -o bin/netsa ./cmd/netsa
 
 | 模块 | 能力 |
 |---|---|
-| [日志采集](docs/log-sources.md) | 实时跟踪文件（通配符、logrotate 轮转）、[自动接入 nginx / Nginx UI / 1Panel / 宝塔的全部网站日志](docs/configuration.md#自动接入网站日志)、批量分析（含 `.gz`）、Syslog UDP / TCP / TLS（可双向认证）、[NetFlow / sFlow / IPFIX 采集](docs/log-sources.md#流量日志zeeknetflow--sflow-与云抗-d-服务)；发送端识别、白名单、限速与断流告警 |
+| [日志采集](docs/log-sources.md) | 实时跟踪文件（通配符、logrotate 轮转）、[自动接入 nginx / Nginx UI / 1Panel / 宝塔的全部网站日志](docs/configuration.md#自动接入网站日志)、批量分析（含 `.gz`）、Syslog UDP / TCP / TLS（可双向认证）、**HTTP Webhook 推送接入**（`POST /api/ingest/webhook`，支持 JSON / NDJSON / 纯文本）、[NetFlow / sFlow / IPFIX 采集](docs/log-sources.md#流量日志zeeknetflow--sflow-与云抗-d-服务)；发送端识别、白名单、限速与断流告警 |
 | [攻击检测](docs/detection.md) | SQL 注入、XSS、命令执行、Log4Shell、SSRF、XXE、反序列化、WebShell、已知漏洞利用等特征规则，部分规则改编自 OWASP CRS；[libinjection 语法分析](docs/detection.md#语法分析libinjection)；[国产 OA、中间件漏洞接口签名](docs/detection.md#国产-oa中间件漏洞接口签名)；CC、暴力破解、撞库、接口遍历、端口扫描、WebShell 行为画像、数据外传、横向移动、带宽型 DDoS 等行为检测；多轮解码对抗常见绕过 |
-| [结果研判](docs/detection.md#研判复核用证据排除表面成功) | 按响应与会话证据区分已拦截、失败、未拦截、疑似成功；排除单页应用兜底页、统一错误页、未到达服务的“放行”、长连接重连、页面资源加载等表面现象 |
-| [主机与 DNS 检测](docs/log-sources.md#主机认证日志与-dns-日志) | SSH / RDP / VPN 暴力破解与破解成功、密码喷洒、日志被清除、新建账号与提权、[账号盗用](docs/detection.md#账号盗用)；[主机进程检测](docs/detection.md#主机进程检测)（Web 进程执行命令、反弹 Shell、凭证窃取、持久化）；DNSLog 带外回连、DNS 隧道、DGA、矿池域名 |
+| [结果研判与消减联动](docs/detection.md#研判复核用证据排除表面成功) | 按响应与会话证据区分已拦截、失败、未拦截、疑似成功；排除单页应用兜底页、统一错误页、未到达服务的“放行”、长连接重连、页面资源加载等表面现象；支持明细核查消减、批量/全部消减、撤销恢复与事件联动关闭，实时更新大屏指标 |
+| [主机、云原生与 DNS 检测](docs/log-sources.md#主机认证日志与-dns-日志) | SSH / RDP / VPN / 数据库（MySQL / PostgreSQL / Redis / MongoDB）/ 邮件网关（SMTP / IMAP / POP3）暴力破解与破解成功、Linux `sudo`/`su` 提权、AD Kerberos 票据攻击（Kerberoasting / AS-REP Roasting）、密码喷洒、日志被清除、新建账号与提权、[账号盗用](docs/detection.md#账号盗用)；[主机进程与云原生审计检测](docs/detection.md#主机进程检测)（Sysmon / auditd / Wazuh / Kubernetes API 审计 / Falco 容器运行时 / AWS·阿里云·腾讯云·华为云审计 / JumpServer 堡垒机）；DNSLog 带外回连、DNS 隧道、DGA、矿池域名 |
 | [攻击源溯源](docs/traceability.md) | 融合 ip2region、MaxMind、ip-api、rDNS、RDAP / WHOIS，支持内网自定义网段；同源关联按网段、工具指纹、攻击手法找出疑似同一团伙；内网主机对外攻击与异常连接的外部目标同样定位上图 |
 | [资产攻击链路](docs/detection.md#资产攻击链路) | 以站点 / 主机为中心串起侦察、利用、突破、植入、控制、横向、窃取、影响，每一步注明证据、来源与 ATT&CK 技术，研判是否失陷并给出处置建议 |
-| [态势大屏](docs/deployment.md#演示环境) | 世界 / 中国双视图攻击地图，可全屏、可下钻到省和地市；外部对内与内部对外的实时飞线，密度可调；全局搜索（`Ctrl+K`）；KPI、趋势、分布图均可点击下钻；大屏模式隐藏导航 |
-| [攻击面分析](docs/log-sources.md#未做-dnat-映射的端口探测) | 梳理对外服务，发现源码、密钥、备份泄露与管理接口暴露；结合 DNAT 映射与防火墙会话证据，过滤打不到任何服务的背景扫描 |
-| [安全评估与失陷研判](docs/detection.md#安全评估与失陷研判) | 七个维度打分并给出 A~E 总评与 P0~P3 处置建议；C2 心跳、恶意 TLS 指纹、攻击载荷落地、[被攻击后回连](docs/detection.md#防火墙与-web-日志联动被攻击后回连)；MITRE ATT&CK 矩阵 |
+| [态势大屏](docs/deployment.md#演示环境) | 世界 / 中国双视图攻击地图，可全屏、可下钻到省和地市；外部对内与内部对外的实时飞线，密度可调；全局搜索（`Ctrl+K`）；顶部实时展示 IDS / IPS 防护模式与拦截态势；KPI、趋势、分布图均可点击下钻；大屏模式隐藏导航 |
+| [攻击面分析](docs/log-sources.md#未做-dnat-映射的端口探测) | 梳理对外服务，发现源码、密钥、备份泄露与管理接口暴露；结合 DNAT 映射与防火墙会话证据，过滤打不到任何服务的背景扫描；**支持风险发现单条/批量处置消减**（已修复 / 误报 / 风险接受 / 恢复）并同步联动评分，已修复项复现自动重开 |
+| [安全评估与失陷研判](docs/detection.md#安全评估与失陷研判) | 七个维度打分并给出 A~E 总评与 P0~P3 处置建议；C2 心跳、恶意 TLS 指纹、攻击载荷落地、[被攻击后回连](docs/detection.md#防火墙与-web-日志联动被攻击后回连)；**失陷研判支持一键处置消减与联动封禁**；MITRE ATT&CK 矩阵 |
 | [自学习与 AI 研判](docs/self-learning.md) | 规则级、目标级与情报源准确率自动校准；从日志学习内网网段、攻击源、攻击活动、[参数正常取值与站点产品](docs/self-learning.md#参数的正常取值与站点产品)；[自我纠错闭环](docs/self-learning.md#自我纠错闭环)：客观核实、纠错回溯（停用规则不再计入评分与排行）、撤销纠错、自动归档；AI 研判支持 OpenAI 兼容与 Anthropic 接口 |
 | [AI 使用统计](docs/ai-usage.md) | 按 DNS、TLS 握手（SNI）与会话日志统计员工使用的 AI 服务（内置 70 多个境内外对话、编程、模型接口、AI 搜索、模型下载服务）、使用者与部门、上传量与境外上传；服务目录按单位制度设定允许 / 受限 / 禁止；发现目录之外的疑似 AI 服务（API 中转站）与内网自建的模型接口；周报月报附摘要 |
-| [联动防护](docs/integrations.md#联动封禁) | [自动封禁](docs/integrations.md#自动封禁)（先观察再执行、每小时上限、一键解除）；执行代理 `netsa guard` 把名单同步到服务器的 nftables / ipset / nginx；[虚拟补丁](docs/integrations.md#虚拟补丁-netsa-shieldopenresty--nginx)在 OpenResty 中拦截已知漏洞接口与高危攻击；同一套规则下发为 [Suricata 规则](docs/integrations.md#网络入侵检测suricata-规则)；[网站目录文件监控](docs/integrations.md#网站目录文件监控)发现 WebShell 落地；封禁后按日志确认是否真的拦住 |
+| [IDS / IPS 联动防护](docs/integrations.md#联动封禁) | **IPS 自动封禁**（8 项触发条件含滑动窗口高频攻击拦截、先观察再执行、每小时上限、观察记录一键转正式封禁、一键解除全部自动封禁）；管理员免审批一步手动封禁；执行代理 `netsa guard` 同步名单到 nftables / ipset / nginx；**Web 虚拟补丁** `netsa shield`（OpenResty / nginx 热更新，支持推荐规则 / 严重级 / 全部切回观察一键切换，`netsa-shield` 拦截日志闭环回流验证）；**Suricata IDS / IPS 规则**在线预览与按模式（混合 / 纯 IDS `alert` / 全量 IPS `drop`）导出；[网站目录文件监控](docs/integrations.md#网站目录文件监控)发现 WebShell 落地；封禁效果自动核验 |
 | [事件处置与推送](docs/operations.md#事件处置与误报抑制) | 告警自动聚合为事件，指派、处置时限与超时提醒；误报抑制、[授权扫描登记](docs/detection.md#授权扫描登记)与诱饵集中在“检测调优”页；[钉钉 / 企业微信 / 飞书推送](docs/operations.md#告警推送钉钉--企业微信--飞书)；导出 nginx、iptables、ipset 等封禁列表 |
 | [留存、合规与审计](docs/operations.md#原始日志留存与检索) | 原始日志按小时压缩留存，哈希链防篡改；[PostgreSQL 长期归档](docs/operations.md#告警归档可选postgresql)（可选）；周报月报、等保 2.0 自查；[三种角色、双因素认证与防篡改审计链](docs/operations.md#登录账号与审计)；Prometheus 指标 |
 
@@ -202,8 +204,8 @@ go build -o bin/netsa ./cmd/netsa
 flowchart TB
   subgraph IN["接入"]
     direction LR
-    I1["日志与流量来源<br/>Web · WAF · 防火墙 / IDS<br/>主机认证与进程<br/>DNS · 应用登录"]
-    I2["采集<br/>文件跟踪<br/>Syslog UDP / TCP / TLS<br/>NetFlow · sFlow · IPFIX"]
+    I1["日志与流量来源<br/>Web · WAF · 防火墙 / IDS<br/>主机 · 数据库 · 邮件 · DNS<br/>K8s · Falco · 多云与堡垒机"]
+    I2["采集<br/>文件跟踪 · HTTP Webhook<br/>Syslog UDP / TCP / TLS<br/>NetFlow · sFlow · IPFIX"]
     I3["识别与还原<br/>按发送端识别格式与时区<br/>真实 IP 还原<br/>XFF 伪造识别"]
     I1 --> I2 --> I3
   end
@@ -225,7 +227,7 @@ flowchart TB
   subgraph OUT["呈现与处置"]
     direction LR
     O1["态势大屏 · REST API · SSE<br/>全局搜索 · 内外双向飞线"]
-    O2["钉钉 / 企业微信 / 飞书<br/>封禁联动 · SIEM 转发<br/>工单与处置剧本"]
+    O2["钉钉 / 企业微信 / 飞书<br/>IPS 封禁 · 虚拟补丁 · Suricata<br/>SIEM 转发 · 工单与剧本"]
     O3["原始日志留存 · 审计链<br/>PostgreSQL 归档 · AI 研判"]
     O1 ~~~ O2 ~~~ O3
   end
@@ -246,16 +248,17 @@ flowchart TB
 
 | 类型 | 格式 |
 |---|---|
-| **Web** | nginx / Tengine / OpenResty / Apache（combined、main、vhost）、任意自定义 `log_format`、nginx JSON、APISIX、Kong、Nginx Proxy Manager、Caddy、Traefik、Elastic ECS、IIS W3C |
-| **WAF** | nginx / Tengine / OpenResty 错误日志中的 ModSecurity、naxsi 拦截与限流，ModSecurity JSON 审计日志，OpenResty Lua WAF |
+| **Web 与代理** | nginx / Tengine / OpenResty / Apache（combined、main、vhost）、任意自定义 `log_format`、nginx JSON、APISIX、Kong、Nginx Proxy Manager、**HAProxy（HTTP / TCP）**、**Envoy / Istio**、Caddy、Traefik、Elastic ECS、IIS W3C |
+| **WAF** | nginx / Tengine / OpenResty 错误日志中的 ModSecurity、naxsi、**`netsa-shield` 虚拟补丁拦截与限流**，ModSecurity JSON 审计日志，OpenResty Lua WAF，**Cloudflare Logpush**，**雷池 / 阿里云 / 腾讯云 WAF JSON** |
 | **防火墙** | iptables、UFW、firewalld、nftables、pfSense / OPNsense、Windows 防火墙、Cisco ASA / FTD、Palo Alto、FortiGate、华为 USG、H3C、深信服、山石，以及华为、H3C、深信服的攻击防范日志 |
-| **IDS / IPS** | Suricata EVE JSON、Snort fast alert、FortiGate IPS / UTM 等设备威胁日志 |
-| **主机与 VPN 认证** | Linux `auth.log` / `secure`、Windows 安全事件（NXLog、Winlogbeat、Snare）、FortiGate / Cisco / OpenVPN、SQL Server 登录 |
+| **IDS / IPS 与安全标准格式** | Suricata EVE JSON、Snort fast alert、FortiGate IPS / UTM，**CEF（0 / 1）与 LEEF（1.0 / 2.0）** 标准安全设备日志（兼容国内外主流 WAF / IPS / NGFW / SIEM 转发） |
+| **主机、数据库与邮件认证** | Linux `auth.log` / `secure`（含 **`sudo` / `su` 提权审计**）、Windows 安全事件（NXLog、Winlogbeat、Snare，含 **AD Kerberos 4768 / 4769 Kerberoasting 与 AS-REP Roasting**）、FortiGate / Cisco / OpenVPN、SQL Server / **MySQL / PostgreSQL / Redis / MongoDB** 登录认证、**Postfix / Dovecot / Exchange（SMTP / IMAP / POP3）** 邮件认证 |
 | **DNS** | BIND、dnsmasq、CoreDNS、Windows DNS、Zeek、Suricata DNS |
 | **流量** | Zeek（conn / http / ssl / files，TSV 或 JSON）、NetFlow v5 / v9、IPFIX、sFlow v5（UDP 采集）、云抗 D 服务的攻击事件 |
 | **主机进程（EDR / HIDS）** | Sysmon（Winlogbeat / NXLog / Elastic Agent）、Windows 4688、Elastic Defend（ECS）、Linux auditd、Wazuh 告警 |
+| **云原生、多云与堡垒机审计** | **Kubernetes API Server 审计（`audit.k8s.io/v1`）**、**Falco 容器运行时 IDS 告警**、**AWS CloudTrail / 阿里云 ActionTrail / 腾讯云 CloudAudit / 华为云 CTS** 控制面安全审计、**JumpServer 等堡垒机高危命令审计** |
 | **应用登录与蜜罐** | 业务系统、统一身份认证 / SSO 的 JSON 登录日志，OpenCanary 蜜罐日志 |
-| **容器与采集器** | Docker json-file、Fluent Bit / Fluentd、Filebeat / Logstash / Vector、containerd / CRI-O，自动拆开后识别原始日志 |
+| **容器、采集器与推送接入** | Docker json-file、Fluent Bit / Fluentd、Filebeat / Logstash / Vector、containerd / CRI-O（自动拆包还原原始日志）；支持通过 **`POST /api/ingest/webhook`** 接收 HTTP JSON / NDJSON / 纯文本推送 |
 
 接入方法见[日志接入](docs/log-sources.md)；接入后在大屏“数据源”页查看识别结果和解析失败样例。
 

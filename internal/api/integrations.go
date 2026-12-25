@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"netsa/internal/auth"
 	"netsa/internal/backup"
 	"netsa/internal/block"
 	"netsa/internal/detect"
@@ -189,8 +190,11 @@ func (s *Server) blockList(w http.ResponseWriter, r *http.Request) {
 		items = []block.Item{}
 	}
 	auto, stats := s.Block.Auto()
+	blockedHits, leakedHits, activeAuto := s.Block.EffectTotals()
 	writeJSON(w, map[string]any{"enabled": s.Block.Enabled(), "settings": s.Block.Settings(), "items": items, "pending": pending, "active": active, "webhook_failed": s.Block.WebhookFailed(),
-		"auto": auto, "auto_stats": stats, "triggers": block.TriggerNames, "leaking": s.Block.Leaking(), "agents": len(s.Guard.List())})
+		"auto": auto, "auto_stats": stats, "triggers": block.TriggerNames, "trigger_order": block.AllAutoTriggers,
+		"leaking": s.Block.Leaking(), "agents": len(s.Guard.List()),
+		"effect_totals": map[string]any{"blocked": blockedHits, "leaked": leakedHits, "active_auto": activeAuto}})
 }
 
 func (s *Server) blockRequest(w http.ResponseWriter, r *http.Request) {
@@ -199,15 +203,29 @@ func (s *Server) blockRequest(w http.ResponseWriter, r *http.Request) {
 		Reason     string  `json:"reason"`
 		TTLHours   float64 `json:"ttl_hours"`
 		IncidentID uint64  `json:"incident_id"`
+		Immediate  bool    `json:"immediate"`
 	}
 	if !decodeForm(w, r, &f) {
 		return
 	}
-	it, err := s.Block.Request(f.IP, f.Reason, time.Duration(f.TTLHours*float64(time.Hour)), f.IncidentID, s.user(r))
+	user := s.user(r)
+	it, err := s.Block.Request(f.IP, f.Reason, time.Duration(f.TTLHours*float64(time.Hour)), f.IncidentID, user)
 	if err != nil {
 		writeError(w, blockStatus(err), err.Error())
 		return
 	}
+	// 管理员在允许自己审批时可勾选“立即生效”一步完成封禁下发；未开启允许自己审批时仍遵守双人复核边界
+	if f.Immediate && it.Status == block.StatusPending {
+		if sess := sessionOf(r); sess != nil && sess.Role == auth.RoleAdmin {
+			if approved, aerr := s.Block.Approve(it.ID, user); aerr == nil {
+				it = approved
+			} else if !errors.Is(aerr, block.ErrSelf) {
+				writeError(w, blockStatus(aerr), aerr.Error())
+				return
+			}
+		}
+	}
+	s.cache.clear()
 	writeJSON(w, it)
 }
 
@@ -218,7 +236,8 @@ func (s *Server) blockAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var f struct {
-		Note string `json:"note"`
+		Note     string  `json:"note"`
+		TTLHours float64 `json:"ttl_hours"`
 	}
 	if r.ContentLength > 0 && !decodeForm(w, r, &f) {
 		return
@@ -231,6 +250,8 @@ func (s *Server) blockAction(w http.ResponseWriter, r *http.Request) {
 		it, err = s.Block.Reject(id, s.user(r), f.Note)
 	case "release":
 		it, err = s.Block.Release(id, s.user(r), f.Note)
+	case "promote":
+		it, err = s.Block.Promote(id, time.Duration(f.TTLHours*float64(time.Hour)), s.user(r), f.Note)
 	default:
 		writeError(w, http.StatusNotFound, "未知操作")
 		return
@@ -239,6 +260,7 @@ func (s *Server) blockAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, blockStatus(err), err.Error())
 		return
 	}
+	s.cache.clear()
 	writeJSON(w, it)
 }
 

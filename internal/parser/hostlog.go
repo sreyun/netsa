@@ -36,6 +36,9 @@ var (
 	rePamFail    = regexp.MustCompile(`pam_unix\(([\w-]+):auth\): authentication failure;.*?rhost=(\S*)(?:\s+user=(\S+))?`)
 	reUserAdd    = regexp.MustCompile(`^new user: name=([^,\s]+)`)
 	reGroupAdd   = regexp.MustCompile(`^(?:add '([^']+)' to (?:shadow )?group '([^']+)'|user (\S+) added to group (\S+))`)
+	reSudoNoPerm = regexp.MustCompile(`^(?:sudo:\s*)?(\S+)\s*:\s*(?:user NOT in sudoers|3 incorrect password attempts)\s*;.*?COMMAND=(.+)$`)
+	reSudoCmd    = regexp.MustCompile(`^(?:sudo:\s*)?(\S+)\s*:\s*TTY=\S+\s*;\s*PWD=\S+\s*;\s*USER=(\S+)\s*;\s*COMMAND=(.+)$`)
+	reSuFail     = regexp.MustCompile(`^(?:FAILED SU|pam_unix\(su(?:-l)?:auth\): authentication failure).*?(?:user=(\S+)|\(to (\S+)\)\s+(\S+))`)
 )
 
 // LinuxAuth 解析 Linux 认证日志：sshd 登录成功 / 失败、PAM 认证失败、新建账号、加入特权组。
@@ -76,6 +79,27 @@ func (LinuxAuth) Parse(line string) (*model.Event, bool) {
 			return authEvent("linux_auth", svc, m[2], m[3], false), true
 		}
 	}
+	if strings.Contains(line, "COMMAND=") {
+		if m := reSudoNoPerm.FindStringSubmatch(line); m != nil {
+			ev := authEvent("linux_auth", "sudo", "", m[1], false)
+			ev.EventID, ev.URI = 4625, strings.TrimSpace(m[2])
+			return ev, true
+		}
+		if m := reSudoCmd.FindStringSubmatch(line); m != nil {
+			ev := authEvent("linux_auth", "sudo", "", m[1]+"→"+m[2], true)
+			ev.EventID, ev.URI = 4672, strings.TrimSpace(m[3]) // 特权命令执行（检测高危提权命令）
+			return ev, true
+		}
+	}
+	if strings.Contains(line, "FAILED SU") {
+		if m := reSuFail.FindStringSubmatch(line); m != nil {
+			u := m[3]
+			if u == "" {
+				u = m[1]
+			}
+			return authEvent("linux_auth", "su", "", u, false), true
+		}
+	}
 	if c := line[0]; c != 'a' && c != 'u' {
 		return nil, false
 	}
@@ -93,9 +117,9 @@ func (LinuxAuth) Parse(line string) (*model.Event, bool) {
 
 // ---------------- Windows 安全事件 ----------------
 
-// winEvents 是关注的 Windows 安全事件 ID。
+// winEvents 是关注的 Windows 安全事件 ID（含 AD Kerberos 4768 / 4769）。
 var winEvents = map[int]bool{4624: true, 4625: true, 4740: true, 4720: true, 4722: true, 4724: true, 4728: true, 4732: true, 4756: true,
-	1102: true, 104: true, 4697: true, 7045: true, 4698: true, 4771: true, 4776: true}
+	1102: true, 104: true, 4697: true, 7045: true, 4698: true, 4768: true, 4769: true, 4771: true, 4776: true}
 
 var (
 	reWinID     = regexp.MustCompile(`(?i)(?:EventID|Event ID|事件 ID|事件ID)["\s:=]+(\d{3,4})\b`)
@@ -208,6 +232,11 @@ func (WindowsSecurity) Parse(line string) (*model.Event, bool) {
 	switch id {
 	case 4624, 4625:
 		svc, ok = logonService(pick(kv, "logontype", "logon_type")), id == 4624
+	case 4768, 4769:
+		svc, ok = "Kerberos", false
+		if code := strings.ToLower(pick(kv, "status", "resultcode", "failurecode", "errorcode")); code == "" || code == "0x0" || code == "0" {
+			ok = true
+		}
 	case 4771, 4776:
 		svc, ok = "域认证", false
 		if code := pick(kv, "status", "failurecode", "errorcode"); code == "0x0" || code == "0" {
@@ -238,6 +267,16 @@ func (WindowsSecurity) Parse(line string) (*model.Event, bool) {
 	if id == 4698 {
 		ev.URI = pick(kv, "taskname", "task_name")
 	}
+	if id == 4768 || id == 4769 {
+		// Flags 记录票据加密算法与预认证类型，URI 记录目标服务名，供 detect 识别 Kerberoasting / AS-REP Roasting
+		enc := strings.ToLower(pick(kv, "ticketencryptiontype", "ticket_encryption_type"))
+		pre := pick(kv, "preauthtype", "pre_auth_type")
+		ev.Flags = "enc=" + enc
+		if pre != "" {
+			ev.Flags += ";pre=" + pre
+		}
+		ev.URI = pick(kv, "servicename", "service_name")
+	}
 	if strings.HasSuffix(ev.User, "$") && (id == 4624 || id == 4625) {
 		return nil, false // 计算机账号的网络登录（域内大量正常流量）
 	}
@@ -253,6 +292,16 @@ var (
 	reOVPNFail  = regexp.MustCompile(`(?:^|\s)([0-9a-fA-F.:]+):\d+ (?:TLS Auth Error: Auth Username/Password verification failed|.*AUTH_FAILED)`)
 	reOVPNOK    = regexp.MustCompile(`(?:^|\s)([0-9a-fA-F.:]+):\d+ \[([^\]]+)\] Peer Connection Initiated`)
 	reMSSQL     = regexp.MustCompile(`Login (failed|succeeded) for user '([^']*)'.*\[CLIENT: ([0-9a-fA-F.:]+)\]`)
+	reMySQL     = regexp.MustCompile(`Access denied for user '([^']*)'@'([0-9a-fA-F.:]+)'`)
+	rePGAuth    = regexp.MustCompile(`FATAL:\s+(?:password|PAM|peer|md5|scram) authentication failed for user "([^"]+)"`)
+	rePGHost    = regexp.MustCompile(`(?:host=|\[)([0-9a-fA-F.:]+)(?:\]|\s|,|$)`)
+	reRedisAuth = regexp.MustCompile(`(?i)(?:WRONGPASS|AUTH failed|unauthenticated).*?(?:addr=|client=|from\s+(?:addr=)?)([0-9a-fA-F.:\[\]]+)`)
+	reMongoAuth = regexp.MustCompile(`(?i)Authentication failed.*?user["':\s]+([^\s"',}]+).*?(?:remote|client)["':\s]+([0-9a-fA-F.:]+)(?::\d+)?`)
+	rePostfix   = regexp.MustCompile(`(?i)SASL\s+\w+\s+authentication failed`)
+	reBracketIP = regexp.MustCompile(`\[([0-9a-fA-F.:]+)\]`)
+	rePostfixU  = regexp.MustCompile(`(?i)sasl_username=([^\s,;]+)`)
+	reDovecot   = regexp.MustCompile(`(?i)(?:auth failed|Aborted login).*?user=<([^>]*)>.*?rip=([0-9a-fA-F.:]+)`)
+	reMail535   = regexp.MustCompile(`(?i)535\s+5\.7\.\d+\s+Authentication unsuccessful.*?(?:from|client|ip)[=:\s\[]+([0-9a-fA-F.:]+)`)
 )
 
 // VPNAuth 解析 VPN 与设备管理登录：FortiGate（SSL VPN、管理登录）、Cisco ASA（AAA、AnyConnect、SSH 管理）、OpenVPN，
@@ -317,6 +366,66 @@ func (VPNAuth) Parse(line string) (*model.Event, bool) {
 			return nil, false
 		}
 		return authEvent("vpn_auth", "MSSQL", m[3], m[2], m[1] == "succeeded"), true
+	case strings.Contains(line, "Access denied for user '"):
+		if m := reMySQL.FindStringSubmatch(line); m != nil && isIP(m[2]) {
+			return authEvent("vpn_auth", "MySQL", m[2], m[1], false), true
+		}
+	case strings.Contains(line, "authentication failed for user"):
+		if m := rePGAuth.FindStringSubmatch(line); m != nil {
+			ip := ""
+			for _, hm := range rePGHost.FindAllStringSubmatch(line, -1) {
+				if isIP(hm[1]) {
+					ip = hm[1]
+					break
+				}
+			}
+			if ip != "" {
+				return authEvent("vpn_auth", "PostgreSQL", ip, m[1], false), true
+			}
+		}
+	case strings.Contains(line, "WRONGPASS") || strings.Contains(line, "AUTH failed"):
+		if m := reRedisAuth.FindStringSubmatch(line); m != nil {
+			ip := stripPortIP(m[1])
+			if isIP(ip) {
+				return authEvent("vpn_auth", "Redis", ip, "default", false), true
+			}
+		}
+	case strings.Contains(line, "Authentication failed"):
+		if m := reMongoAuth.FindStringSubmatch(line); m != nil {
+			ip := stripPortIP(m[2])
+			if isIP(ip) {
+				return authEvent("vpn_auth", "MongoDB", ip, m[1], false), true
+			}
+		}
+	case strings.Contains(line, "SASL ") && strings.Contains(line, "authentication failed"):
+		if rePostfix.MatchString(line) {
+			ip := ""
+			for _, bm := range reBracketIP.FindAllStringSubmatch(line, -1) {
+				if isIP(bm[1]) {
+					ip = bm[1]
+					break
+				}
+			}
+			if ip != "" {
+				u := ""
+				if um := rePostfixU.FindStringSubmatch(line); um != nil {
+					u = um[1]
+				}
+				return authEvent("vpn_auth", "SMTP", ip, u, false), true
+			}
+		}
+	case strings.Contains(line, "rip=") && (strings.Contains(line, "auth failed") || strings.Contains(line, "Aborted login")):
+		if m := reDovecot.FindStringSubmatch(line); m != nil && isIP(m[2]) {
+			svc := "IMAP"
+			if strings.Contains(strings.ToLower(line), "pop3") {
+				svc = "POP3"
+			}
+			return authEvent("vpn_auth", svc, m[2], m[1], false), true
+		}
+	case strings.Contains(line, "Authentication unsuccessful"):
+		if m := reMail535.FindStringSubmatch(line); m != nil && isIP(m[1]) {
+			return authEvent("vpn_auth", "SMTP", m[1], "", false), true
+		}
 	}
 	if !strings.Contains(line, "AUTH_FAILED") && !strings.Contains(line, "TLS Auth Error") && !strings.Contains(line, "Peer Connection Initiated") {
 		return nil, false
@@ -328,6 +437,21 @@ func (VPNAuth) Parse(line string) (*model.Event, bool) {
 		return authEvent("vpn_auth", "OpenVPN", m[1], m[2], true), true
 	}
 	return nil, false
+}
+
+// stripPortIP 去掉地址中附带的端口（如 1.2.3.4:51234 或 [::1]:51234），无法拆分时原样返回。
+func stripPortIP(s string) string {
+	s = strings.TrimSpace(s)
+	if isIP(s) {
+		return s
+	}
+	if i := strings.LastIndexByte(s, ':'); i > 0 {
+		h := strings.Trim(s[:i], "[]")
+		if isIP(h) {
+			return h
+		}
+	}
+	return s
 }
 
 // ---------------- DNS ----------------

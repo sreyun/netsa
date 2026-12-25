@@ -185,7 +185,18 @@ type Finding struct {
 	// Verified 表示“防火墙管理服务对公网放行”是按应答或同一来源反复连接确认的：快照恢复时清理旧版本误记的
 	// 记录不撤销它（每个来源的连接数不持久化，恢复后已无法再按连接次数核对）
 	Verified bool `json:"verified,omitempty"`
+	// 风险发现处置状态：空表示待处置；fixed（已修复）/ accepted（风险接受）/ false_positive（误报排除）。
+	// 已处置的发现不再计入大屏攻击面风险指数、安全评估暴露面与失陷研判；标记已修复后若再次观测到新发生则自动重新打开。
+	Status     string    `json:"status,omitempty"`
+	StatusNote string    `json:"status_note,omitempty"`
+	StatusBy   string    `json:"status_by,omitempty"`
+	StatusAt   time.Time `json:"status_at,omitzero"`
+	// Linked 仅用于接口返回：表示该发现并非在攻击面页面手动标记，而是随关联事件关闭或疑似成功核销自动消减。
+	Linked bool `json:"linked,omitempty"`
 }
+
+// dismissed 返回该风险发现是否已通过人工处置 / 消减闭环。
+func (f *Finding) dismissed() bool { return f != nil && f.Status != "" }
 
 const maxFindingSizes = 16
 
@@ -1161,8 +1172,11 @@ func (sf *surface) deviceExposure(ev *model.Event, sv *Service, key string) {
 			"检查范围为 any 的策略是否同时匹配了公网到设备自身的流量", ev.SrcIP, ev.Time)
 }
 
-// findingRank 是发现的保留优先级：失陷迹象与有证据的成功最后淘汰，其次是服务与敏感资源暴露，没有证据的疑似成功最先淘汰。
+// findingRank 是发现的保留优先级：失陷迹象与有证据的成功最后淘汰，其次是服务与敏感资源暴露，没有证据的疑似成功与已处置发现最先淘汰。
 func findingRank(f *Finding) int {
+	if f.dismissed() {
+		return -1
+	}
 	switch {
 	case f.Category == "失陷迹象" || f.Proven:
 		return 3
@@ -1230,6 +1244,14 @@ func (sf *surface) finding(id, title, cat string, sev model.Severity, asset, evi
 	}
 	if ip != "" && len(f.IPs) < 8 && !slices.Contains(f.IPs, ip) {
 		f.IPs = append(f.IPs, ip)
+	}
+	// 标记为“已修复”的风险发现，在修复时间之后再次观测到新的发生时自动重新打开（回放旧日志不触发）；
+	// 风险接受与误报排除不自动重开，由分析员在已处置列表中人工恢复。
+	if f.Status == FindingFixed && !f.StatusAt.IsZero() && t.After(f.StatusAt.Add(time.Minute)) && t.After(f.LastSeen) {
+		f.Status = ""
+		f.StatusNote = "修复后再次观测到，已自动重新打开"
+		f.StatusBy = "系统"
+		f.StatusAt = time.Now()
 	}
 	if t.After(f.LastSeen) {
 		f.LastSeen = t

@@ -34,6 +34,11 @@ const (
 	TriggerDecoy     = "decoy"              // 命中诱饵
 	TriggerBrute     = "bruteforce_success" // 暴力破解成功
 	TriggerConfirmed = "confirmed_repeat"   // 已确认的攻击者再次发起高危攻击
+	// 以下为专业 IPS 扩展触发条件（需在策略中显式勾选开启）
+	TriggerSuspected = "suspected_success" // 疑似攻击成功（高危及以上）
+	TriggerCritical  = "critical_alert"    // 严重级告警（如 WebShell、命令执行、反序列化）
+	TriggerIntel     = "threat_intel"      // 高危威胁情报命中（远控、恶意软件、已知攻击源等）
+	TriggerHighFreq  = "high_freq_attack"  // 滑动窗口内高频中高危攻击 / 爆破 / 扫描
 )
 
 // TriggerNames 是触发条件的说明。
@@ -42,14 +47,27 @@ var TriggerNames = map[string]string{
 	TriggerDecoy:     "命中诱饵",
 	TriggerBrute:     "暴力破解成功",
 	TriggerConfirmed: "已确认的攻击者再次攻击",
+	TriggerSuspected: "疑似攻击成功（高危+）",
+	TriggerCritical:  "严重级告警",
+	TriggerIntel:     "高危威胁情报命中",
+	TriggerHighFreq:  "高频攻击 / 爆破 / 扫描",
 }
 
-// AutoTriggers 是全部触发条件（默认全部开启）。
+// AutoTriggers 是默认开启的高置信触发条件（留空时采用，防止误封）。
 var AutoTriggers = []string{TriggerProven, TriggerDecoy, TriggerBrute, TriggerConfirmed}
 
+// AllAutoTriggers 是全部可用触发条件（按展示顺序排列）。
+var AllAutoTriggers = []string{
+	TriggerProven, TriggerDecoy, TriggerBrute, TriggerConfirmed,
+	TriggerSuspected, TriggerCritical, TriggerIntel, TriggerHighFreq,
+}
+
 const (
-	defaultAutoTTL     = 24 * time.Hour
-	defaultAutoPerHour = 30
+	defaultAutoTTL       = 24 * time.Hour
+	defaultAutoPerHour   = 30
+	defaultFreqWindow    = 5 * time.Minute
+	defaultFreqThreshold = 10
+	maxFreqIPs           = 4096
 	// 观察模式下同一地址的记录在这段时间内只保留一条
 	observeDedup = 24 * time.Hour
 )
@@ -59,13 +77,31 @@ const AutoUser = "自动处置"
 
 // AutoState 是自动封禁的当前设置。
 type AutoState struct {
-	Mode       string        `json:"mode"`
-	TTL        time.Duration `json:"ttl"`
-	MaxPerHour int           `json:"max_per_hour"`
-	Triggers   []string      `json:"triggers"`
-	FromUI     bool          `json:"from_ui"` // 来自页面设置（否则来自配置文件）
-	Changed    time.Time     `json:"changed,omitzero"`
-	ChangedBy  string        `json:"changed_by,omitempty"`
+	Mode          string        `json:"mode"`
+	TTL           time.Duration `json:"ttl"`
+	MaxPerHour    int           `json:"max_per_hour"`
+	Triggers      []string      `json:"triggers"`
+	FreqWindow    time.Duration `json:"freq_window,omitempty"`
+	FreqThreshold int           `json:"freq_threshold,omitempty"`
+	FromUI        bool          `json:"from_ui"` // 来自页面设置（否则来自配置文件）
+	Changed       time.Time     `json:"changed,omitzero"`
+	ChangedBy     string        `json:"changed_by,omitempty"`
+}
+
+// AutoPolicy 是修改自动封禁策略的入参。
+type AutoPolicy struct {
+	Mode          string
+	TTL           time.Duration
+	MaxPerHour    int
+	Triggers      []string
+	FreqWindow    time.Duration
+	FreqThreshold int
+}
+
+// TriggerMatch 表示一次告警命中的自动封禁候选条件。
+type TriggerMatch struct {
+	Trigger string
+	Reason  string
 }
 
 // AutoStats 是最近一小时的自动封禁统计。
@@ -96,7 +132,7 @@ func NormalizeTriggers(list []string) ([]string, error) {
 	for _, t := range list {
 		t = strings.TrimSpace(t)
 		if _, ok := TriggerNames[t]; !ok {
-			return nil, fmt.Errorf("未知的自动封禁触发条件 %q（可选：%s）", t, strings.Join(AutoTriggers, "、"))
+			return nil, fmt.Errorf("未知的自动封禁触发条件 %q（可选：%s）", t, strings.Join(AllAutoTriggers, "、"))
 		}
 		if !seen[t] {
 			seen[t] = true
@@ -117,7 +153,7 @@ func (m *Manager) initAuto() error {
 	if err != nil {
 		return fmt.Errorf("block.auto.triggers: %w", err)
 	}
-	st := AutoState{Mode: mode, TTL: c.TTL, MaxPerHour: c.MaxPerHour, Triggers: trig}
+	st := AutoState{Mode: mode, TTL: c.TTL, MaxPerHour: c.MaxPerHour, Triggers: trig, FreqWindow: c.FreqWindow, FreqThreshold: c.FreqThreshold}
 	if st.TTL <= 0 {
 		st.TTL = defaultAutoTTL
 	}
@@ -126,6 +162,12 @@ func (m *Manager) initAuto() error {
 	}
 	if st.MaxPerHour <= 0 {
 		st.MaxPerHour = defaultAutoPerHour
+	}
+	if st.FreqWindow <= 0 {
+		st.FreqWindow = defaultFreqWindow
+	}
+	if st.FreqThreshold <= 0 {
+		st.FreqThreshold = defaultFreqThreshold
 	}
 	m.auto = st
 	if p := m.autoPath(); p != "" {
@@ -145,6 +187,12 @@ func (m *Manager) initAuto() error {
 			}
 			if saved.MaxPerHour <= 0 {
 				saved.MaxPerHour = st.MaxPerHour
+			}
+			if saved.FreqWindow <= 0 {
+				saved.FreqWindow = st.FreqWindow
+			}
+			if saved.FreqThreshold <= 0 {
+				saved.FreqThreshold = st.FreqThreshold
 			}
 			saved.FromUI = true
 			m.auto = saved
@@ -183,43 +231,74 @@ func (m *Manager) Auto() (AutoState, AutoStats) {
 
 // SetAuto 修改自动封禁设置（页面操作，管理员）。切换为关闭或观察时不解除已经生效的封禁，需要时用 ReleaseAuto。
 func (m *Manager) SetAuto(mode string, ttl time.Duration, perHour int, triggers []string, user string) (AutoState, error) {
+	return m.SetAutoPolicy(AutoPolicy{Mode: mode, TTL: ttl, MaxPerHour: perHour, Triggers: triggers}, user)
+}
+
+// SetAutoPolicy 修改自动封禁完整策略（含高频攻击滑动窗口与次数阈值）。
+func (m *Manager) SetAutoPolicy(p AutoPolicy, user string) (AutoState, error) {
 	if m == nil {
 		return AutoState{}, ErrDisabled
 	}
-	mode, err := NormalizeMode(mode)
+	mode, err := NormalizeMode(p.Mode)
 	if err != nil {
 		return AutoState{}, err
 	}
-	trig, err := NormalizeTriggers(triggers)
+	trig, err := NormalizeTriggers(p.Triggers)
 	if err != nil {
 		return AutoState{}, err
 	}
+	ttl := p.TTL
 	if ttl <= 0 {
 		ttl = defaultAutoTTL
 	}
 	m.mu.Lock()
 	maxTTL := m.opt.Cfg.MaxTTL
+	curWin, curThr := m.auto.FreqWindow, m.auto.FreqThreshold
 	m.mu.Unlock()
 	if ttl > maxTTL {
 		return AutoState{}, fmt.Errorf("自动封禁时长不能超过封禁时长上限 %s", maxTTL)
 	}
-	if perHour <= 0 || perHour > 1000 {
+	if p.MaxPerHour <= 0 || p.MaxPerHour > 1000 {
 		return AutoState{}, errors.New("每小时上限应在 1~1000 之间")
+	}
+	freqWin := p.FreqWindow
+	if freqWin <= 0 {
+		freqWin = curWin
+	}
+	if freqWin <= 0 {
+		freqWin = defaultFreqWindow
+	}
+	if freqWin < time.Minute || freqWin > time.Hour {
+		return AutoState{}, errors.New("高频攻击统计窗口应在 1 ~ 60 分钟之间")
+	}
+	freqThr := p.FreqThreshold
+	if freqThr <= 0 {
+		freqThr = curThr
+	}
+	if freqThr <= 0 {
+		freqThr = defaultFreqThreshold
+	}
+	if freqThr < 3 || freqThr > 500 {
+		return AutoState{}, errors.New("高频攻击触发次数应在 3 ~ 500 之间")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	old := m.auto.Mode
-	m.auto = AutoState{Mode: mode, TTL: ttl, MaxPerHour: perHour, Triggers: trig, FromUI: true, Changed: m.nowFunc(), ChangedBy: user}
-	if p := m.autoPath(); p != "" {
+	m.auto = AutoState{
+		Mode: mode, TTL: ttl, MaxPerHour: p.MaxPerHour, Triggers: trig,
+		FreqWindow: freqWin, FreqThreshold: freqThr,
+		FromUI: true, Changed: m.nowFunc(), ChangedBy: user,
+	}
+	if path := m.autoPath(); path != "" {
 		data, _ := json.MarshalIndent(m.auto, "", " ")
-		if err := os.WriteFile(p+".tmp", data, 0o600); err != nil {
+		if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
 			return m.auto, err
 		}
-		if err := os.Rename(p+".tmp", p); err != nil {
+		if err := os.Rename(path+".tmp", path); err != nil {
 			return m.auto, err
 		}
 	}
-	m.audit(user, fmt.Sprintf("自动封禁：%s → %s，时长 %s，每小时上限 %d，触发条件 %s", modeName(old), modeName(mode), ttl, perHour, strings.Join(trig, "、")))
+	m.audit(user, fmt.Sprintf("自动封禁：%s → %s，时长 %s，每小时上限 %d，高频阈值 %d次/%s，触发条件 %s", modeName(old), modeName(mode), ttl, p.MaxPerHour, freqThr, freqWin, strings.Join(trig, "、")))
 	return m.auto, nil
 }
 
@@ -305,6 +384,85 @@ func (m *Manager) AutoBlock(ip, trigger, reason string, incident uint64) *Item {
 	}
 	cp := *it
 	return &cp
+}
+
+// AutoBlockAny 按优先级依次检查候选触发条件，命中第一个已开启的触发条件时执行自动封禁 / 观察记录。
+func (m *Manager) AutoBlockAny(ip string, candidates []TriggerMatch, incident uint64) *Item {
+	if m.off() || len(candidates) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	st := m.auto
+	m.mu.Unlock()
+	if st.Mode == ModeOff {
+		return nil
+	}
+	for _, c := range candidates {
+		if contains(st.Triggers, c.Trigger) {
+			return m.AutoBlock(ip, c.Trigger, c.Reason, incident)
+		}
+	}
+	return nil
+}
+
+// RecordAttack 记录外部攻击源一次中高危告警，用于 high_freq_attack（高频攻击 / 爆破 / 扫描）IPS 滑动窗口判定。
+// 内网、白名单、保护名单地址直接忽略；窗口内达到阈值时返回 (累计次数, true) 并清空该地址的窗口缓冲。
+func (m *Manager) RecordAttack(ip string, at time.Time) (int, bool) {
+	if m.off() {
+		return 0, false
+	}
+	addr, err := m.check(ip)
+	if err != nil {
+		return 0, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.auto.Mode == ModeOff || !contains(m.auto.Triggers, TriggerHighFreq) {
+		return 0, false
+	}
+	if at.IsZero() {
+		at = m.nowFunc()
+	}
+	win := m.auto.FreqWindow
+	if win <= 0 {
+		win = defaultFreqWindow
+	}
+	thr := m.auto.FreqThreshold
+	if thr <= 0 {
+		thr = defaultFreqThreshold
+	}
+	if m.freq == nil {
+		m.freq = map[string][]time.Time{}
+	}
+	cut := at.Add(-win)
+	if _, exists := m.freq[addr]; !exists && len(m.freq) >= maxFreqIPs {
+		for k, ts := range m.freq {
+			if len(ts) == 0 || ts[len(ts)-1].Before(cut) {
+				delete(m.freq, k)
+			}
+		}
+		if len(m.freq) >= maxFreqIPs {
+			for k := range m.freq {
+				delete(m.freq, k)
+				break
+			}
+		}
+	}
+	ts := m.freq[addr]
+	keep := ts[:0]
+	for _, t := range ts {
+		if !t.Before(cut) {
+			keep = append(keep, t)
+		}
+	}
+	keep = append(keep, at)
+	if len(keep) >= thr {
+		n := len(keep)
+		delete(m.freq, addr)
+		return n, true
+	}
+	m.freq[addr] = keep
+	return len(keep), false
 }
 
 // ReleaseAuto 一键解除全部生效中的自动封禁，返回解除的条数。

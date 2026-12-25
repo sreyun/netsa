@@ -82,21 +82,31 @@ func (s *Server) blockSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.cache.clear()
 	writeJSON(w, st)
 }
 
 // blockAutoUpdate 修改自动封禁的设置（管理员）。
 func (s *Server) blockAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Mode       string   `json:"mode"`
-		TTLHours   float64  `json:"ttl_hours"`
-		MaxPerHour int      `json:"max_per_hour"`
-		Triggers   []string `json:"triggers"`
+		Mode          string   `json:"mode"`
+		TTLHours      float64  `json:"ttl_hours"`
+		MaxPerHour    int      `json:"max_per_hour"`
+		Triggers      []string `json:"triggers"`
+		FreqWindowMin int      `json:"freq_window_min"`
+		FreqThreshold int      `json:"freq_threshold"`
 	}
 	if !decodeForm(w, r, &f) {
 		return
 	}
-	st, err := s.Block.SetAuto(f.Mode, time.Duration(f.TTLHours*float64(time.Hour)), f.MaxPerHour, f.Triggers, s.user(r))
+	st, err := s.Block.SetAutoPolicy(block.AutoPolicy{
+		Mode:          f.Mode,
+		TTL:           time.Duration(f.TTLHours * float64(time.Hour)),
+		MaxPerHour:    f.MaxPerHour,
+		Triggers:      f.Triggers,
+		FreqWindow:    time.Duration(f.FreqWindowMin) * time.Minute,
+		FreqThreshold: f.FreqThreshold,
+	}, s.user(r))
 	s.audit(r, "修改自动封禁设置", f.Mode, err)
 	if err != nil {
 		code := blockStatus(err)
@@ -106,6 +116,7 @@ func (s *Server) blockAutoUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, err.Error())
 		return
 	}
+	s.cache.clear()
 	writeJSON(w, st)
 }
 
@@ -117,6 +128,7 @@ func (s *Server) blockReleaseAuto(w http.ResponseWriter, r *http.Request) {
 	}
 	n := s.Block.ReleaseAuto(s.user(r), "一键解除全部自动封禁")
 	s.audit(r, "一键解除全部自动封禁", strconv.Itoa(n)+" 条", nil)
+	s.cache.clear()
 	writeJSON(w, map[string]any{"released": n})
 }
 
@@ -154,6 +166,7 @@ func (s *Server) shieldDefault(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.cache.clear()
 	writeJSON(w, map[string]any{"default": s.Shield.Default()})
 }
 
@@ -184,6 +197,7 @@ func (s *Server) shieldRuleMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, custom := s.Shield.ModeOf(id)
+	s.cache.clear()
 	writeJSON(w, map[string]any{"id": id, "mode": m, "custom": custom})
 }
 

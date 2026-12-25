@@ -175,9 +175,14 @@ func (s *Server) Handler() http.Handler {
 		if len(sr.Findings) > maxSurfaceFindings {
 			sr.Findings = sr.Findings[:maxSurfaceFindings]
 		}
+		if len(sr.DismissedFindings) > maxSurfaceFindings {
+			sr.DismissedFindings = sr.DismissedFindings[:maxSurfaceFindings]
+		}
 		writeJSON(w, sr)
 	}))
+	mux.HandleFunc("POST /api/surface/findings/review", s.surfaceFindingsReview)
 	mux.HandleFunc("GET /api/assessment", cached(3*time.Second, s.assessment))
+	mux.HandleFunc("POST /api/compromised/dispose", s.compromisedDispose)
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/sources/ui", s.sourcesUI)
 	mux.HandleFunc("POST /api/sources/ui", s.sourceUICreate)
@@ -247,9 +252,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/guard/agents", s.guardAgents)
 	mux.HandleFunc("DELETE /api/guard/agents/{name}", s.guardAgentDelete)
 	mux.HandleFunc("POST /api/guard/events", s.guardEvents)
+	mux.HandleFunc("POST /api/ingest/webhook", s.ingestWebhook)
 	mux.HandleFunc("GET /api/shield", s.shieldRules)
 	mux.HandleFunc("PUT /api/shield", s.shieldDefault)
 	mux.HandleFunc("PUT /api/shield/rules/{id}", s.shieldRuleMode)
+	mux.HandleFunc("POST /api/shield/batch", s.shieldBatch)
+	mux.HandleFunc("GET /api/ips/summary", cached(2*time.Second, s.ipsSummary))
+	mux.HandleFunc("GET /api/ips/suricata", s.ipsSuricata)
+	mux.HandleFunc("GET /api/ips/shield-bundle", s.ipsShieldBundle)
 	mux.HandleFunc("GET /api/integrations", s.integrations)
 	mux.HandleFunc("GET /api/admin/backup", s.adminBackup)
 	mux.HandleFunc("POST /api/incidents/bulk", s.incidentUpdate)
@@ -471,12 +481,20 @@ func canonIP(s string) string {
 }
 
 func (s *Server) ipDetail(w http.ResponseWriter, r *http.Request) {
-	d := s.Store.IPDetail(canonIP(r.PathValue("ip")))
+	ip := canonIP(r.PathValue("ip"))
+	d := s.Store.IPDetail(ip)
 	if d == nil {
 		writeError(w, http.StatusNotFound, "未找到该 IP 的记录")
 		return
 	}
-	writeJSON(w, d)
+	var bk *block.Item
+	if s.Block != nil {
+		bk = s.Block.StatusOf(ip)
+	}
+	writeJSON(w, struct {
+		*store.IPDetail
+		Block *block.Item `json:"block,omitempty"`
+	}{IPDetail: d, Block: bk})
 }
 
 func (s *Server) rdap(w http.ResponseWriter, r *http.Request) {

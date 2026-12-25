@@ -4,6 +4,26 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.23.0
+
+全面升级为具备 **全链路处置消减联动**、**专业级 IDS / IPS 主动防护闭环** 与 **65+ 企业级/云原生日志覆盖** 的一体化安全平台：
+
+- **全链路处置消减联动（大屏 · 攻击面 · 安全评估失陷研判）**：
+  - **攻击面风险发现处置**：支持对攻击面风险发现执行单条或批量处置消减（已修复 / 误报 / 风险接受）与随时恢复待处置，操作写入 WAL 日志与快照持久化；已修复项若后续出现更新的攻击证据自动重开，已接受/误报项保持消减；关联来源事件全部关闭或全站疑似成功核销时自动联动消减（保留有确凿成功证据项，避免误掩盖真实风险）；大屏「攻击面风险发现」计数、安全评估暴露面与外露服务一票否决项同步恢复。
+  - **安全评估「失陷研判」直接处置与封禁**：在安全评估的疑似失陷资产卡片中直接支持「处置消减」（可选联动关闭关联事件）与「封禁」操作，处置后大屏失陷资产红字与安全评估得分即时更新。
+  - **IP 详情抽屉与大屏态势联动**：态势总览顶部状态栏实时展示 `IDS / IPS 防护` 模式、生效封禁数、已拦截命中数与虚拟补丁拦截数；攻击源 IP 详情抽屉展示该 IP 当前 IPS 封禁/观察状态，并支持一键拉起联动封禁。
+- **专业级 IDS / IPS 主动防护能力强化**：
+  - **IPS 自动封禁策略升级**：在保留默认 4 项高置信自动封禁触发条件的基础上，新增 4 项可选 IPS 触发条件——**高频攻击 / 爆破 / 扫描**（按单来源 IP 滑动窗口统计，窗口与阈值可在页面自由配置）、**严重级威胁告警**、**命中高置信威胁情报**、**疑似攻击成功**；严格保护内网、白名单与保护名单永不误封。
+  - **观察转封禁与一步手动封禁**：「联动防护（IDS / IPS）」页新增 5 张防护态势 KPI 卡片与「＋ 手动封禁 IP」按钮（管理员在开启允许自审时支持免审批一步立即封禁）；自动封禁观察记录新增「转为封禁」一键升级为正式生效封禁。
+  - **Web 虚拟补丁批量策略与 Suricata IDS / IPS 规则中心**：虚拟补丁新增一键预设切换（`推荐规则一键拦截`、`严重级一键拦截`、`全部切回观察`）；新增 Suricata 规则在线预览与导出面板，支持按混合（遵循虚拟补丁）、纯 IDS（全部 `alert`）与全量 IPS（全部 `drop`）三种模式导出 `.rules`，同时支持一键下载 OpenResty `netsa-shield.json` 与 `netsa_shield.lua`。
+  - **Prometheus 监控指标扩展**：`/metrics` 新增 `netsa_surface_findings_open`、`netsa_surface_findings_dismissed`、`netsa_ips_block_active`、`netsa_ips_block_pending`、`netsa_ips_block_hits_total`、`netsa_ips_block_leaked_total`、`netsa_ips_shield_rules`、`netsa_ips_agents_online`。
+- **企业级与云原生日志覆盖大幅扩充（65+ 格式 + HTTP Webhook 推送接入）**：
+  - **通用安全标准格式**：新增 **CEF（0 / 1）** 与 **LEEF（1.0 / 2.0）** 解析器，自动区分 Web / 防火墙与设备告警动作，无缝兼容主流商业 WAF / IPS / NGFW / SIEM。
+  - **代理网关与云 WAF**：新增 **HAProxy（HTTP / TCP）**、**Envoy / Istio** 访问日志、**Cloudflare Logpush**、**雷池 / 阿里云 / 腾讯云 WAF JSON**，以及 OpenResty **`netsa-shield` 虚拟补丁拦截/观察日志**（自动回流校验 IPS 阻断效果）。
+  - **主机提权、AD 域控、数据库与邮件认证**：新增 Linux **`sudo` / `su` 提权**检测、Windows **AD Kerberos（4768 AS-REP Roasting / 4769 RC4 Kerberoasting）** 检测、**MySQL / PostgreSQL / Redis / MongoDB** 登录失败检测、**Postfix / Dovecot / Exchange（SMTP / IMAP / POP3）** 邮件认证爆破检测。
+  - **云原生、多云控制面与堡垒机审计**：新增 **Kubernetes API Server 审计**（Pod exec/attach、特权容器、RBAC 提权、Secrets 窃取、匿名访问）、**Falco 容器运行时 IDS**、**AWS CloudTrail / 阿里云 ActionTrail / 腾讯云 CloudAudit / 华为云 CTS**（审计停用、安全组全网放通、IAM/RAM 密钥与提权、控制台登录失败）以及 **JumpServer 堡垒机高危命令审计**，并对常规只读审计行实现跳过识别以避免误报解析失败。
+  - **HTTP Webhook 推送接入**：新增 `POST /api/ingest/webhook?source=xxx&type=auto`（运营分析员以上权限），支持单条 JSON、JSON 数组、NDJSON 与纯文本日志推送（单次上限 4 MB / 2000 条），适配 Cloudflare Logpush、Fluent Bit、Vector、云 WAF 与 K8s Audit Webhook 等无 Syslog 场景。
+
 ## 1.22.6
 
 - **大屏「疑似攻击成功」消减深度加固与全站一致性完善**：

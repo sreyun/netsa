@@ -136,6 +136,9 @@ var highImpact = map[string]bool{"WebShell后门": true, "命令/代码执行": 
 //
 // 一旦重新打开事件、撤销核销或再次出现新的攻击成功，自动恢复计入。
 func (s *Store) findingResolvedLocked(f *Finding, kind string, activeStats map[uint64]*activeIncAlertStat, clearedBefore time.Time) bool {
+	if f.dismissed() {
+		return true
+	}
 	if kind == "host" {
 		if id, ok := s.incByKey[f.Asset]; ok {
 			if inc := s.incidents[id]; inc != nil && !inc.active() {

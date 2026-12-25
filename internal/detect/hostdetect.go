@@ -325,6 +325,33 @@ func inspectAuth(ev *model.Event) []model.Hit {
 	case 4740:
 		return []model.Hit{{RuleID: "auth-locked", Name: "账号因多次登录失败被锁定", Category: CatBruteForce, Severity: model.SevLow, Phase: model.PhaseCredential,
 			Result: model.ResultBlocked, Evidence: host + " 锁定账号 " + ev.User}}
+	case 4769:
+		// Kerberoasting：请求普通服务账号的 RC4-HMAC（0x17）TGS 票据（排除 krbtgt 与机器账号 $）
+		if ev.Action == model.ActionAllow && strings.Contains(ev.Flags, "enc=0x17") && ev.URI != "" &&
+			!strings.EqualFold(ev.URI, "krbtgt") && !strings.HasSuffix(ev.URI, "$") {
+			return []model.Hit{{RuleID: "ad-kerberoast", Name: "疑似 Kerberoasting 攻击（请求 RC4 服务票据）", Category: CatCredTheft, Severity: model.SevHigh, Phase: model.PhaseExploit,
+				Result: model.ResultSuccess, Evidence: Printable(ev.SrcIP+" 账号 "+ev.User+" 请求服务 "+ev.URI+" 的 RC4(0x17) TGS 票据 @"+host, 200)}}
+		}
+	case 4768:
+		// AS-REP Roasting：未启用 Kerberos 预认证（PreAuthType=0）且使用 RC4（0x17）请求 TGT
+		if ev.Action == model.ActionAllow && strings.Contains(ev.Flags, "pre=0") && strings.Contains(ev.Flags, "enc=0x17") && !strings.HasSuffix(ev.User, "$") {
+			return []model.Hit{{RuleID: "ad-asrep-roast", Name: "疑似 AS-REP Roasting（无预认证 TGT 请求）", Category: CatCredTheft, Severity: model.SevHigh, Phase: model.PhaseExploit,
+				Result: model.ResultSuccess, Evidence: Printable(ev.SrcIP+" 账号 "+ev.User+" 无预认证请求 RC4 TGT @"+host, 200)}}
+		}
+	case 4625:
+		if ev.Service == "sudo" {
+			return []model.Hit{{RuleID: "host-sudo-denied", Name: "越权执行 sudo 提权被拒", Category: CatAccount, Severity: model.SevMedium, Phase: model.PhasePersistence,
+				Result: model.ResultBlocked, Evidence: Printable(host+" 账号 "+ev.User+" 尝试 sudo 执行 "+ev.URI+" 被拒绝", 200)}}
+		}
+	case 4672:
+		if ev.Service == "sudo" {
+			cmd := strings.ToLower(ev.URI)
+			for _, danger := range []string{"/bin/sh", "/bin/bash", "/usr/bin/bash", "su ", "passwd", "chmod +s", "chmod 4755", "visudo", "/etc/sudoers", "/etc/shadow", "nc ", "ncat ", "curl ", "wget ", "python", "perl "} {
+				if strings.Contains(cmd, danger) {
+					return mk("host-sudo-danger", "通过 sudo 执行高危特权命令", CatHostEvent, model.SevHigh, model.PhasePersistence, host+" "+ev.User+" 执行 "+ev.URI)
+				}
+			}
+		}
 	}
 	// 来自公网的特权账号登录成功：即使是运维操作，也应通过堡垒机 / VPN 而不是直接暴露
 	if ev.Action == model.ActionAllow && !ev.SubjectHost && !isPrivateIP(ev.SrcIP) && privilegedUsers[baseUser(ev.User)] {

@@ -73,12 +73,13 @@ type Overview struct {
 		Attacks   int64 `json:"attacks"`
 		Attackers int   `json:"attackers"`
 	} `json:"recent"` // 最近 60 分钟
-	From         time.Time `json:"from"`
-	To           time.Time `json:"to"`
-	SurfaceScore int       `json:"surface_score"`
-	Findings     int       `json:"findings"`
-	CountryCount int       `json:"country_count"` // 攻击来源国家/地区数
-	CityCount    int       `json:"city_count"`    // 攻击来源城市数
+	From              time.Time `json:"from"`
+	To                time.Time `json:"to"`
+	SurfaceScore      int       `json:"surface_score"`
+	Findings          int       `json:"findings"`
+	FindingsDismissed int       `json:"findings_dismissed,omitempty"`
+	CountryCount      int       `json:"country_count"` // 攻击来源国家/地区数
+	CityCount         int       `json:"city_count"`    // 攻击来源城市数
 
 	// 态势研判：最近 60 分钟与再往前 60 分钟对比
 	Prev struct {
@@ -140,7 +141,8 @@ func (s *Store) Overview() *Overview {
 	o.TopCountries = topN(s.agg.countries, 15, ident)
 	o.TopProvinces = topN(s.agg.provinces, 15, ident)
 	o.TopCities = topN(s.agg.cities, 15, ident)
-	o.CountryCount, o.CityCount, o.Findings = len(s.agg.countries), len(s.agg.cities), len(s.surf.Findings)
+	o.CountryCount, o.CityCount = len(s.agg.countries), len(s.agg.cities)
+	o.Findings, o.FindingsDismissed = s.findingCountsLocked()
 	if _, ok := s.agg.countries["未知"]; ok {
 		o.CountryCount--
 	}
@@ -1043,25 +1045,32 @@ func placeName(country, province, city string) string {
 
 // SurfaceReport 是攻击面分析结果。
 type SurfaceReport struct {
-	Score          int            `json:"score"`
-	Findings       []*Finding     `json:"findings"`
-	Services       []*Service     `json:"services"`
-	Endpoints      []*Endpoint    `json:"endpoints"`
-	EndpointTotal  int            `json:"endpoint_total"`
-	FindingTotal   int            `json:"finding_total"` // 发现总数（接口只返回排在前面的一部分）
-	Hosts          []KV           `json:"hosts"`
-	Tech           []KV           `json:"tech"`
-	TopPorts       []KV           `json:"top_ports"`
-	ExploitBlocked int64          `json:"exploit_blocked"`
-	ExploitPassed  int64          `json:"exploit_passed"`
-	SeverityCount  map[string]int `json:"severity_count"`
+	Score             int            `json:"score"`
+	Findings          []*Finding     `json:"findings"`
+	DismissedFindings []*Finding     `json:"dismissed_findings,omitempty"`
+	Services          []*Service     `json:"services"`
+	Endpoints         []*Endpoint    `json:"endpoints"`
+	EndpointTotal     int            `json:"endpoint_total"`
+	FindingTotal      int            `json:"finding_total"`               // 待处置发现总数（接口只返回排在前面的一部分）
+	FindingDismissed  int            `json:"finding_dismissed,omitempty"` // 已处置 / 消减的发现总数
+	Hosts             []KV           `json:"hosts"`
+	Tech              []KV           `json:"tech"`
+	TopPorts          []KV           `json:"top_ports"`
+	ExploitBlocked    int64          `json:"exploit_blocked"`
+	ExploitPassed     int64          `json:"exploit_passed"`
+	SeverityCount     map[string]int `json:"severity_count"`
 }
 
 var findingWeight = [...]int{0, 2, 5, 12, 25}
 
 func (s *Store) surfaceScoreLocked() int {
+	activeStats, _, _ := s.collectActiveAlertStatsLocked(false)
+	clearedBefore := s.successClearedBeforeLocked()
 	score := 0
 	for _, f := range s.surf.Findings {
+		if dis, _ := s.findingEffectiveDismissedLocked(f, activeStats, clearedBefore); dis {
+			continue
+		}
 		score += findingWeight[f.effectiveSev()]
 	}
 	if s.surf.ExploitPassed > 20 && s.surf.ExploitBlocked == 0 {
@@ -1077,16 +1086,37 @@ func (s *Store) Surface() *SurfaceReport {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	sf := s.surf
+	activeStats, _, _ := s.collectActiveAlertStatsLocked(false)
+	clearedBefore := s.successClearedBeforeLocked()
+	score := 0
 	r := &SurfaceReport{
-		Score: s.surfaceScoreLocked(), ExploitBlocked: sf.ExploitBlocked, ExploitPassed: sf.ExploitPassed,
+		ExploitBlocked: sf.ExploitBlocked, ExploitPassed: sf.ExploitPassed,
 		EndpointTotal: len(sf.Endpoints), SeverityCount: map[string]int{},
 	}
 	for _, f := range sf.Findings {
 		c := *f
 		c.Severity = f.effectiveSev()
+		if dis, linked := s.findingEffectiveDismissedLocked(f, activeStats, clearedBefore); dis {
+			if linked {
+				c.Status = FindingFixed
+				c.StatusBy = "处置联动"
+				c.StatusNote = "关联事件已关闭或疑似成功已核查消减"
+				c.Linked = true
+			}
+			r.DismissedFindings = append(r.DismissedFindings, &c)
+			continue
+		}
+		score += findingWeight[c.Severity]
 		r.Findings = append(r.Findings, &c)
 		r.SeverityCount[c.Severity.String()]++
 	}
+	if s.surf.ExploitPassed > 20 && s.surf.ExploitBlocked == 0 {
+		score += 10
+	}
+	if score > 100 {
+		score = 100
+	}
+	r.Score = score
 	sort.Slice(r.Findings, func(i, j int) bool {
 		a, b := r.Findings[i], r.Findings[j]
 		if a.Severity != b.Severity {
@@ -1094,6 +1124,14 @@ func (s *Store) Surface() *SurfaceReport {
 		}
 		return a.Count > b.Count
 	})
+	sort.Slice(r.DismissedFindings, func(i, j int) bool {
+		a, b := r.DismissedFindings[i], r.DismissedFindings[j]
+		if !a.StatusAt.Equal(b.StatusAt) {
+			return a.StatusAt.After(b.StatusAt)
+		}
+		return a.ID < b.ID
+	})
+	r.FindingDismissed = len(r.DismissedFindings)
 	if s.surf.ExploitPassed > 20 && s.surf.ExploitBlocked == 0 {
 		r.Findings = append(r.Findings, &Finding{
 			ID: "waf", Title: "未观测到 WAF 拦截", Category: "防护缺失", Severity: model.SevMedium, Asset: "全部站点",

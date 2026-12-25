@@ -162,6 +162,51 @@ func (s *Store) SetRule(id, m, user string) error {
 	return s.saveLocked()
 }
 
+// SetBatch 批量修改多条规则的模式（空串表示恢复为跟随默认），原子写盘一次并返回更新条数。
+func (s *Store) SetBatch(ids []string, m, user string) (int, error) {
+	m, err := NormalizeMode(m, true)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if m == "" {
+			if _, ok := s.mode[id]; ok {
+				delete(s.mode, id)
+				n++
+			}
+		} else if s.mode[id] != m {
+			s.mode[id] = m
+			n++
+		}
+	}
+	s.by, s.at = user, time.Now()
+	return n, s.saveLocked()
+}
+
+// ResetAll 将默认模式设为 m 并清空所有单条规则覆写（用于一键全部切回观察或重置为默认）。
+func (s *Store) ResetAll(m, user string) (int, error) {
+	m, err := NormalizeMode(m, false)
+	if err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cleared := len(s.mode)
+	s.def = m
+	s.mode = map[string]string{}
+	s.by, s.at = user, time.Now()
+	return cleared, s.saveLocked()
+}
+
 func (s *Store) saveLocked() error {
 	if s.path == "" {
 		return nil

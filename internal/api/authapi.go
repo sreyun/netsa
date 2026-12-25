@@ -69,8 +69,8 @@ func requiredRole(r *http.Request) string {
 	if p == "/api/block" {
 		return auth.RoleAnalyst
 	}
-	// 执行代理上报网站目录的文件变化（写入检测流水线）：需要运营分析员以上权限的令牌，只读令牌只能拉取名单
-	if p == "/api/guard/events" {
+	// 执行代理上报网站目录的文件变化、HTTP Webhook 推送日志（写入检测流水线）：需要运营分析员以上权限的令牌
+	if p == "/api/guard/events" || p == "/api/ingest/webhook" {
 		return auth.RoleAnalyst
 	}
 	// 锁定 / 解锁自学习校准会改变检测等级：只允许管理员；外部模型配置决定事件内容发往哪里（查看也只允许管理员）
@@ -86,7 +86,7 @@ func requiredRole(r *http.Request) string {
 	if strings.HasPrefix(p, "/api/incidents/") && strings.HasSuffix(p, "/evidence") {
 		return auth.RoleAnalyst
 	}
-	if strings.HasPrefix(p, "/api/rawlog/search") || strings.HasPrefix(p, "/api/rawlog/export") || p == "/api/incidents/assignees" || strings.HasPrefix(p, "/api/learn") {
+	if strings.HasPrefix(p, "/api/rawlog/search") || strings.HasPrefix(p, "/api/rawlog/export") || p == "/api/incidents/assignees" || strings.HasPrefix(p, "/api/learn") || p == "/api/ips/suricata" || p == "/api/ips/shield-bundle" {
 		return auth.RoleAnalyst
 	}
 	// AI 使用统计是员工的上网行为：查看与导出需要运营分析员权限；疑似域名的忽略由分析员处理；
@@ -100,7 +100,7 @@ func requiredRole(r *http.Request) string {
 	if selfService[p] {
 		return ""
 	}
-	if p == "/api/alerts/review" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
+	if p == "/api/alerts/review" || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
 		return auth.RoleAnalyst
 	}
 	return auth.RoleAdmin

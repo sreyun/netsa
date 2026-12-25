@@ -114,7 +114,12 @@ func (s *Store) collectAssessLocked() *assessData {
 		endpoints: len(s.surf.Endpoints), probedPorts: len(s.surf.Ports), exploitBlocked: s.surf.ExploitBlocked, exploitPassed: s.surf.ExploitPassed,
 		bruteHits: s.categories["暴力破解"]}
 	d.totals.Success, _, _, _ = s.successStatsLocked()
+	activeStats, _, _ := s.collectActiveAlertStatsLocked(false)
+	clearedBefore := s.successClearedBeforeLocked()
 	for _, f := range s.surf.Findings {
+		if dis, _ := s.findingEffectiveDismissedLocked(f, activeStats, clearedBefore); dis {
+			continue
+		}
 		switch {
 		case f.Category == "敏感资源暴露" || f.Category == "服务暴露":
 			c := *f
@@ -130,8 +135,15 @@ func (s *Store) collectAssessLocked() *assessData {
 		}
 		return d.exposure[i].Count > d.exposure[j].Count
 	})
-	for _, sv := range s.surf.Services {
+	for key, sv := range s.surf.Services {
 		if sv.Exposed && sv.Risk >= model.SevMedium {
+			// 若该暴露服务对应的风险发现已人工处置（已修复 / 风险接受 / 误报排除），不再在安全评估中继续扣分或一票否决
+			if f := s.surf.Findings["svc:"+key]; f != nil && f.dismissed() {
+				continue
+			}
+			if f := s.surf.Findings["dev:"+key]; f != nil && f.dismissed() {
+				continue
+			}
 			c := *sv
 			d.services = append(d.services, &c)
 		}

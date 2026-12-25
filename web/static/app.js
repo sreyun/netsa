@@ -472,9 +472,11 @@ document.addEventListener('click', (e) => {
 
 // ---------------- 态势总览 ----------------
 let lastOverview = null;
+let lastIPS = null;
 async function loadOverview() {
-  const o = await api('/api/overview');
+  const [o, ips] = await Promise.all([api('/api/overview'), api('/api/ips/summary').catch(() => null)]);
   lastOverview = o;
+  if (ips) lastIPS = ips;
   const lc = o.level_counts || {};
   const t = o.totals;
   const sc = o.sev_counts || {};
@@ -500,8 +502,15 @@ async function loadOverview() {
         : '需优先排查是否失陷，点击查看疑似成功明细并支持核查消减';
       return ['疑似成功攻击', num(t.success), sub, t.success > 0 ? LV_COLOR.critical : '#52c41a', tip, 'alerts:success'];
     })(),
-    ['攻击面风险指数', `${o.surface_score}`, `风险发现 ${numShort(o.findings)} 项`,
-      o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a', `风险发现 ${num(o.findings)} 项`, 'surface:'],
+    (() => {
+      const fDis = o.findings_dismissed || 0;
+      const sub = fDis > 0 ? (o.findings > 0 ? `待处置 ${numShort(o.findings)} · 已消减 ${numShort(fDis)}` : `已全部消减 ${numShort(fDis)} 项`) : `风险发现 ${numShort(o.findings)} 项`;
+      const tip = fDis > 0
+        ? `待处置风险发现 ${num(o.findings)} 项 · 已处置消减 ${num(fDis)} 项。点击进入攻击面分析继续处置或恢复`
+        : `待处置风险发现 ${num(o.findings)} 项，点击进入攻击面分析并支持处置消减`;
+      return ['攻击面风险指数', `${o.surface_score}`, sub,
+        o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a', tip, 'surface:'];
+    })(),
     ['攻击来源地域', num(o.country_count), `国家/地区 · 城市 ${numShort(o.city_count)}`, 'var(--hl)', '点击查看全部攻击源（可在下方“来源国家/地区”“攻击来源城市”图表中点击具体地域）', 'attackers:'],
   ];
   $('#kpis').innerHTML = kpis.map(([l, v, s, c, tip, go]) => `<div class="kpi${go ? ' clickable' : ''}"${go ? ` data-go="${go}"` : ''} title="${esc(tip || s)}"><div class="label">${l}</div><div class="value" style="color:${c}">${v}</div><div class="sub">${esc(s)}</div></div>`).join('');
@@ -587,12 +596,22 @@ function renderSituation() {
         : lvl === 'medium' ? '存在持续的攻击活动，整体可控' : '整体态势平稳';
   // 环比放在数字右侧，各卡片保持同样的两行高度
   const item = (go, label, value, extra = '', cls = '') => `<button type="button" class="sit-item ${cls}" data-sit="${go}"><span>${label}</span><div class="sit-val"><b>${value}</b>${extra}</div></button>`;
+  const ipsCard = (() => {
+    if (!lastIPS) return '';
+    const ipMode = lastIPS.mode === 'ips' ? 'IPS 拦截' : lastIPS.mode === 'ids' ? 'IDS 监测' : '未启用';
+    const ipExtra = lastIPS.mode === 'ips'
+      ? `<em>封禁 ${num(lastIPS.block_active)} · 补丁 ${num(lastIPS.shield_block)}</em>`
+      : `<em>${num(lastIPS.ids_rules_total)} 条规则</em>`;
+    const cls = lastIPS.block_leaking > 0 ? 'warn' : lastIPS.mode === 'ips' ? 'good' : '';
+    return item('protect', 'IDS / IPS 防护', ipMode, ipExtra, cls);
+  })();
   $('#situation').innerHTML = `<div class="sit-verdict" style="--c:${o.compromised ? LV_COLOR.critical : LV_COLOR[lvl] || '#52c41a'}"><span>态势研判</span><b>${esc(verdict)}</b></div>`
     + item('trend', '近 1 小时攻击', num(cur), delta)
     + item('new', '新增攻击源', num(o.new_attackers))
     + item('high', '活跃高危攻击源', num(o.active_high), '', o.active_high ? 'warn' : '')
     + item('success', '近 1 小时疑似成功', num(o.recent_success), '', o.recent_success ? 'risk' : '')
     + item('comp', '疑似失陷资产', num(o.compromised), '', o.compromised ? 'risk' : '')
+    + ipsCard
     + (a ? item('assess', '安全评分', `${a.score}<small> ${esc(a.grade)} ${esc(a.grade_label)}</small>`, '', a.score < 60 ? 'risk' : a.score < 80 ? 'warn' : 'good') : '');
 }
 $('#situation').addEventListener('click', (e) => {
@@ -606,6 +625,7 @@ $('#situation').addEventListener('click', (e) => {
     case 'high': drillTo('attackers', { native: { level: 'high', sort: 'last' } }); break;
     case 'success': drillTo('alerts', { params: { from: to - 3600, to }, native: { result: 'success', handled: '0' }, label: `近 60 分钟疑似成功的攻击（待核查，${hour}）` }); break;
     case 'comp': switchTab('assess'); requestAnimationFrame(() => $('#asCompPanel').scrollIntoView({ block: 'start' })); break;
+    case 'protect': switchTab(canOperate() ? 'protect' : 'assess'); break;
     default: switchTab('assess');
   }
 });
@@ -1804,21 +1824,27 @@ function openHistory(ip) {
 }
 
 // ---------------- 攻击面分析 ----------------
+const SF_STATUS_LABEL = { fixed: '已修复', accepted: '风险接受', false_positive: '误报排除' };
+const SF_SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
+let lastSurface = null;
+let sfStatusFilter = 'open';
+
 async function loadSurface() {
   const s = await api('/api/surface');
+  lastSurface = s;
   gauge('cSurfaceGauge', s.score, '风险指数');
   pie('cWaf', [{ name: '已拦截', value: s.exploit_blocked, itemStyle: { color: '#52c41a' } }, { name: '未拦截/到达后端', value: s.exploit_passed, itemStyle: { color: '#ff7a45' } }]);
   barChart('cPorts', (s.top_ports || []).slice(0, 10), ['#7a2a2a', '#ff4d4f']);
   $('#techChips').innerHTML = ((s.tech || []).map((t) => `<span class="chip">${esc(t.name)} · ${t.value}</span>`).join('') || '<span class="muted">暂无</span>')
     + '<br>' + (s.hosts || []).map((h) => `<span class="chip">站点 ${esc(h.name)} · ${num(h.value)} 次</span>`).join('');
-  const sc = s.severity_count || {};
-  $('#findingCount').textContent = `共 ${num(s.finding_total ?? (s.findings || []).length)} 项 · 严重 ${sc.critical || 0} · 高危 ${sc.high || 0} · 中危 ${sc.medium || 0}`;
-  $('#findings').innerHTML = (s.findings || []).slice(0, 120).map((f) => `<div class="finding" style="border-left-color:${LV_COLOR[f.severity]}">
-      <div class="ft">${badge(f.severity)}<span>${esc(f.title)}</span><span class="spacer"></span><span class="muted">${esc(f.category)} · ${num(f.count)} 次</span></div>
-      <div class="asset">${esc(f.asset)}</div><div class="ev">${esc(f.evidence)}</div>
-      <div class="fix">处置建议：${esc(f.remediation)}</div>
-      ${(f.ips || []).length ? `<div class="cell-chips"><span class="muted" style="font-size:12px">${f.category === '失陷迹象' ? '外连地址' : '来源'}</span>${f.ips.map((ip) => `<span class="chip ip clickable" data-ip="${esc(ip)}">${esc(ip)}</span>`).join('')}</div>` : ''}
-      <div class="muted" style="font-size:12px">${esc(fmtShort(f.first_seen))} ~ ${esc(fmtShort(f.last_seen))}</div></div>`).join('') || '<div class="empty">未发现明显暴露面风险</div>';
+  // 填充风险发现分类筛选
+  const catSel = $('#sfCatFilter');
+  if (catSel) {
+    const curCat = catSel.value;
+    const cats = [...new Set([...(s.findings || []), ...(s.dismissed_findings || [])].map((f) => f.category).filter(Boolean))];
+    catSel.innerHTML = '<option value="">全部分类</option>' + cats.map((c) => `<option value="${esc(c)}"${c === curCat ? ' selected' : ''}>${esc(c)}</option>`).join('');
+  }
+  renderSurfaceFindings();
   $('#svcTable').innerHTML = `<thead><tr><th>目标</th><th>服务</th><th>风险</th><th>公网放行</th><th class="num">放行/拦截</th><th class="num">来源数</th><th>最近</th></tr></thead><tbody>${
     (s.services || []).map((v) => `<tr><td class="mono">${esc(v.dst_ip || '*')}:${v.port}/${esc(v.proto)}</td><td>${esc(v.name)}</td><td>${badge(v.risk)}</td>
       <td>${v.exposed ? '<span class="res-success">是</span>' : '<span class="muted">否</span>'}</td><td class="num">${num(v.allowed)} / ${num(v.denied)}</td>
@@ -1829,6 +1855,113 @@ async function loadSurface() {
       <td class="nowrap muted">${esc(sortedEntries(e.status, 3).map(([k, v]) => `${k}:${v}`).join(' '))}</td>
       <td>${e.sensitive ? `<span class="chip warn">${esc(e.sensitive)}</span>` : ''}${(e.tech || []).map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</td></tr>`).join('') || empty(8)}</tbody>`;
 }
+
+function renderSurfaceFindings() {
+  const s = lastSurface;
+  if (!s) return;
+  const sc = s.severity_count || {};
+  const openTotal = s.finding_total ?? (s.findings || []).length;
+  const disTotal = s.finding_dismissed || (s.dismissed_findings || []).length;
+  $('#findingCount').textContent = `待处置 ${num(openTotal)} 项（严重 ${sc.critical || 0} · 高危 ${sc.high || 0} · 中危 ${sc.medium || 0}）${disTotal ? ` · 已处置 ${num(disTotal)} 项` : ''}`;
+  const cat = $('#sfCatFilter')?.value || '';
+  const minSev = SF_SEV_RANK[$('#sfSevFilter')?.value || ''] || 0;
+  let pool = [];
+  if (sfStatusFilter === 'open') pool = s.findings || [];
+  else if (sfStatusFilter === 'dismissed') pool = s.dismissed_findings || [];
+  else pool = [...(s.findings || []), ...(s.dismissed_findings || [])];
+  const list = pool.filter((f) => (!cat || f.category === cat) && (!minSev || (SF_SEV_RANK[f.severity] || 0) >= minSev));
+  const ops = canOperate();
+  const realOpenCount = (s.findings || []).filter((f) => f.id && f.id !== 'waf' && (!cat || f.category === cat) && (!minSev || (SF_SEV_RANK[f.severity] || 0) >= minSev)).length;
+  const allBtn = $('#sfReviewAll');
+  if (allBtn) {
+    allBtn.hidden = !ops || sfStatusFilter === 'dismissed' || realOpenCount === 0;
+    allBtn.textContent = cat || minSev ? `批量消减筛选结果（${realOpenCount}）` : `全部消减（${realOpenCount}）`;
+  }
+  $('#findings').innerHTML = list.slice(0, 120).map((f) => {
+    const dis = !!f.status;
+    const tag = dis ? `<span class="chip ips-pill-active">${esc(f.linked ? '处置联动消减' : (SF_STATUS_LABEL[f.status] || f.status))}</span>` : '';
+    const actBtn = !ops || !f.id || f.id === 'waf' ? ''
+      : !dis
+        ? `<button type="button" class="btn sm primary" data-sf-act="review" data-sf-id="${esc(f.id)}" data-sf-title="${esc(f.title)}">处置消减</button>`
+        : (f.linked
+          ? '<span class="muted" style="font-size:12px" title="随关联事件关闭或疑似成功核销自动消减；如需恢复请重开对应事件或撤销核销">随事件/疑似成功联动消减</span>'
+          : `<button type="button" class="btn sm" data-sf-act="restore" data-sf-id="${esc(f.id)}" title="撤销处置，恢复计入攻击面风险指数与安全评估">恢复待处置</button>`);
+    const metaLine = dis ? `<div class="sf-meta">${tag}${f.status_by ? `<span>处置人：${esc(f.status_by)}</span>` : ''}${f.status_at && !zero(f.status_at) ? `<span>${esc(fmtShort(f.status_at))}</span>` : ''}${f.status_note ? `<span>说明：${esc(f.status_note)}</span>` : ''}</div>` : '';
+    return `<div class="finding${dis ? ' sf-dismissed' : ''}" style="border-left-color:${LV_COLOR[f.severity]}">
+      <div class="ft">${badge(f.severity)}<span>${esc(f.title)}</span>${tag}<span class="spacer"></span><span class="muted">${esc(f.category)} · ${num(f.count)} 次</span></div>
+      <div class="asset">${esc(f.asset)}</div><div class="ev">${esc(f.evidence)}</div>
+      <div class="fix">处置建议：${esc(f.remediation)}</div>
+      ${(f.ips || []).length ? `<div class="cell-chips"><span class="muted" style="font-size:12px">${f.category === '失陷迹象' ? '外连地址' : '来源'}</span>${f.ips.map((ip) => `<span class="chip ip clickable" data-ip="${esc(ip)}">${esc(ip)}</span>`).join('')}</div>` : ''}
+      ${metaLine}
+      <div class="sf-foot"><span class="muted" style="font-size:12px">${esc(fmtShort(f.first_seen))} ~ ${esc(fmtShort(f.last_seen))}</span><span class="spacer"></span>${actBtn}</div></div>`;
+  }).join('') || `<div class="empty">${sfStatusFilter === 'dismissed' ? '暂无已处置的风险发现' : '未发现待处置的暴露面风险'}</div>`;
+}
+
+$$('#sfStatusSeg button').forEach((b) => b.addEventListener('click', () => {
+  sfStatusFilter = b.dataset.s;
+  $$('#sfStatusSeg button').forEach((x) => x.classList.toggle('active', x === b));
+  renderSurfaceFindings();
+}));
+['#sfCatFilter', '#sfSevFilter'].forEach((s) => $(s)?.addEventListener('change', renderSurfaceFindings));
+
+$('#findings')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-sf-act]');
+  if (!b) return;
+  const id = b.dataset.sfId;
+  if (b.dataset.sfAct === 'restore') {
+    try {
+      const r = await api('/api/surface/findings/review', 'POST', { ids: [id], status: '' });
+      ui.toast(`已恢复为待处置，当前攻击面风险指数 ${r.surface_score}`);
+      loadSurface().catch(console.error);
+    } catch (err) { ui.toast(err.message, 'err'); }
+    return;
+  }
+  const f = await ui.form({
+    title: `处置风险发现 · ${b.dataset.sfTitle || id}`,
+    message: '处置后将同步降低大屏「攻击面风险指数」、更新「安全评估」评分并从待处置列表移出（标记已修复后若再次观测到新发生将自动重开）。',
+    ok: '确认处置',
+    fields: [
+      {
+        name: 'status', label: '处置结论', type: 'select', value: 'fixed',
+        options: [
+          ['fixed', '已修复（已关闭端口、删除敏感文件或完成加固，复现自动重开）'],
+          ['accepted', '风险接受（业务确需开放或已部署补偿控制）'],
+          ['false_positive', '误报排除（正常业务路径，非真实风险）'],
+        ],
+      },
+      { name: 'note', label: '处置说明', type: 'textarea', maxlength: 500, placeholder: '可选，如：已在防火墙收敛端口仅内网访问 / 已删除测试备份文件' },
+    ],
+  });
+  if (!f) return;
+  try {
+    const r = await api('/api/surface/findings/review', 'POST', { ids: [id], status: f.status, note: (f.note || '').trim() });
+    ui.toast(`已处置风险发现，当前攻击面风险指数 ${r.surface_score}（剩余待处置 ${num(r.findings_pending)} 项）`);
+    loadSurface().catch(console.error);
+  } catch (err) { ui.toast(err.message, 'err'); }
+});
+
+$('#sfReviewAll')?.addEventListener('click', async () => {
+  const cat = $('#sfCatFilter')?.value || '';
+  const sev = $('#sfSevFilter')?.value || '';
+  const f = await ui.form({
+    title: cat || sev ? '批量消减筛选的风险发现' : '全部消减待处置风险发现',
+    message: '确认后将批量更新匹配的待处置风险发现，同步降低大屏「攻击面风险指数」与安全评估扣分，可随时切至“已处置”标签恢复。',
+    ok: '确认批量消减',
+    fields: [
+      {
+        name: 'status', label: '处置结论', type: 'select', value: 'fixed',
+        options: [['fixed', '已修复'], ['accepted', '风险接受'], ['false_positive', '误报排除']],
+      },
+      { name: 'note', label: '批量处置说明', type: 'textarea', maxlength: 500, placeholder: '可选，如：已完成本轮暴露面整改闭环' },
+    ],
+  });
+  if (!f) return;
+  try {
+    const r = await api('/api/surface/findings/review', 'POST', { all: true, category: cat, severity: sev, status: f.status, note: (f.note || '').trim() });
+    ui.toast(`已批量消减 ${num(r.updated)} 项风险发现，攻击面风险指数降至 ${r.surface_score}`);
+    loadSurface().catch(console.error);
+  } catch (err) { ui.toast(err.message, 'err'); }
+});
 
 // ---------------- 数据源 ----------------
 const SRC_STATUS = { tailing: '实时跟踪', reading: '读取中', done: '已完成', waiting: '等待文件', listening: '监听中', error: '错误', starting: '启动中' };
@@ -1868,7 +2001,7 @@ async function loadSources() {
             : '外部流量命中该策略被放行，但没有转发到任何内部服务：通常是出站策略的源安全域 / 源地址配置过宽，建议限定为内网安全域'}</div></div>`).join('')
       : '未开启 <span class="muted">（exposure.reach_check: false）</span>'}</div>
     <div class="k">告警归档</div><div>${meta.archive ? 'PostgreSQL（历史告警可在“告警事件 → 历史告警”中查询与导出）' : '未启用 <span class="muted">（配置 archive.dsn 后可长期留存与检索历史告警）</span>'}</div>
-    <div class="k">支持的日志格式</div><div>nginx/Apache combined、main(XFF)、vhost、JSON、自定义 log_format（含 Tengine 变量）；APISIX、Nginx Proxy Manager 默认格式与 APISIX / Kong 日志插件 JSON；nginx / Tengine / OpenResty 错误日志中的 ModSecurity、naxsi 拦截与限流，ModSecurity JSON 审计日志、OpenResty Lua WAF；iptables/UFW/firewalld、pfSense/OPNsense、Windows 防火墙、Cisco ASA、FortiGate/华为/H3C/深信服等 key=value、JSON 防火墙日志；DNS（BIND / dnsmasq / CoreDNS / Windows DNS / Zeek / Suricata）；认证（Linux auth.log、Windows 安全事件、FortiGate / Cisco / OpenVPN VPN 登录、SQL Server 登录）</div>
+    <div class="k">支持的日志格式</div><div>Web / 代理 / WAF：nginx、Apache、IIS W3C、HAProxy（HTTP/TCP）、Envoy / Istio、APISIX、Kong、Nginx Proxy Manager、Cloudflare Logpush、雷池/云 WAF JSON、ModSecurity、naxsi、OpenResty Lua WAF、netsa-shield 虚拟补丁日志；防火墙 / IDS / IPS：CEF / LEEF 标准安全设备日志、Suricata / Snort、Zeek（TSV/JSON）、iptables / UFW / firewalld / nftables、pfSense / OPNsense、Windows 防火墙、Cisco ASA / FTD、Palo Alto、FortiGate / 华为 USG / H3C / 深信服 / 山石；主机 / 云原生 / 身份与数据库：Linux SSH / sudo / su、Windows 安全事件与 AD Kerberos（4768/4769）、Sysmon / auditd / Wazuh、Kubernetes API 审计、Falco 容器运行时 IDS、AWS CloudTrail / 阿里云 ActionTrail / 腾讯云 CloudAudit / 华为云 CTS、JumpServer 堡垒机、Postfix / Dovecot / Exchange 邮件网关、MySQL / PostgreSQL / MSSQL / Redis / MongoDB 登录、BIND / dnsmasq / CoreDNS / Windows DNS；另支持 NetFlow / IPFIX / sFlow 流量采集与 HTTP Webhook 推送（<code>POST /api/ingest/webhook</code>）</div>
     <div class="k">日志时区</div><div>${esc(meta.timezone || '系统时区')}</div>
     <div class="k">版本</div><div>netsa ${esc(meta.version)} · ${esc(rt.go || '')} · 启动于 ${esc(fmtTime(meta.started))}</div></div>`;
   if (meta.archive) await loadArchiveStatus();
@@ -1989,7 +2122,16 @@ async function openIP(ip) {
   const compBanner = comp.length ? `<div class="comp-banner">⚠ 该主机疑似已失陷（${comp.map(esc).join('、')}）：请立即隔离排查，详见“安全评估 → 失陷研判”
     <button type="button" class="btn sm" data-chain-open="${esc(ip)}">查看资产攻击链路 ›</button></div>` : '';
   const wlBtn = isAdmin() ? ` <button type="button" class="btn sm" data-wl-ip="${esc(ip)}" title="信任的来源（自有监控、内部扫描器、合作方接口）：之后只统计流量、不做攻击检测">加入白名单</button>` : '';
-  $('#drawerTitle').innerHTML = `<div class="ipbig">${esc(ip)} ${badge(s.level)} <span style="font-size:14px">威胁评分 <b style="color:${LV_COLOR[s.level]}">${Math.round(s.score)}</b></span>${wlBtn}</div><div>${intel}${tags}</div>${compBanner}`;
+  const bk = d.block;
+  const bkBadge = bk
+    ? (bk.status === 'active'
+      ? ` <span class="chip ips-pill-active" title="IPS 封禁生效中，到期 ${esc(fmtShort(bk.expires))}">IPS 已封禁</span>`
+      : bk.status === 'pending' ? ' <span class="chip warn">封禁待审批</span>' : ' <span class="chip">IPS 观察记录</span>')
+    : '';
+  const bkBtn = canOperate() && meta.block && !g.private && (!bk || bk.status === 'observed')
+    ? ` <button type="button" class="btn sm danger" data-ip-block="${esc(ip)}" title="通过 IPS 联动封禁该公网来源 IP">${isAdmin() ? '联动封禁' : '申请封禁'}</button>`
+    : '';
+  $('#drawerTitle').innerHTML = `<div class="ipbig">${esc(ip)} ${badge(s.level)} <span style="font-size:14px">威胁评分 <b style="color:${LV_COLOR[s.level]}">${Math.round(s.score)}</b></span>${bkBadge}${bkBtn}${wlBtn}</div><div>${intel}${tags}</div>${compBanner}`;
 
   const loc = [g.country, g.province, g.city, g.district].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' / ') || '未知';
   const coord = g.has_coord
@@ -2197,16 +2339,18 @@ async function loadAssess() {
   // 失陷研判
   // 只渲染排在前面的资产：几千行同时渲染会让页面卡住一两秒
   const comp = a.compromised.slice(0, 100);
+  const compOps = canOperate();
   $('#asCompCount').textContent = compTotal ? `${num(compTotal)} 个资产，高置信 ${num(high)} 个${compTotal > comp.length ? `，显示前 ${comp.length} 个` : ''}` : '';
-  $('#asComp').innerHTML = `<colgroup><col style="width:21%"><col style="width:64px"><col style="width:31%"><col style="width:17%"><col style="width:96px"><col></colgroup>
-    <thead><tr><th>资产</th><th>置信度</th><th>失陷迹象</th><th>相关地址</th><th>时间</th><th>处置建议</th></tr></thead><tbody>${comp.map((x, i) => `
+  $('#asComp').innerHTML = `<colgroup><col style="width:19%"><col style="width:60px"><col style="width:28%"><col style="width:16%"><col style="width:92px"><col>${compOps ? '<col style="width:136px">' : ''}</colgroup>
+    <thead><tr><th>资产</th><th>置信度</th><th>失陷迹象</th><th>相关地址</th><th>时间</th><th>处置建议</th>${compOps ? '<th>处置</th>' : ''}</tr></thead><tbody>${comp.map((x, i) => `
     <tr class="clickable" data-comp="${i}" title="点击查看相关明细"><td class="mono"><span class="chip ${x.kind === 'host' ? 'warn' : ''}">${x.kind === 'host' ? '主机' : 'Web 资产'}</span> ${esc(x.asset)}
       ${x.chain ? `<div><button type="button" class="btn sm" data-chain-open="${esc(x.chain)}" title="以该资产为中心查看侦察、利用、突破、控制、横向的完整链路">攻击链路 ›</button></div>` : ''}</td>
       <td>${x.confidence === 'high' ? '<span class="badge lv-critical bg-critical">高</span>' : '<span class="badge lv-medium bg-medium">中</span>'}</td>
       <td><div class="as-ind">${x.indicators.slice(0, 3).map((s) => `<div title="${esc(s)}">${esc(s)}</div>`).join('')}${x.indicators.length > 3 ? `<div class="muted">另有 ${x.indicators.length - 3} 条</div>` : ''}</div></td>
       <td><div class="cell-chips">${x.ips.map((ip) => `<span class="chip ip clickable" data-ip="${esc(ip)}">${esc(ip)}</span>`).join('')}</div></td>
-      <td class="nowrap muted">${esc(fmtShort(x.first_seen))}<br>${esc(fmtShort(x.last_seen))}</td><td class="as-adv">${esc(x.advice)}</td></tr>`).join('')
-    || empty(6, '未发现攻击成功或外连恶意地址等失陷迹象')}</tbody>`;
+      <td class="nowrap muted">${esc(fmtShort(x.first_seen))}<br>${esc(fmtShort(x.last_seen))}</td><td class="as-adv">${esc(x.advice)}</td>${compOps ? `<td class="nowrap">
+        <button type="button" class="btn sm primary" data-comp-dispose="${i}" title="处置消减该疑似失陷资产，并同步消减大屏失陷计数与安全评估扣分">处置消减</button>${meta.block && (x.ips || []).length ? ` <button type="button" class="btn sm danger" data-comp-block="${esc(x.ips[0])}" title="联动封禁关联外部来源 ${esc(x.ips[0])}">封禁</button>` : ''}</td>` : ''}</tr>`).join('')
+    || empty(compOps ? 7 : 6, '未发现攻击成功或外连恶意地址等失陷迹象')}</tbody>`;
   // 各维度
   $('#asDims').innerHTML = a.dimensions.map((d) => `<div class="as-dim lvl-${d.level}">
       <div class="as-dim-head"><b>${esc(d.name)}</b><span class="muted">权重 ${d.weight}</span><span class="spacer"></span>
@@ -2257,7 +2401,45 @@ $('#asActions').addEventListener('click', (e) => {
   const x = lastAssess.actions[+b.dataset.act];
   openDrill(x.drill, x.title);
 });
-$('#asComp').addEventListener('click', (e) => {
+$('#asComp').addEventListener('click', async (e) => {
+  const disp = e.target.closest('[data-comp-dispose]');
+  if (disp && lastAssess) {
+    const x = lastAssess.compromised[+disp.dataset.compDispose];
+    if (!x) return;
+    const f = await ui.form({
+      title: `处置疑似失陷资产 · ${x.asset}`,
+      message: '确认后将同步从「失陷研判」与大屏「疑似失陷资产」消减，并恢复安全评估评分。',
+      ok: '确认处置',
+      fields: [
+        {
+          name: 'status', label: '处置结论', type: 'select', value: 'fixed',
+          options: [
+            ['fixed', '已处置修复（已排查清理、隔离或修复漏洞，再次发生自动重开）'],
+            ['false_positive', '误报排除（确认正常业务，未发生失陷）'],
+            ['accepted', '风险接受（已采取补偿控制）'],
+          ],
+        },
+        { name: 'note', label: '处置说明', type: 'textarea', maxlength: 500, placeholder: '可选，如：已完成主机排查无异常进程与后门 / 已封禁攻击源并修补接口' },
+        { name: 'link_incident', type: 'checkbox', value: true, label: '同时联动关闭关联的未关闭安全事件（同步消减大屏疑似成功攻击计数）' },
+      ],
+    });
+    if (!f) return;
+    try {
+      const r = await api('/api/compromised/dispose', 'POST', {
+        asset: x.asset, kind: x.kind, status: f.status, note: (f.note || '').trim(), link_incident: !!f.link_incident,
+      });
+      const incMsg = (r.incidents || []).length ? `，并联动关闭 ${r.incidents.length} 个事件` : '';
+      ui.toast(`已处置失陷资产 ${x.asset}${incMsg}，当前疑似失陷 ${num(r.compromised)} 个`);
+      loadAssess().catch(console.error);
+      if (typeof refreshIncBadge === 'function') refreshIncBadge();
+    } catch (err) { ui.toast(err.message, 'err'); }
+    return;
+  }
+  const blk = e.target.closest('[data-comp-block]');
+  if (blk) {
+    if (typeof openManualBlockForm === 'function') openManualBlockForm(blk.dataset.compBlock, '失陷研判关联攻击源联动封禁');
+    return;
+  }
   if (e.target.closest('[data-ip],[data-chain-open]')) return; // 地址、攻击链路交给全局处理
   const tr = e.target.closest('[data-comp]');
   if (!tr || !lastAssess) return;
@@ -2267,6 +2449,11 @@ $('#asComp').addEventListener('click', (e) => {
     const i = x.asset.indexOf('/');
     openDrill({ tab: 'alerts', params: { q: i >= 0 ? x.asset.slice(i) : x.asset } }, `失陷研判：${x.asset}`);
   }
+});
+$('#drawerTitle')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ip-block]');
+  if (!b) return;
+  if (typeof openManualBlockForm === 'function') openManualBlockForm(b.dataset.ipBlock, 'IP 溯源研判联动封禁', () => openIP(b.dataset.ipBlock));
 });
 $('#asCounts').addEventListener('click', (e) => {
   const b = e.target.closest('[data-prio],[data-jump]');

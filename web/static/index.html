@@ -32,7 +32,7 @@
       <div class="nav-group" data-group="response" data-label="事件响应">
         <div class="nav-gt">事件响应</div>
         <button data-tab="incidents" data-label="事件处置"><svg class="ni" aria-hidden="true"><use href="#i-incidents"/></svg><b>事件处置<span class="tab-badge" id="incBadge" hidden></span></b><span class="nd">待处置的安全事件：指派、研判、封禁与关闭</span></button>
-        <button data-tab="protect" data-label="联动防护" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>联动防护</b><span class="nd">封禁审批与自动封禁、执行代理、虚拟补丁与 Suricata 规则</span></button>
+        <button data-tab="protect" data-label="联动防护（IDS / IPS）" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>联动防护</b><span class="nd">IPS 主动封禁、自动处置策略、虚拟补丁与 Suricata 规则</span></button>
         <button data-tab="tuning" data-label="检测调优"><svg class="ni" aria-hidden="true"><use href="#i-tuning"/></svg><b>检测调优</b><span class="nd">误报抑制、授权扫描登记与诱饵</span></button>
       </div>
       <div class="nav-group" data-group="risk" data-label="资产与合规">
@@ -264,7 +264,15 @@
       <div class="panel"><h3>被探测端口 TOP</h3><div class="chart" id="cPorts" style="min-height:200px"></div></div>
     </div>
     <div class="panel"><h3>识别到的技术栈与站点</h3><div id="techChips" class="chips"></div></div>
-    <div class="panel"><h3>风险发现 <small id="findingCount"></small></h3><div id="findings" class="findings"></div></div>
+    <div class="panel"><h3>风险发现 <small id="findingCount"></small></h3>
+      <div class="toolbar">
+        <span class="seg" id="sfStatusSeg"><button type="button" data-s="open" class="active">待处置</button><button type="button" data-s="dismissed">已处置</button><button type="button" data-s="all">全部</button></span>
+        <select id="sfCatFilter" aria-label="按风险分类筛选"><option value="">全部分类</option></select>
+        <select id="sfSevFilter" aria-label="按风险等级筛选"><option value="">全部等级</option><option value="critical">严重</option><option value="high">高危及以上</option><option value="medium">中危及以上</option><option value="low">低危及以上</option></select>
+        <span class="spacer"></span>
+        <button type="button" class="btn primary need-analyst" id="sfReviewAll" hidden>全部消减</button>
+      </div>
+      <div id="findings" class="findings"></div></div>
     <div class="grid-2">
       <div class="panel"><h3>网络服务暴露面（防火墙日志）</h3><div class="scroll"><table class="table" id="svcTable"></table></div></div>
       <div class="panel"><h3>Web 资产入口（nginx 日志）</h3><div class="scroll"><table class="table" id="epTable"></table></div></div>
@@ -566,10 +574,11 @@
       <div class="scroll"><table class="table" id="auditTable"></table></div></div>
   </section>
 
-  <!-- 数据源 -->
+  <!-- 联动防护（IDS / IPS 中心） -->
   <section id="tab-protect" class="tab">
-    <div class="panel" id="blkSetPanel" hidden><h3>封禁设置 <small id="blkSetInfo"></small></h3>
-      <div class="nt-help">联动防护把检测结果变成拦截：审批或自动封禁攻击来源，名单由执行代理同步到服务器的 nftables / nginx，或由防火墙拉取
+    <div class="kpis ips-kpis" id="ipsKpis"></div>
+    <div class="panel" id="blkSetPanel" hidden><h3>IPS 联动封禁设置 <small id="blkSetInfo"></small></h3>
+      <div class="nt-help">联动防护把检测结果变成主动阻断（IPS）：审批或自动封禁攻击来源，名单由执行代理同步到服务器的 nftables / nginx，或由防火墙拉取
         <code>/api/block/edl</code>。内网地址、白名单与下方保护名单中的地址永不封禁。设置保存后立即生效，不需要重启；停用后名单立即清空，记录保留。</div>
       <form id="blkSetForm" class="blk-set">
         <label class="blk-chk"><input type="checkbox" name="enabled"> 启用联动封禁</label>
@@ -579,20 +588,47 @@
         <label class="wide">保护名单：永不封禁的地址或网段，每行一个（业务出口、合作方、监控）<textarea name="protect" rows="3" class="mono" placeholder="203.0.113.0/24"></textarea></label>
         <div class="wide"><button class="btn" type="submit">保存</button> <span id="blkSetMsg" class="form-msg"></span></div>
       </form></div>
-    <div class="panel" id="blockPanel" hidden><h3>封禁名单与审批 <small id="blockInfo"></small></h3>
-      <div class="nt-help">分析员提交申请、管理员审批后生效，到期自动解除；高置信度的攻击可以自动封禁（先用“观察”模式确认没有误封）。
+    <div class="panel" id="blockPanel" hidden><h3>封禁名单与自动 IPS 处置 <small id="blockInfo"></small>
+      <button type="button" class="btn primary need-analyst" id="blkAddBtn" style="margin-left:auto">＋ 手动封禁 IP</button></h3>
+      <div class="nt-help">分析员提交申请、管理员审批后生效，到期自动解除；高置信度攻击与高频攻击可配置自动 IPS 封禁（建议先用“观察”模式验证，观察记录支持管理员一键转为正式封禁）。
         名单由执行代理 <code>netsa guard</code> 同步到服务器的 nftables / nginx，或由防火墙拉取 <code>/api/block/edl</code>。内网地址、保护名单与白名单永不封禁。</div>
       <div class="blk-auto" id="blkAuto"></div>
       <div class="table-wrap"><table class="table" id="blockTable"></table></div>
       <h3 style="margin-top:14px">执行代理 <small id="gdInfo">运行在被保护服务器上的 netsa guard，每 30 秒同步一次名单</small></h3>
       <div class="table-wrap"><table class="table" id="gdTable"></table></div></div>
-    <div class="panel" id="shPanel" hidden><h3>虚拟补丁 <small id="shInfo"></small></h3>
+    <div class="panel" id="shPanel" hidden><h3>Web 虚拟补丁（OpenResty / WAF） <small id="shInfo"></small></h3>
       <div class="nt-help">在 OpenResty / nginx 中拦截已知漏洞接口与高危攻击特征（执行代理 <code>-backend shield</code> 下发，Lua 模块每 5 秒加载新版本，不需要重载）。
-        观察模式只在 Web 服务器的错误日志中记录命中、请求照常到达业务；参考右侧近 7 天的告警与误报，确认不会误伤后再逐条切换为拦截。</div>
+        观察模式只在 Web 服务器的错误日志中记录命中、请求照常到达业务；参考右侧近 7 天的告警与误报，支持逐条切换或按策略批量切换拦截。</div>
       <div class="toolbar"><span>默认模式</span><span class="seg" id="shDefault"><button type="button" data-m="observe">观察</button><button type="button" data-m="block">拦截</button></span>
         <select id="shFilter"><option value="">全部规则</option><option value="hit">近 7 天有告警</option><option value="block">拦截</option><option value="observe">观察</option><option value="off">已停用</option><option value="custom">单独设置过</option></select>
         <input id="shSearch" placeholder="搜索名称、编号、产品" aria-label="搜索虚拟补丁"><span class="spacer"></span><span class="form-msg" id="shMsg"></span></div>
+      <div class="toolbar sh-batch-bar need-admin">
+        <span class="muted">批量策略</span>
+        <button type="button" class="btn sm" id="shBatchRec" title="将近 7 天多个来源命中或疑似成功且 0 误报的观察规则一键切为拦截">推荐规则一键拦截</button>
+        <button type="button" class="btn sm" id="shBatchCrit" title="将所有严重级虚拟补丁一键切为拦截">严重级一键拦截</button>
+        <button type="button" class="btn sm" id="shBatchObs" title="将默认模式设为观察并清除全部单条覆写，一键回退纯观察模式">全部切回观察</button>
+      </div>
       <div class="table-wrap"><table class="table" id="shTable"></table></div><div class="pager" id="shPager"></div></div>
+    <div class="panel" id="ipsExportPanel" hidden><h3>Suricata IDS / IPS 与 OpenResty 规则导出 <small id="suriSummary"></small></h3>
+      <div class="nt-help">一键导出当前生效的封禁名单与虚拟补丁为标准 Suricata 规则（SID 9100000+ 段，兼容 Suricata IDS 旁路检测与 IPS 串联阻断），或直接下载 OpenResty 虚拟补丁包。</div>
+      <div class="toolbar">
+        <span>规则模式</span>
+        <span class="seg" id="suriMode"><button type="button" data-m="auto" class="active">按虚拟补丁配置</button><button type="button" data-m="ids">纯 IDS 告警 (alert)</button><button type="button" data-m="ips">全量 IPS 拦截 (drop)</button></span>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="suriRefresh">刷新预览</button>
+        <a class="btn primary" id="suriDl" href="/api/ips/suricata?mode=auto&download=1">下载 Suricata .rules</a>
+        <a class="btn" id="shBundleJson" href="/api/ips/shield-bundle?file=json&download=1">下载 netsa-shield.json</a>
+        <a class="btn" id="shBundleLua" href="/api/ips/shield-bundle?file=lua&download=1">下载 netsa_shield.lua</a>
+      </div>
+      <pre class="mono ips-preview" id="suriPreview">加载中…</pre>
+      <details class="dq-fmt"><summary>Suricata / OpenResty 自动同步部署命令（netsa guard）</summary>
+        <pre class="mono"># 1. Linux 主机防火墙（nftables）+ OpenResty 虚拟补丁联动
+netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -backend nft,shield -shield-dir /etc/nginx/netsa
+
+# 2. 网络探针 Suricata IDS / IPS 规则热同步（每 30 秒拉取最新封禁名单与规则）
+netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -backend suricata -suricata-file /etc/suricata/rules/netsa.rules</pre>
+      </details>
+    </div>
   </section>
 
   <section id="tab-setup" class="tab">
@@ -868,9 +904,10 @@ access_log /var/log/nginx/access.log netsa;</pre>
       <div class="hint" id="srcRoots"></div>
       <label class="field"><span class="flabel">名称</span><input id="srcName" maxlength="64" spellcheck="false" placeholder="留空使用文件名"></label>
       <label class="field"><span class="flabel">日志类型</span><select id="srcType">
-        <option value="auto">自动识别</option><option value="nginx">Web 访问 / 错误日志（nginx、Apache、IIS、OpenResty）</option>
-        <option value="firewall">防火墙 / IDS / WAF</option><option value="auth">主机认证（SSH、Windows 登录、VPN）</option>
-        <option value="dns">DNS 查询</option><option value="edr">进程日志（Sysmon、auditd、EDR）</option><option value="zeek">Zeek 流量日志</option></select></label>
+        <option value="auto">自动识别</option><option value="nginx">Web / 代理 / WAF（nginx、Apache、IIS、HAProxy、Envoy、Cloudflare、云 WAF）</option>
+        <option value="firewall">防火墙 / IDS / IPS（含 CEF、LEEF、Suricata、华为、FortiGate、Palo Alto）</option>
+        <option value="auth">认证与数据库登录（SSH、sudo、Windows、VPN、MySQL、PostgreSQL、Redis、MongoDB）</option>
+        <option value="dns">DNS 查询</option><option value="edr">主机 / 容器 / 集群安全（Sysmon、auditd、Wazuh、Kubernetes Audit、Falco）</option><option value="zeek">Zeek 流量日志</option></select></label>
       <label class="field"><span class="flabel">站点名</span><input id="srcHost" maxlength="253" spellcheck="false" placeholder="可选：日志中没有 $host 时填写，如 www.example.com"></label>
       <label class="field src-check"><input type="checkbox" id="srcFrom"> 从头读取已有内容（默认只读新写入的日志）</label>
       <details><summary>自定义日志格式（可选）</summary>

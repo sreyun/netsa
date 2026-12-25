@@ -1513,15 +1513,73 @@ setInterval(() => { if (!document.hidden && currentTab !== 'incidents') refreshI
 setTimeout(refreshIncBadge, 1500);
 // 只看超时：#tab=incidents&overdue=1（超时提醒消息中的链接）
 const _incLoader = loaders.incidents;
-// ---------------- 联动封禁 ----------------
+// ---------------- 联动封禁与 IDS/IPS 态势 ----------------
 const BLOCK_STATUS = { pending: '待审批', active: '生效中', rejected: '已驳回', released: '已解除', expired: '已到期', observed: '仅记录' };
-const AUTO_MODE = { off: '关闭', observe: '观察（只记录）', enforce: '执行' };
+const AUTO_MODE = { off: '关闭', observe: '观察（只记录）', enforce: '执行（IPS）' };
+let lastBlockSettings = {};
+
+async function loadIpsKpis() {
+  const box = $('#ipsKpis');
+  if (!box) return;
+  const s = await api('/api/ips/summary').catch(() => null);
+  if (!s) { box.innerHTML = ''; return; }
+  const modeLabel = s.mode === 'ips' ? 'IPS 主动拦截' : s.mode === 'ids' ? 'IDS 检测观察' : '未启用';
+  const modeColor = s.mode === 'ips' ? '#52c41a' : s.mode === 'ids' ? 'var(--hl)' : 'var(--muted)';
+  const modeSub = `自动处置：${AUTO_MODE[s.auto_mode] || s.auto_mode}${s.block_auto_1h ? ` · 近 1h 自动 ${num(s.block_auto_1h)}` : ''}`;
+  const cards = [
+    ['当前防护模式', modeLabel, modeSub, modeColor],
+    ['IPS 生效封禁', num(s.block_active), `待审批 ${num(s.block_pending)} · 观察记录 ${num(s.block_observed)}${s.block_leaking ? ` · 仍有访问 ${num(s.block_leaking)}` : ''}`, s.block_leaking ? LV_COLOR.high : s.block_active ? '#52c41a' : 'var(--muted)'],
+    ['封禁拦截命中', num(s.block_hits), s.block_leaked_hits ? `漏过到达业务 ${num(s.block_leaked_hits)} 次` : '生效封禁已拦下请求总数', s.block_leaked_hits ? LV_COLOR.high : 'var(--hl)'],
+    ['Web 虚拟补丁', `${num(s.shield_block)} / ${num(s.shield_total)}`, `拦截 ${num(s.shield_block)} · 观察 ${num(s.shield_observe)} · 停用 ${num(s.shield_off)}`, s.shield_block ? '#52c41a' : '#ffc53d'],
+    ['执行代理 / IDS 规则', `${num(s.agents_online)} / ${num(s.agents_total)}`, `在线代理 · 检测规则 ${num(s.ids_rules_total)} 条（命中 ${num(s.ids_rules_hit)}）`, s.agents_error ? LV_COLOR.high : s.agents_online ? '#52c41a' : 'var(--muted)'],
+  ];
+  box.innerHTML = cards.map(([l, v, sub, c]) => `<div class="kpi"><div class="label">${esc(l)}</div><div class="value" style="color:${c}">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join('');
+}
+
+// 供联动防护页、IP 详情抽屉、安全评估失陷研判共用的手动封禁对话框
+async function openManualBlockForm(prefillIP = '', prefillReason = '', onDone = null) {
+  if (!meta.block) {
+    ui.toast('请先在“联动防护 → IPS 联动封禁设置”中启用联动封禁', 'warn');
+    return;
+  }
+  const defHours = Math.round((lastBlockSettings.default_ttl || 0) / 3.6e12) || 24;
+  const maxHours = Math.round((lastBlockSettings.max_ttl || 0) / 3.6e12) || 720;
+  const canImmediate = isAdmin() && !!lastBlockSettings.allow_self_approve;
+  const fields = [
+    { name: 'ip', label: '封禁来源 IP（单个公网 IPv4 / IPv6）', value: prefillIP, required: true, mono: true, placeholder: '如 203.0.113.5' },
+    { name: 'ttl_hours', label: `封禁时长（小时，上限 ${maxHours} 小时）`, type: 'number', value: String(defHours), required: true },
+    { name: 'reason', label: '封禁原因', value: prefillReason, type: 'textarea', required: true, maxlength: 500, placeholder: '如：高频扫描/漏洞利用攻击源' },
+  ];
+  if (canImmediate) {
+    fields.push({ name: 'immediate', type: 'checkbox', value: true, label: '立即生效（管理员免审批，直接下发执行代理与 EDL 名单）' });
+  }
+  const f = await ui.form({
+    title: prefillIP ? `联动封禁 ${prefillIP}` : '手动封禁攻击来源 IP',
+    message: canImmediate
+      ? '内网地址、全局白名单与保护名单中的地址会被自动拒绝；生效后可通过执行代理与 /api/block/edl 同步下发。'
+      : '提交后需由另一位管理员审批生效（单人运维可在上方“封禁设置”开启“允许申请人批准自己的申请”以支持一步生效）。',
+    ok: canImmediate ? '确认封禁' : '提交申请',
+    danger: true,
+    fields,
+  });
+  if (!f) return;
+  try {
+    const it = await api('/api/block', 'POST', {
+      ip: f.ip.trim(), reason: f.reason.trim(), ttl_hours: parseFloat(f.ttl_hours) || defHours, immediate: !!f.immediate,
+    });
+    ui.toast(it.status === 'active' ? `已立即封禁 ${it.ip}，到期 ${fmtShort(it.expires)}` : `已提交封禁申请 #${it.id}（${it.ip}），等待管理员审批`);
+    if (onDone) await onDone(it);
+    if (currentTab === 'protect') loadBlockPanel().catch(console.error);
+  } catch (err) { ui.toast(err.message, 'err'); }
+}
+
 // 联动封禁设置：启用开关、保护名单与时长在页面上修改（管理员），立即生效
 function renderBlockSettings(r) {
   const p = $('#blkSetPanel');
   p.hidden = !canOperate();
   if (p.hidden) return;
   const st = r.settings || {};
+  lastBlockSettings = st;
   const f = $('#blkSetForm');
   f.enabled.checked = !!st.enabled;
   f.default_ttl_hours.value = Math.round((st.default_ttl || 0) / 3.6e12) || 24;
@@ -1544,11 +1602,12 @@ $('#blkSetForm')?.addEventListener('submit', async (e) => {
     loadBlockPanel().catch(console.error);
   } catch (err) { setMsg('#blkSetMsg', err.message); }
 });
+$('#blkAddBtn')?.addEventListener('click', () => openManualBlockForm());
 
 async function loadBlockPanel() {
   const panel = $('#blockPanel');
   if (!canOperate()) { panel.hidden = true; $('#blkSetPanel').hidden = true; loadGuardAgents().catch(() => {}); return; }
-  const r = await api('/api/block');
+  const [r] = await Promise.all([api('/api/block'), loadIpsKpis()]);
   meta.block = !!r.enabled;
   renderBlockSettings(r);
   panel.hidden = !meta.block;
@@ -1558,8 +1617,9 @@ async function loadBlockPanel() {
   loadGuardAgents().catch(console.error);
   const rows = (r.items || []).map((x) => {
     let acts = '';
-    if (isAdmin() && x.status === 'pending') acts = `<button class="btn sm" data-bk="approve" data-id="${x.id}">批准</button> <button class="btn sm" data-bk="reject" data-id="${x.id}">驳回</button>`;
+    if (isAdmin() && x.status === 'pending') acts = `<button class="btn sm primary" data-bk="approve" data-id="${x.id}">批准</button> <button class="btn sm" data-bk="reject" data-id="${x.id}">驳回</button>`;
     if (isAdmin() && x.status === 'active') acts = `<button class="btn sm" data-bk="release" data-id="${x.id}">解除</button>`;
+    if (isAdmin() && x.status === 'observed') acts = `<button class="btn sm primary" data-bk="promote" data-id="${x.id}" title="将该观察记录一键转为正式生效封禁">转为封禁</button>`;
     const ef = x.effect || {};
     const effect = x.status !== 'active' ? '<span class="muted">-</span>'
       : ef.leaked ? `<span class="lv-high" title="封禁生效后仍有 ${num(ef.leaked)} 次请求到达业务：检查执行代理是否在运行、防火墙是否拉取了名单">仍有访问 ${num(ef.leaked)}</span>${ef.blocked ? `<div class="muted">已拦截 ${num(ef.blocked)}</div>` : ''}`
@@ -1573,9 +1633,12 @@ $('#blockTable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-bk]');
   if (!b) return;
   const act = b.dataset.bk;
+  const ip = b.closest('tr')?.querySelector('.mono')?.textContent || '';
   let body = {};
-  if (act !== 'approve') {
-    const ip = b.closest('tr')?.querySelector('.mono')?.textContent || '';
+  if (act === 'promote') {
+    if (!(await ui.confirm(`将观察记录 ${ip} 转为正式生效封禁并下发到执行代理 / 防火墙名单？`, { title: `转为正式封禁 ${ip}`, ok: '立即封禁', danger: true }))) return;
+    body = { note: '由观察记录人工确认转为正式封禁' };
+  } else if (act !== 'approve') {
     const note = await ui.prompt('', '', { title: act === 'reject' ? `驳回封禁申请 ${ip}` : `解除封禁 ${ip}`, label: act === 'reject' ? '驳回原因' : '解除原因',
       multiline: true, required: true, ok: act === 'reject' ? '驳回' : '解除封禁', danger: act === 'release',
       help: act === 'release' ? '解除后该地址会从执行代理与防火墙的名单中移除' : '' });
@@ -1584,34 +1647,42 @@ $('#blockTable').addEventListener('click', async (e) => {
   }
   try {
     await api(`/api/block/${b.dataset.id}/${act}`, 'POST', body);
+    if (act === 'promote') ui.toast(`已将 ${ip} 转为正式封禁`);
   } catch (err) { ui.toast(err.message, 'err'); }
   loadBlockPanel().catch(console.error);
 });
 
-// 自动封禁的设置：管理员可修改模式、时长、每小时上限与触发条件，并一键解除全部自动封禁
+// 自动封禁的设置：管理员可修改模式、时长、每小时上限、高频阈值与触发条件，并一键解除全部自动封禁
 function renderAutoBlock(r) {
   const a = r.auto || {};
   const st = r.auto_stats || {};
   const trig = r.triggers || {};
+  const order = (r.trigger_order && r.trigger_order.length) ? r.trigger_order : Object.keys(trig);
   const on = new Set(a.triggers || []);
   const admin = isAdmin();
+  const freqWinMin = Math.round((a.freq_window || 300e9) / 60e9) || 5;
+  const freqThr = a.freq_threshold || 10;
   const stat = a.mode === 'off' ? '' : ` · 最近一小时自动封禁 ${num(st.last_hour)} 条${st.observed ? ` · 24 小时内仅记录 ${num(st.observed)} 个地址` : ''}${st.throttled ? ` · <span class="lv-medium">超过上限只记录 ${num(st.throttled)} 次</span>` : ''}`;
-  $('#blkAuto').innerHTML = `<div class="blk-auto-head"><b>自动封禁</b> <span class="chip ${a.mode === 'enforce' ? 'dq-on' : ''}">${esc(AUTO_MODE[a.mode] || a.mode)}</span><span class="muted">${stat}</span></div>
+  $('#blkAuto').innerHTML = `<div class="blk-auto-head"><b>IPS 自动封禁策略</b> <span class="chip ${a.mode === 'enforce' ? 'dq-on' : ''}">${esc(AUTO_MODE[a.mode] || a.mode)}</span><span class="muted">${stat}</span></div>
     ${admin ? `<div class="blk-auto-form">
       <span class="seg" id="blkMode">${['off', 'observe', 'enforce'].map((m) => `<button type="button" data-m="${m}" class="${a.mode === m ? 'active' : ''}">${esc(AUTO_MODE[m])}</button>`).join('')}</span>
       <label>时长 <input id="blkTTL" type="number" min="1" max="720" value="${Math.round((a.ttl || 0) / 3.6e12) || 24}"> 小时</label>
       <label>每小时上限 <input id="blkMax" type="number" min="1" max="1000" value="${a.max_per_hour || 30}"></label>
-      <span class="blk-trig">${Object.entries(trig).map(([k, v]) => `<label><input type="checkbox" value="${esc(k)}" ${on.has(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</span>
-      <button type="button" class="btn primary" id="blkSave">保存</button>
+      <span class="blk-freq" title="勾选“高频攻击 / 爆破 / 扫描”时生效：单个外部 IP 在滑动窗口内触发达到该次数的中高危告警即自动封禁">高频阈值 <input id="blkFreqWin" type="number" min="1" max="60" value="${freqWinMin}"> 分钟 ≥ <input id="blkFreqThr" type="number" min="3" max="500" value="${freqThr}"> 次</span>
+      <button type="button" class="btn primary" id="blkSave">保存策略</button>
       <button type="button" class="btn danger" id="blkReleaseAuto" title="误封或检测异常时使用：立即解除全部生效中的自动封禁">解除全部自动封禁</button>
-      <span class="form-msg" id="blkMsg"></span></div>` : ''}`;
+      <span class="form-msg" id="blkMsg"></span>
+      <div class="blk-trig">${order.filter((k) => trig[k]).map((k) => `<label><input type="checkbox" value="${esc(k)}" ${on.has(k) ? 'checked' : ''}> ${esc(trig[k])}</label>`).join('')}</div></div>` : ''}`;
   if (!admin) return;
   segInit('#blkMode', () => {});
   $('#blkSave').onclick = () => ntBusy($('#blkSave'), async () => {
-    const body = { mode: segVal('#blkMode', 'm'), ttl_hours: +$('#blkTTL').value, max_per_hour: +$('#blkMax').value,
-      triggers: $$('#blkAuto .blk-trig input').filter((c) => c.checked).map((c) => c.value) };
+    const body = {
+      mode: segVal('#blkMode', 'm'), ttl_hours: +$('#blkTTL').value, max_per_hour: +$('#blkMax').value,
+      freq_window_min: +$('#blkFreqWin').value, freq_threshold: +$('#blkFreqThr').value,
+      triggers: $$('#blkAuto .blk-trig input').filter((c) => c.checked).map((c) => c.value),
+    };
     if (!body.triggers.length) { setMsg('#blkMsg', '至少选择一个触发条件'); return; }
-    if (body.mode === 'enforce' && a.mode !== 'enforce' && !(await ui.confirm('切换为“执行”后，满足条件的攻击来源会被直接封禁，不再等待审批。建议先用“观察”模式运行一段时间确认没有误封。确定切换？'))) return;
+    if (body.mode === 'enforce' && a.mode !== 'enforce' && !(await ui.confirm('切换为“执行（IPS）”后，满足条件的攻击来源会被直接封禁，不再等待审批。建议先用“观察”模式运行一段时间确认没有误封。确定切换？'))) return;
     try { await api('/api/block/auto', 'PUT', body); setMsg('#blkMsg', '已保存', true); loadBlockPanel().catch(console.error); } catch (err) { setMsg('#blkMsg', err.message); }
   });
   $('#blkReleaseAuto').onclick = async () => {

@@ -16,10 +16,17 @@
 | `GET /api/exposure` | 对外发布服务清单（DNAT 映射）、兜底端口与已过滤的探测次数 |
 | `GET /api/incidents/{id}`、`POST /api/incidents/{id}`、`POST /api/incidents/bulk` | 事件详情 / 处置（`status`、`assignee`、`note`；批量时附 `ids`，运营分析员以上）、`GET /api/incidents/assignees` 可指派的负责人 |
 | `GET /api/incidents/{id}/evidence` | 一键取证包（zip）：事件详情、时间线、来源画像、资产攻击链路、归档告警、原始日志与 SHA-256 哈希清单（运营分析员以上，写入审计） |
-| `GET /api/block`、`POST /api/block` | 封禁记录、提交封禁申请（运营分析员以上） |
-| `POST /api/block/{id}/approve`、`reject`、`release` | 审批、驳回、解除封禁（管理员） |
+| `GET /api/block`、`POST /api/block` | 封禁记录、提交封禁申请（运营分析员以上；管理员开启自审时可传 `immediate: true` 一步生效） |
+| `POST /api/block/{id}/approve`、`reject`、`release`、`promote` | 审批、驳回、解除封禁，或将自动观察记录一键转为正式封禁（管理员） |
 | `GET /api/block/edl` | 生效中的封禁地址（纯文本，每行一个），供防火墙拉取 |
-| `PUT /api/block/auto` / `POST /api/block/release-auto` | 自动封禁设置：`mode`（off / observe / enforce）、`ttl_hours`、`max_per_hour`、`triggers`（管理员）/ 一键解除全部生效中的自动封禁（管理员）；`GET /api/block` 的响应中带 `auto`、`auto_stats`、`leaking`（仍有访问的封禁数），每条记录带 `auto`、`trigger` 与 `effect`（`blocked` 已拦截、`leaked` 仍有访问） |
+| `PUT /api/block/auto` / `POST /api/block/release-auto` | 自动封禁设置：`mode`（off / observe / enforce）、`ttl_hours`、`max_per_hour`、`freq_window_min`、`freq_threshold`、`triggers`（支持 8 项触发条件，管理员）/ 一键解除全部生效中的自动封禁（管理员）；`GET /api/block` 的响应中带 `auto`、`auto_stats`、`leaking`（仍有访问的封禁数），每条记录带 `auto`、`trigger` 与 `effect`（`blocked` 已拦截、`leaked` 仍有访问） |
+| `GET /api/ips/summary` | IDS / IPS 综合防护态势（当前模式 `ips`/`ids`/`off`、生效/待审/观察封禁数、拦截与漏过次数、虚拟补丁各状态数量、在线执行代理数、IDS 规则统计） |
+| `GET /api/ips/suricata?mode=auto\|ids\|ips&download=1` | 在线预览或下载 Suricata 规则文件（`auto` 混合、`ids` 全部 `alert`、`ips` 全部 `drop`；运营分析员以上） |
+| `GET /api/ips/shield-bundle?file=json\|lua&download=1` | 导出 OpenResty / nginx 虚拟补丁配置 `netsa-shield.json` 或 Lua 执行脚本 `netsa_shield.lua`（运营分析员以上） |
+| `POST /api/shield/batch` | 批量切换虚拟补丁模式（管理员）：支持预设 `preset`（`recommended` / `critical` / `observe_all`）或显式指定 `ids` + `mode` |
+| `POST /api/surface/findings/review` | 攻击面风险发现单条/批量/全部处置消减（`fixed` / `false_positive` / `accepted`）或恢复待处置（`status: ""`）（运营分析员以上） |
+| `POST /api/compromised/dispose` | 从安全评估直接处置疑似失陷资产，支持 `link_incident: true` 联动关闭关联事件（运营分析员以上） |
+| `POST /api/ingest/webhook?source=xxx&type=auto` | HTTP Webhook 日志推送接入：支持 JSON 对象、JSON 数组、NDJSON 或纯文本（单次上限 4 MB / 2000 条，运营分析员以上） |
 | `GET /api/guard/sync` | 执行代理拉取名单（只读令牌即可）：返回 `items`（地址与到期时间）、`version`、建议的拉取间隔；查询参数 `name`、`version`、`backends`、`applied`、`list`、`error` 为代理上报的状态 |
 | `GET /api/guard/agents` / `DELETE /api/guard/agents/{name}` | 执行代理列表与同步状态 / 删除登记（管理员） |
 | `POST /api/guard/events` | 执行代理上报网站目录的文件变化（运营分析员以上）：`name`、`events`（`path`、`change` created / modified、`size`、`sha256`、`markers`），转为主机事件进入检测 |

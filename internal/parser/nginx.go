@@ -218,21 +218,28 @@ func (NginxJSON) Parse(line string) (*model.Event, bool) {
 	// 也兼容 APISIX / Kong 日志插件（request.uri、response.status、client_ip、毫秒时间戳）、
 	// ModSecurity JSON 审计日志（v3 的 transaction.response.http_code，v2 的 request.request_line），
 	// 以及 OpenResty Lua WAF（unixhot/waf：attack_method、req_url，只记录拦截，没有状态码）
-	status := pick(kv, "status", "http.response.status_code", "response", "response_code", "status_code", "downstreamstatus", "http_code")
+	status := pick(kv, "status", "http.response.status_code", "response", "response_code", "status_code", "downstreamstatus", "http_code", "edgeresponsestatus", "upstream_status")
 	req := pick(kv, "request", "request_line")
 	if _, err := strconv.ParseFloat(req, 64); err == nil {
 		req = "" // 嵌套字段的末级同名键（如 Kong 的 latencies.request 耗时），不是请求行
 	}
-	uri := pick(kv, "request_uri", "url.original", "uri", "url.path", "path", "url", "requestpath", "req_url")
-	method := pick(kv, "request_method", "http.request.method", "method", "requestmethod")
-	wafAttack := kv["attack_method"]
+	uri := pick(kv, "request_uri", "url.original", "clientrequesturi", "uri", "url.path", "url_path", "request_path", "path", "url", "requestpath", "req_url")
+	method := pick(kv, "request_method", "http.request.method", "clientrequestmethod", "method", "requestmethod")
+	wafAttack := pick(kv, "attack_method", "attack_type", "waf_attack_type", "wafrulemessage")
+	wafAct := strings.ToLower(pick(kv, "waf_action", "securityaction", "wafaction", "firewallmatchesactions"))
+	if wafAttack == "" && wafAct != "" && wafAct != "allow" && wafAct != "pass" && wafAct != "log" {
+		wafAttack = pick(kv, "rule_name", "securityruleid", "wafruleid", "rule_id")
+		if wafAttack == "" {
+			wafAttack = "WAF 策略拦截（" + wafAct + "）"
+		}
+	}
 	if wafAttack != "" && status == "" {
 		status = "403"
 	}
 	if status == "" || (req == "" && uri == "" && method == "") {
 		return nil, false
 	}
-	ip := pick(kv, "remote_addr", "source.ip", "client.ip", "source.address", "client.address", "client_ip", "clientip", "remote_ip", "clienthost",
+	ip := pick(kv, "remote_addr", "source.ip", "client.ip", "source.address", "client.address", "client_ip", "clientip", "real_client_ip", "src_ip", "remote_ip", "clienthost",
 		"clientaddr", "ip", "client", "real_ip", "realip", "remote_address")
 	if h, _, err := net.SplitHostPort(ip); err == nil {
 		ip = h // Traefik ClientAddr 形如 1.2.3.4:5678
@@ -242,20 +249,20 @@ func (NginxJSON) Parse(line string) (*model.Event, bool) {
 	}
 	ev := &model.Event{
 		Time: ParseTime(pick(kv, "time_iso8601", "time_local", "@timestamp", "timestamp", "time", "msec", "ts", "startutc", "startlocal",
-			"start_time", "started_at", "time_stamp", "local_time", "unix_time")),
+			"start_time", "started_at", "time_stamp", "local_time", "unix_time", "edgestarttimestamp")),
 		Kind:    model.KindWeb,
 		Format:  "nginx_json",
 		SrcIP:   ip,
-		Host:    pick(kv, "host", "http_host", "url.domain", "server_name", "domain", "requesthost"),
-		Referer: dash(pick(kv, "http_referer", "http.request.referrer", "referer", "referrer", "request_referer")),
-		UA:      dash(pick(kv, "http_user_agent", "user_agent.original", "user_agent", "user-agent", "agent", "ua", "request_user-agent")),
+		Host:    pick(kv, "host", "http_host", "clientrequesthost", "url.domain", "server_name", "domain", "requesthost"),
+		Referer: dash(pick(kv, "http_referer", "http.request.referrer", "clientrequestreferer", "referer", "referrer", "request_referer")),
+		UA:      dash(pick(kv, "http_user_agent", "user_agent.original", "clientrequestuseragent", "user_agent", "user-agent", "agent", "ua", "request_user-agent")),
 		XFF:     dash(pick(kv, "http_x_forwarded_for", "x_forwarded_for", "x-forwarded-for", "xff", "request_x-forwarded-for")),
 		XRealIP: dash(pick(kv, "http_x_real_ip", "x_real_ip")),
 		User:    dash(pick(kv, "remote_user")),
 		DstIP:   pick(kv, "server_addr", "destination.ip"),
 	}
 	ev.Status, _ = strconv.Atoi(status)
-	ev.Bytes, _ = strconv.ParseInt(pick(kv, "body_bytes_sent", "http.response.body.bytes", "bytes_sent", "size", "bytes", "downstreamcontentsize"), 10, 64)
+	ev.Bytes, _ = strconv.ParseInt(pick(kv, "body_bytes_sent", "http.response.body.bytes", "edgeresponsebytes", "bytes_sent", "size", "bytes", "downstreamcontentsize"), 10, 64)
 	ev.ReqTime = reqTimeOf(kv, pick(kv, "request_time", "duration"))
 	ev.DstPort, _ = strconv.Atoi(pick(kv, "server_port"))
 	fillEnhanced(ev, kv)
@@ -283,11 +290,26 @@ func (NginxJSON) Parse(line string) (*model.Event, bool) {
 	if _, ok := m["transaction"]; ok {
 		modsecAudit(ev, m)
 	} else if wafAttack != "" {
-		ev.Format = "lua_waf"
-		ev.Threat = "Lua WAF 拦截（" + wafAttack + "）"
-		ev.ThreatCategory = strings.ReplaceAll(strings.ToLower(wafAttack), "_", " ") + " " + kv["rule_tag"]
-		ev.ThreatSeverity = "medium"
+		isCloudflare := kv["edgeresponsestatus"] != "" || kv["securityaction"] != "" || kv["wafaction"] != ""
+		if isCloudflare {
+			ev.Format = "cloudflare_waf"
+			ev.Threat = "Cloudflare WAF（" + wafAttack + "）"
+		} else if kv["attack_method"] != "" {
+			ev.Format = "lua_waf"
+			ev.Threat = "Lua WAF 拦截（" + wafAttack + "）"
+		} else {
+			ev.Format = "cloud_waf"
+			ev.Threat = "WAF 防护拦截（" + wafAttack + "）"
+		}
+		ev.ThreatCategory = strings.ReplaceAll(strings.ToLower(wafAttack), "_", " ") + " " + pick(kv, "rule_tag", "rule_name", "rule_id", "securityruleid")
+		ev.ThreatSeverity = pick(kv, "severity", "risk_level", "level")
+		if ev.ThreatSeverity == "" {
+			ev.ThreatSeverity = "high"
+		}
 		ev.Action = model.ActionDeny
+		if wafAct == "log" || wafAct == "observe" || wafAct == "simulate" || wafAct == "monitor" {
+			ev.Action = model.ActionLog
+		}
 	}
 	return ev, true
 }

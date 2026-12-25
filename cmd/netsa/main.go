@@ -72,7 +72,7 @@ import (
 
 // version 是构建版本号。默认值用于本地构建；镜像构建通过
 // -ldflags "-X main.version=<tag>" 注入，`netsa version` 与 /api/meta 都会显示注入后的值。
-var version = "1.22.6"
+var version = "1.23.0"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `netsa %s —— 网络安全态势感知与攻击面分析系统
@@ -497,37 +497,73 @@ func archiveDSN(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.Archive.DSN)
 }
 
-// onAlert 把告警推送到大屏实时流，并投递到归档（未启用时忽略）。
+// onAlert 把告警推送到大屏实时流，并投递到归档与 IPS 自动处置引擎（未启用时忽略）。
 func (a *app) onAlert(al *model.Alert) {
 	a.broker.Publish(al)
 	a.archive.Add(al)
 	a.forward.Send(al)
 	a.playbooks.OnAlert(al)
-	if trig, why := autoBlockTrigger(al); trig != "" {
-		a.block.AutoBlock(al.SrcIP, trig, why, al.IncidentID)
+	if cands := autoBlockTriggers(al); len(cands) > 0 {
+		if a.block.AutoBlockAny(al.SrcIP, cands, al.IncidentID) != nil {
+			return
+		}
+	}
+	// 高频攻击 IPS 滑动窗口判定（仅针对外部来源的中高危非主机进程告警；内网、白名单、保护名单由 block 拒绝）
+	if al != nil && al.Retracted == "" && al.SrcIP != "" && al.Kind != model.KindProcess && al.Severity >= model.SevMedium && al.RuleID != "c2-egress" && al.RuleID != "intel-dns" {
+		if cnt, hit := a.block.RecordAttack(al.SrcIP, al.Time); hit {
+			what := al.Name
+			if al.Target != "" {
+				what += "（" + al.Target + "）"
+			}
+			a.block.AutoBlock(al.SrcIP, block.TriggerHighFreq, fmt.Sprintf("窗口内累计 %d 次中高危攻击，最新：%s", cnt, what), al.IncidentID)
+		}
 	}
 }
 
-// autoBlockTrigger 判断告警是否满足自动封禁的触发条件（是否执行由 block.auto 的模式与触发条件决定）。
-// 只针对外部来源的高置信度攻击；内网、白名单、保护名单中的地址由 block 自己拒绝。
-func autoBlockTrigger(al *model.Alert) (trigger, reason string) {
-	// 主机进程类告警（Sysmon、auditd、文件监控）的来源地址是被保护的服务器自己，不能封禁
-	if al == nil || al.Retracted != "" || al.SrcIP == "" || al.Kind == model.KindProcess {
-		return "", ""
+// autoBlockTriggers 按优先级列出告警满足的自动封禁候选触发条件（是否执行由 block.auto 的模式与勾选条件决定）。
+// 只针对外部来源的攻击；内网、白名单、保护名单中的地址由 block 自己拒绝。
+func autoBlockTriggers(al *model.Alert) []block.TriggerMatch {
+	// 主机进程类告警（Sysmon、auditd、文件监控）与内网主机外连告警的来源地址是被保护主机本身，不能封禁
+	if al == nil || al.Retracted != "" || al.SrcIP == "" || al.Kind == model.KindProcess || al.RuleID == "c2-egress" || al.RuleID == "intel-dns" {
+		return nil
 	}
 	what := al.Name
 	if al.Target != "" {
 		what += "（" + al.Target + "）"
 	}
-	switch {
-	case al.Category == deception.Category:
-		return block.TriggerDecoy, what
-	case al.RuleID == "auth-brute-ok":
-		return block.TriggerBrute, what
-	case al.Proven && al.Result == model.ResultSuccess && al.Severity >= model.SevHigh:
-		return block.TriggerProven, what
-	case al.Learned > 0 && al.Severity >= model.SevHigh:
-		return block.TriggerConfirmed, what
+	var out []block.TriggerMatch
+	add := func(trig string) { out = append(out, block.TriggerMatch{Trigger: trig, Reason: what}) }
+	if al.Category == deception.Category {
+		add(block.TriggerDecoy)
+	}
+	if al.RuleID == "auth-brute-ok" {
+		add(block.TriggerBrute)
+	}
+	if al.Proven && al.Result == model.ResultSuccess && al.Severity >= model.SevHigh {
+		add(block.TriggerProven)
+	}
+	if al.Result == model.ResultSuccess && al.Severity >= model.SevHigh {
+		add(block.TriggerSuspected)
+	}
+	if (al.RuleID == "intel" || al.RuleID == "intel-tls" || al.RuleID == "intel-file" || al.Category == "威胁情报") && al.Severity >= model.SevHigh {
+		add(block.TriggerIntel)
+	}
+	if al.Severity >= model.SevCritical {
+		add(block.TriggerCritical)
+	}
+	if al.Learned > 0 && al.Severity >= model.SevHigh {
+		add(block.TriggerConfirmed)
+	}
+	return out
+}
+
+// autoBlockTrigger 返回告警命中的默认高置信自动封禁触发条件（兼容封装；完整扩展触发见 autoBlockTriggers）。
+func autoBlockTrigger(al *model.Alert) (trigger, reason string) {
+	for _, c := range autoBlockTriggers(al) {
+		switch c.Trigger {
+		case block.TriggerDecoy, block.TriggerBrute, block.TriggerProven, block.TriggerConfirmed:
+			return c.Trigger, c.Reason
+		}
 	}
 	return "", ""
 }

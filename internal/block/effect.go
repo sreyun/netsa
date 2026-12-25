@@ -116,3 +116,68 @@ func (m *Manager) ActiveItems() []ActiveItem {
 	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })
 	return out
 }
+
+// StatusOf 返回指定 IP 当前最优先的封禁状态记录（生效中 > 待审批 > 近 24 小时观察记录），无记录时返回 nil。
+func (m *Manager) StatusOf(ip string) *Item {
+	if m == nil || ip == "" {
+		return nil
+	}
+	now := m.nowFunc()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var best *Item
+	rank := func(it *Item) int {
+		switch it.Status {
+		case StatusActive:
+			if !now.After(it.Expires) {
+				return 3
+			}
+		case StatusPending:
+			return 2
+		case StatusObserved:
+			if now.Sub(it.Created) < observeDedup {
+				return 1
+			}
+		}
+		return 0
+	}
+	bestRank := 0
+	for _, it := range m.items {
+		if it.IP != ip {
+			continue
+		}
+		r := rank(it)
+		if r > bestRank || (r > 0 && r == bestRank && it.ID > best.ID) {
+			best, bestRank = it, r
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	cp := *best
+	if best.Effect != nil {
+		ef := *best.Effect
+		cp.Effect = &ef
+	}
+	return &cp
+}
+
+// EffectTotals 汇总全部记录的封禁拦截请求数、仍有访问请求数以及生效中的自动封禁数（供 IPS 态势与监控指标使用）。
+func (m *Manager) EffectTotals() (blockedHits, leakedHits int64, activeAuto int) {
+	if m == nil {
+		return 0, 0, 0
+	}
+	now := m.nowFunc()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, it := range m.items {
+		if it.Effect != nil {
+			blockedHits += it.Effect.Blocked
+			leakedHits += it.Effect.Leaked
+		}
+		if it.Status == StatusActive && !now.After(it.Expires) && it.Auto {
+			activeAuto++
+		}
+	}
+	return blockedHits, leakedHits, activeAuto
+}
