@@ -26,8 +26,9 @@ type alertReviewJournal struct {
 }
 
 type journalEntry struct {
-	Incident    *Incident           `json:"incident,omitempty"`
-	AlertReview *alertReviewJournal `json:"alert_review,omitempty"`
+	Incident     *Incident           `json:"incident,omitempty"`
+	AlertReview  *alertReviewJournal `json:"alert_review,omitempty"`
+	SuccessClear *SuccessClearRecord `json:"success_clear,omitempty"`
 }
 
 // OpenIncidentJournal 重放并打开处置记录预写日志（在 Load 之后调用）。path 为空表示不启用。
@@ -87,6 +88,38 @@ func (s *Store) replayJournalLocked(path string) (int, error) {
 					s.reviewAlertLocked(idx, e.AlertReview.Review, e.AlertReview.ReviewNote, e.AlertReview.ReviewBy, e.AlertReview.ReviewAt)
 					n++
 				}
+			}
+			continue
+		}
+		if e.SuccessClear != nil && e.SuccessClear.ID != 0 {
+			rec := *e.SuccessClear
+			pos := -1
+			for i := range s.successClears {
+				if s.successClears[i].ID == rec.ID {
+					pos = i
+					break
+				}
+			}
+			switch {
+			case pos < 0:
+				s.successClears = append(s.successClears, rec)
+				if rec.ID > s.nextClearID {
+					s.nextClearID = rec.ID
+				}
+				if !rec.Undone {
+					s.manualDismissed += rec.Residual
+					for m, c := range rec.Buckets {
+						s.addDismissedBucketLocked(m, c)
+					}
+				}
+				n++
+			case !s.successClears[pos].Undone && rec.Undone:
+				s.successClears[pos].Undone = true
+				s.manualDismissed = max(s.manualDismissed-s.successClears[pos].Residual, 0)
+				for m, c := range s.successClears[pos].Buckets {
+					s.addDismissedBucketLocked(m, -c)
+				}
+				n++
 			}
 			continue
 		}
@@ -157,6 +190,25 @@ func (s *Store) journalReviewsLocked(list ...alertReviewJournal) {
 	}
 	if err := s.journal.Sync(); err != nil {
 		log.Printf("[store] 告警核查日志落盘失败: %v", err)
+	}
+}
+
+// journalClearLocked 把手动核销或撤销核销记录追加到预写日志并落盘（调用方持写锁）。
+func (s *Store) journalClearLocked(rec *SuccessClearRecord) {
+	if s.journal == nil || rec == nil {
+		return
+	}
+	line, err := json.Marshal(journalEntry{SuccessClear: rec})
+	if err != nil || len(line) >= maxJournalLine {
+		log.Printf("[store] 核销记录 #%d 写入日志失败: %v", rec.ID, err)
+		return
+	}
+	if _, err := s.journal.Write(append(line, '\n')); err != nil {
+		log.Printf("[store] 写入核销日志失败: %v", err)
+		return
+	}
+	if err := s.journal.Sync(); err != nil {
+		log.Printf("[store] 核销日志落盘失败: %v", err)
 	}
 }
 

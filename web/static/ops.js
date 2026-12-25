@@ -175,6 +175,9 @@ $('#incBulk').addEventListener('click', async (e) => {
     await api('/api/incidents/bulk', 'POST', { ...body, ids });
     inc.sel.clear();
     alertSig = '';
+    if (['resolved', 'false_positive', 'ignored'].includes(body.status)) {
+      ui.toast(`已批量更新 ${ids.length} 个事件为「${STATUS[body.status]}」，大屏疑似攻击成功计数已同步消减`);
+    }
   } catch (err) { ui.toast(err.message, 'err'); }
   loadIncidents().catch(console.error);
 });
@@ -311,6 +314,9 @@ $('#incSave').addEventListener('click', () => {
       await api('/api/incidents/' + d.id, 'POST', body);
       closeModal('incModal');
       alertSig = '';
+      if (['resolved', 'false_positive', 'ignored'].includes(body.status) && d.success > 0) {
+        ui.toast(`事件 #${d.id} 已标记为「${STATUS[body.status]}」，已同步消减大屏疑似攻击成功计数`);
+      }
       if (currentTab === 'incidents') loadIncidents().catch(console.error);
       if (currentTab === 'alerts') loadAlerts().catch(console.error);
       refreshIncBadge();

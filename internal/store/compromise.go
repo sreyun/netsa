@@ -129,6 +129,34 @@ type Compromised struct {
 // 攻击成功即意味着可在服务器上执行代码或已植入后门的攻击类型，研判为高置信失陷。
 var highImpact = map[string]bool{"WebShell后门": true, "命令/代码执行": true, "表达式注入": true, "反序列化": true, CatC2: true}
 
+// findingResolvedLocked 判断攻击面中的疑似成功 / 失陷发现是否已通过事件处置闭环（调用方持读锁）。
+// 仅当关联的所有来源 IP（主机类为资产主机自身）均存在事件且最新事件全部已关闭时返回 true；
+// 一旦重新打开事件或同一来源再次发起攻击产生新活跃事件，自动恢复计入。
+func (s *Store) findingResolvedLocked(f *Finding, kind string) bool {
+	if kind == "host" {
+		if id, ok := s.incByKey[f.Asset]; ok {
+			if inc := s.incidents[id]; inc != nil && !inc.active() {
+				return true
+			}
+		}
+		return false
+	}
+	if len(f.IPs) == 0 {
+		return false
+	}
+	for _, ip := range f.IPs {
+		id, ok := s.incByKey[ip]
+		if !ok {
+			return false
+		}
+		inc := s.incidents[id]
+		if inc == nil || inc.active() {
+			return false
+		}
+	}
+	return true
+}
+
 // compromisedLocked 汇总疑似失陷资产（调用方持读锁）：攻击成功研判按资产合并，外连恶意地址按主机列出。
 func (s *Store) compromisedLocked() []*Compromised {
 	byAsset := map[string]*Compromised{}
@@ -146,6 +174,9 @@ func (s *Store) compromisedLocked() []*Compromised {
 			}
 			kind = "host"
 		default:
+			continue
+		}
+		if s.findingResolvedLocked(f, kind) {
 			continue
 		}
 		c := byAsset[kind+"|"+f.Asset]

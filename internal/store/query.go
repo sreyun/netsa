@@ -170,25 +170,19 @@ func (s *Store) Overview() *Overview {
 			prevWeighted += bucketWeight(b)
 		}
 	}
-	// 扣除已通过事件处置或疑似成功明细人工核查消减的数量：大屏展示待核查的剩余数，原始数与消减数另行返回
-	rawSuccess := o.Totals.Success
-	deductTotal, deductRecent := s.dismissedSuccessLocked(cut)
-	if deductTotal > rawSuccess {
-		deductTotal = rawSuccess
-	}
+	// 扣除已通过事件处置、疑似成功明细核查或手动核销消减的数量：大屏展示待核查剩余数，原始数与消减数另行返回
+	pendingSuccess, recentSuccess, deductTotal, rawSuccess := s.successStatsLocked()
 	if deductTotal > 0 {
 		o.SuccessRaw = rawSuccess
 		o.SuccessDismissed = deductTotal
-		o.Totals.Success = rawSuccess - deductTotal
-		if v := o.Results[model.ResultSuccess] - deductTotal; v > 0 {
-			o.Results[model.ResultSuccess] = v
+		o.Totals.Success = pendingSuccess
+		if pendingSuccess > 0 {
+			o.Results[model.ResultSuccess] = pendingSuccess
 		} else {
 			delete(o.Results, model.ResultSuccess)
 		}
 	}
-	if deductRecent > 0 {
-		o.RecentSuccess = max(o.RecentSuccess-deductRecent, 0)
-	}
+	o.RecentSuccess = recentSuccess
 	o.ThreatIndex, o.Prev.ThreatIndex = threatIndex(weighted), threatIndex(prevWeighted)
 	o.Compromised = len(s.compromisedLocked())
 	switch {
@@ -746,16 +740,19 @@ func matchTarget(alertTarget, t string) bool {
 // AlertSummary 说明告警列表与攻击命中计数之间的关系：同一 IP 同一规则在节流窗口内只记录前若干条告警，
 // 其余重复命中只累加计数，因此“告警条数”少于“攻击命中次数”。
 type AlertSummary struct {
-	Retained         map[string]int   `json:"retained"`       // 当前保留的告警（按等级）
-	RetainedTotal    int              `json:"retained_total"` // 当前保留的告警条数（受 max_alerts 限制）
-	Recorded         int64            `json:"recorded"`       // 累计生成的告警条数
-	Hits             map[string]int64 `json:"hits"`           // 攻击命中次数（按等级，含被节流的重复命中）
-	HitsTotal        int64            `json:"hits_total"`
-	PerRule          int              `json:"per_rule"` // 同一 IP 同一规则在窗口内最多记录的告警数
-	Window           string           `json:"window"`
-	MaxAlerts        int              `json:"max_alerts"`
-	SuccessPending   int64            `json:"success_pending,omitempty"`   // 待核查的疑似攻击成功次数
-	SuccessDismissed int64            `json:"success_dismissed,omitempty"` // 已消减 / 已处置的疑似攻击成功次数
+	Retained               map[string]int       `json:"retained"`       // 当前保留的告警（按等级）
+	RetainedTotal          int                  `json:"retained_total"` // 当前保留的告警条数（受 max_alerts 限制）
+	Recorded               int64                `json:"recorded"`       // 累计生成的告警条数
+	Hits                   map[string]int64     `json:"hits"`           // 攻击命中次数（按等级，含被节流的重复命中）
+	HitsTotal              int64                `json:"hits_total"`
+	PerRule                int                  `json:"per_rule"` // 同一 IP 同一规则在窗口内最多记录的告警数
+	Window                 string               `json:"window"`
+	MaxAlerts              int                  `json:"max_alerts"`
+	SuccessPending         int64                `json:"success_pending,omitempty"`          // 待核查的疑似攻击成功次数（与大屏一致）
+	RecentSuccess          int64                `json:"recent_success,omitempty"`           // 近 60 分钟待核查的疑似攻击成功次数（与大屏一致）
+	SuccessDismissed       int64                `json:"success_dismissed,omitempty"`        // 已消减 / 已处置的疑似攻击成功次数
+	RetainedSuccessPending int                  `json:"retained_success_pending,omitempty"` // 当前内存中保留的待核查疑似成功告警条数
+	SuccessClears          []SuccessClearRecord `json:"success_clears,omitempty"`           // 可撤销的手动核销记录
 }
 
 func (s *Store) AlertSummary() *AlertSummary {
@@ -764,23 +761,26 @@ func (s *Store) AlertSummary() *AlertSummary {
 	res := &AlertSummary{Retained: map[string]int{}, Hits: map[string]int64{}, Recorded: s.totals.Alerts, HitsTotal: s.totals.Attacks,
 		PerRule: s.perRule, Window: throttleWindow.String(), MaxAlerts: s.maxAlerts, RetainedTotal: len(s.alerts)}
 	for _, a := range s.alerts {
+		if a == nil {
+			continue
+		}
 		res.Retained[a.Severity.String()]++
+		if a.Result == model.ResultSuccess && !s.excluded[a.RuleID] && !s.alertHandledLocked(a) {
+			res.RetainedSuccessPending++
+		}
 	}
 	for sev, n := range s.sevCount {
 		res.Hits[model.Severity(sev).String()] = n
 	}
-	rawSuccess := s.totals.Success
-	for r := range s.excluded {
-		if t := s.tally[r]; t != nil {
-			rawSuccess = max(rawSuccess-t.Results[model.ResultSuccess], 0)
+	res.SuccessPending, res.RecentSuccess, res.SuccessDismissed, _ = s.successStatsLocked()
+	for i := len(s.successClears) - 1; i >= 0; i-- {
+		if !s.successClears[i].Undone {
+			rec := s.successClears[i]
+			rec.AlertIDs = nil
+			rec.Buckets = nil
+			res.SuccessClears = append(res.SuccessClears, rec)
 		}
 	}
-	deduct, _ := s.dismissedSuccessLocked(0)
-	if deduct > rawSuccess {
-		deduct = rawSuccess
-	}
-	res.SuccessDismissed = deduct
-	res.SuccessPending = rawSuccess - deduct
 	return res
 }
 
@@ -800,22 +800,7 @@ func (s *Store) Alerts(q AlertQuery) []*model.Alert {
 			idx = n - 1 - i
 		}
 		a := s.alerts[idx]
-		if a.ID <= q.SinceID ||
-			a.Severity < q.MinSeverity ||
-			(q.Category != "" && a.Category != q.Category) ||
-			(q.IP != "" && a.SrcIP != q.IP) ||
-			(q.Result != "" && a.Result != q.Result) ||
-			(q.Kind != "" && string(a.Kind) != q.Kind) ||
-			(q.Phase != "" && a.Phase != q.Phase) ||
-			(q.Technique != "" && !categoryInTechnique(a.Category, q.Technique)) ||
-			(q.Target != "" && !matchTarget(a.Target, q.Target)) ||
-			(q.Asset != "" && a.Asset != q.Asset) ||
-			(q.Incident != 0 && a.IncidentID != q.Incident) ||
-			(!q.From.IsZero() && a.Time.Before(q.From)) ||
-			(!q.To.IsZero() && !a.Time.Before(q.To)) {
-			continue
-		}
-		if search != "" && !strings.Contains(strings.ToLower(a.Name+" "+a.Target+" "+a.Evidence+" "+a.SrcIP+" "+a.Location), search) {
+		if !matchAlertQuery(a, q, search) {
 			continue
 		}
 		switch q.Handled {

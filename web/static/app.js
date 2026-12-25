@@ -1233,6 +1233,7 @@ async function loadAlerts() {
     category: $('#alCat').value, result: $('#alResult').value, handled: $('#alHandled').value, kind: $('#alKind').value, limit: 300,
   });
   const [list, sum] = await Promise.all([api('/api/alerts?' + q), api('/api/alerts/summary')]);
+  lastAlertSummary = sum;
   const rt = sum.retained || {}, hits = sum.hits || {};
   const succInfo = (sum.success_pending || sum.success_dismissed)
     ? ` 疑似成功待核查 <b>${num(sum.success_pending || 0)}</b> 次${sum.success_dismissed ? `（已消减 ${num(sum.success_dismissed)} 次）` : ''}。`
@@ -1240,6 +1241,7 @@ async function loadAlerts() {
   $('#alSummary').innerHTML = `当前保留告警 <b>${num(sum.retained_total)}</b> 条（严重 ${num(rt.critical || 0)} · 高危 ${num(rt.high || 0)} · 中危 ${num(rt.medium || 0)} · 低危 ${num(rt.low || 0)}），`
     + `攻击命中共 <b>${num(sum.hits_total)}</b> 次（严重 ${num(hits.critical || 0)} · 高危 ${num(hits.high || 0)} · 中危 ${num(hits.medium || 0)}）。${succInfo}`
     + `<span class="muted">同一 IP 同一规则 ${esc(fmtDur(sum.window))}内最多记录 ${sum.per_rule} 条告警，其余重复命中只累加计数；最多保留最近 ${num(sum.max_alerts)} 条。当前列表显示最近 300 条，每页 50 条。</span>`;
+  renderAlSuccBar(sum);
   // 清理不在当前列表中的勾选
   const liveIds = new Set(list.filter((a) => a.result === 'success').map((a) => a.id));
   for (const id of [...alSel]) if (!liveIds.has(id)) alSel.delete(id);
@@ -1250,6 +1252,127 @@ async function loadAlerts() {
   alertRows = list;
   renderAlertRows();
 }
+let lastAlertSummary = null;
+function currentAlertReviewFilter() {
+  const dp = drillParams('alerts');
+  const f = {};
+  const set = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== '') f[k] = String(v).trim(); };
+  set('q', $('#alSearch').value);
+  set('severity', $('#alSev').value);
+  set('category', $('#alCat').value);
+  set('kind', $('#alKind').value);
+  set('ip', dp.ip);
+  set('phase', dp.phase);
+  set('target', dp.target);
+  set('from', dp.from);
+  set('to', dp.to);
+  set('technique', dp.technique);
+  set('asset', dp.asset);
+  if (dp.incident) f.incident = +dp.incident;
+  return f;
+}
+function renderAlSuccBar(sum) {
+  const bar = $('#alSuccBar');
+  if (!bar) return;
+  const inSucc = $('#alResult').value === 'success';
+  if (!inSucc) { bar.hidden = true; return; }
+  const pend = sum?.success_pending || 0;
+  const recent = sum?.recent_success || 0;
+  const dis = sum?.success_dismissed || 0;
+  const retPend = sum?.retained_success_pending || 0;
+  const clears = sum?.success_clears || [];
+  const f = currentAlertReviewFilter();
+  const hasFilter = Object.keys(f).length > 0;
+  const residual = Math.max(0, pend - retPend);
+  const ops = canOperate();
+  const viewBtn = $('#alHandled').value === '1'
+    ? '<button type="button" class="btn" data-succ-act="pending">只看待核查</button>'
+    : `<button type="button" class="btn" data-succ-act="handled">查看已消减${dis ? `（${num(dis)}）` : ''}</button>`;
+  const clearBtn = ops && pend > 0
+    ? `<button type="button" class="btn primary" data-succ-act="clear-all">${hasFilter ? '按当前条件批量消减' : '全部消减（清零大屏）'}</button>`
+    : '';
+  const latestClear = clears[0];
+  const undoBtn = ops && latestClear
+    ? `<button type="button" class="btn" data-succ-act="undo" data-id="${latestClear.id}" title="${esc(`撤销 ${fmtTime(latestClear.time)} 由 ${latestClear.user} 执行的核销（核销残留 ${num(latestClear.residual)} 次、告警 ${num(latestClear.alerts)} 条）`)}">撤销上次核销</button>`
+    : '';
+  const extra = residual > 0
+    ? `<span class="muted">内存中保留待核查明细 ${num(retPend)} 条，其余 ${num(residual)} 次为节流合并或较早历史记录</span>`
+    : (pend === 0 && dis > 0 ? '<span class="nt-on">大屏「疑似成功攻击」已清零</span>' : '');
+  bar.innerHTML = `<div class="al-succ-info"><span>大屏「疑似成功攻击」待核查 <b class="${pend ? 'lv-critical' : 'nt-on'}">${num(pend)}</b> 次${recent ? `（近 1 小时 <b>${num(recent)}</b> 次）` : ''}</span>`
+    + `${dis ? `<span class="muted">· 已消减 <b>${num(dis)}</b> 次</span>` : ''}${extra}</div>`
+    + `<div class="al-succ-acts">${viewBtn}${undoBtn}${clearBtn}</div>`;
+  bar.hidden = false;
+}
+async function openAlertReviewAll() {
+  const sum = lastAlertSummary || {};
+  const pend = sum.success_pending || 0;
+  const f = currentAlertReviewFilter();
+  const hasFilter = Object.keys(f).length > 0;
+  const onlyTime = hasFilter && Object.keys(f).every((k) => k === 'from' || k === 'to');
+  const title = !hasFilter ? `全部消减大屏「疑似成功攻击」（待核查 ${num(pend)} 次）`
+    : onlyTime ? '批量消减当前时间段疑似成功' : '按当前筛选条件批量消减疑似成功';
+  const msg = !hasFilter
+    ? '将对所有待核查的疑似成功告警标记结论，并同步消减因规则节流合并或较早历史淘汰残留的计数，使大屏「疑似成功攻击」与「近 1 小时疑似成功」立即归零；可随时点击“撤销上次核销”恢复。'
+    : '将批量核查当前筛选条件下的所有待核查疑似成功告警并同步消减大屏计数。';
+  const form = await ui.form({
+    title,
+    message: msg,
+    ok: '确认消减',
+    fields: [
+      {
+        name: 'review', label: '核查结论', type: 'select', value: 'excluded',
+        options: [
+          ['excluded', '复核排除（如兜底页 / 参数被忽略，攻击未实际成功）'],
+          ['false_positive', '标记误报（正常业务请求触发规则）'],
+          ['resolved', '确认处置（已完成排查、封禁或漏洞修复）'],
+        ],
+      },
+      { name: 'note', label: '核查 / 处置说明', type: 'textarea', maxlength: 500, placeholder: '可选，如：已完成排查复核，确认无失陷风险' },
+      { name: 'link_incident', type: 'checkbox', value: true, label: '同时联动关闭关联的未关闭安全事件（同步消减疑似失陷资产）' },
+    ],
+  });
+  if (!form) return;
+  try {
+    const r = await api('/api/alerts/review', 'POST', {
+      all: true,
+      filter: hasFilter ? f : undefined,
+      review: form.review,
+      note: (form.note || '').trim(),
+      link_incident: !!form.link_incident,
+    });
+    const parts = [];
+    if (r.reviewed_count) parts.push(`核查明细 ${num(r.reviewed_count)} 条`);
+    if ((r.incidents || []).length) parts.push(`联动关闭事件 ${num(r.incidents.length)} 个`);
+    if (r.residual_cleared) parts.push(`核销节流/历史残留 ${num(r.residual_cleared)} 次`);
+    ui.toast(`${parts.length ? '已' + parts.join('，') + '，' : ''}大屏「疑似成功攻击」当前剩余 ${num(r.success_pending)} 次`);
+    alSel.clear();
+    alertSig = '';
+    loadAlerts().catch(console.error);
+    if (typeof refreshIncBadge === 'function') refreshIncBadge();
+  } catch (err) { ui.toast(err.message, 'err'); }
+}
+$('#alSuccBar')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-succ-act]');
+  if (!b) return;
+  const act = b.dataset.succAct;
+  if (act === 'handled' || act === 'pending') {
+    $('#alHandled').value = act === 'handled' ? '1' : '0';
+    alPg.page = 0;
+    alSel.clear();
+    alertSig = '';
+    loadAlerts().catch(console.error);
+  } else if (act === 'clear-all') {
+    openAlertReviewAll();
+  } else if (act === 'undo') {
+    if (!(await ui.confirm('确定撤销上次核销？被核销的历史计数与告警将恢复为待核查状态。', { ok: '确认撤销' }))) return;
+    try {
+      const r = await api('/api/alerts/review', 'POST', { undo_clear_id: +b.dataset.id });
+      ui.toast(`已撤销核销，大屏「疑似成功攻击」当前待核查 ${num(r.success_pending)} 次`);
+      alertSig = '';
+      loadAlerts().catch(console.error);
+    } catch (err) { ui.toast(err.message, 'err'); }
+  }
+});
 // 告警列表每页 50 条（一次渲染几百行会很长、也会卡顿），分页在前端完成
 const alPg = { page: 0 };
 function renderAlertRows() {
@@ -1316,15 +1439,15 @@ async function openAlertReview(alerts, onDone, presetReview = 'excluded') {
   ];
   if (activeIncs.length) {
     fields.push({
-      name: 'link_incident', type: 'checkbox', value: false,
+      name: 'link_incident', type: 'checkbox', value: true,
       label: activeIncs.length === 1
-        ? `同时联动关闭所属事件 #${activeIncs[0]}（同步消减该事件全部疑似成功计数）`
-        : `同时联动关闭关联的 ${activeIncs.length} 个未关闭事件（同步消减其全部疑似成功计数）`,
+        ? `同时联动关闭所属事件 #${activeIncs[0]}（同步消减该事件全部疑似成功计数与节流命中）`
+        : `同时联动关闭关联的 ${activeIncs.length} 个未关闭事件（同步消减其全部疑似成功计数与节流命中）`,
     });
   }
   const f = await ui.form({
     title: single ? `消减处置 · ${list[0].name}` : `批量消减 ${list.length} 条疑似成功告警`,
-    message: '确认后将同步消减大屏「疑似成功攻击」与「近 1 小时疑似成功」计数，可随时在“已消减 / 已处置”视图中恢复。',
+    message: '确认后将同步消减大屏「疑似成功攻击」与「近 1 小时疑似成功」计数，可随时在“查看已消减”中恢复。',
     ok: '确认消减',
     fields,
   });
@@ -1334,7 +1457,7 @@ async function openAlertReview(alerts, onDone, presetReview = 'excluded') {
       ids: list.map((a) => a.id), review: f.review, note: (f.note || '').trim(), link_incident: !!f.link_incident,
     });
     const incMsg = (r.incidents || []).length ? `，并联动关闭 ${r.incidents.length} 个事件` : '';
-    ui.toast(`已消减 ${list.length} 条疑似成功告警${incMsg}，大屏计数已同步更新`);
+    ui.toast(`已消减 ${list.length} 条疑似成功告警${incMsg}，大屏当前剩余 ${num(r.success_pending)} 次`);
     alSel.clear();
     alertSig = '';
     if (onDone) await onDone();
@@ -1345,8 +1468,8 @@ async function openAlertReview(alerts, onDone, presetReview = 'excluded') {
 async function restoreAlerts(ids, onDone) {
   if (!ids || !ids.length) return;
   try {
-    await api('/api/alerts/review', 'POST', { ids, review: '' });
-    ui.toast(`已恢复 ${ids.length} 条告警为待核查，大屏计数已同步更新`);
+    const r = await api('/api/alerts/review', 'POST', { ids, review: '' });
+    ui.toast(`已恢复 ${ids.length} 条告警为待核查，大屏当前待核查 ${num(r.success_pending)} 次`);
     alSel.clear();
     alertSig = '';
     if (onDone) await onDone();

@@ -113,14 +113,7 @@ func (s *Store) collectAssessLocked() *assessData {
 	d := &assessData{totals: s.totals, from: s.minTime, to: s.maxTime, comp: s.compromisedLocked(),
 		endpoints: len(s.surf.Endpoints), probedPorts: len(s.surf.Ports), exploitBlocked: s.surf.ExploitBlocked, exploitPassed: s.surf.ExploitPassed,
 		bruteHits: s.categories["暴力破解"]}
-	for r := range s.excluded {
-		if t := s.tally[r]; t != nil {
-			d.totals.Success = max(d.totals.Success-t.Results[model.ResultSuccess], 0)
-		}
-	}
-	if deduct, _ := s.dismissedSuccessLocked(0); deduct > 0 {
-		d.totals.Success = max(d.totals.Success-deduct, 0)
-	}
+	d.totals.Success, _, _, _ = s.successStatsLocked()
 	for _, f := range s.surf.Findings {
 		switch {
 		case f.Category == "敏感资源暴露" || f.Category == "服务暴露":

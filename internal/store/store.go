@@ -316,7 +316,11 @@ type Store struct {
 	nextID           uint64
 	buckets          map[int64]*Bucket
 	totals           Totals
-	dismissedSuccess int64 // 已淘汰的已关闭事件或已核查告警累计消减的疑似成功次数（见 review.go）
+	dismissedSuccess int64                // 已淘汰的已关闭事件或已核查告警累计消减的疑似成功次数（见 review.go）
+	manualDismissed  int64                // 通过「全部消减」手动核销的残留疑似成功次数（见 review.go）
+	dismissedBuckets map[int64]int64      // 按分钟记录的手动核销与已关闭来源节流消减次数（见 review.go）
+	successClears    []SuccessClearRecord // 最近手动核销记录（支持撤销）
+	nextClearID      uint64
 	categories       map[string]int64
 	rules            map[string]int64
 	ruleNames        map[string]string
@@ -997,6 +1001,11 @@ func (s *Store) Maintain() {
 				if m < incCut {
 					delete(inc.SuccessAt, m)
 				}
+			}
+		}
+		for m := range s.dismissedBuckets {
+			if m < incCut {
+				delete(s.dismissedBuckets, m)
 			}
 		}
 	}

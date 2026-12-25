@@ -322,14 +322,22 @@ func (i *Incident) addFeeds(feeds []string) {
 }
 
 // muteIncidentLocked 记录一次「命中但未生成告警」的重复命中（调用方持写锁）。
-// 只有仍在处置中的事件才累计，已关闭的事件不因节流命中而被改写。
+// 只有仍在处置中的事件才累计；已标记为误报或忽略的事件若在节流窗口内再次出现疑似成功命中，
+// 将其同步计入已消减计数，避免大屏凭空出现无法核查的“幽灵”疑似成功数字。
 func (s *Store) muteIncidentLocked(ip string, h incidentHit) {
 	id, ok := s.incByKey[ip]
 	if !ok {
 		return
 	}
 	inc := s.incidents[id]
-	if inc == nil || !inc.active() {
+	if inc == nil {
+		return
+	}
+	if !inc.active() {
+		if h.result == model.ResultSuccess && (inc.Status == IncFalsePositive || inc.Status == IncIgnored) {
+			s.dismissedSuccess++
+			s.addDismissedBucketLocked(h.at.Unix()/60, 1)
+		}
 		return
 	}
 	inc.Hits++

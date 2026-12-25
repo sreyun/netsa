@@ -10,6 +10,7 @@ import (
 	"netsa/internal/auth"
 	"netsa/internal/model"
 	"netsa/internal/store"
+	"netsa/internal/suppress"
 )
 
 func TestAlertReviewAndOverviewCacheInvalidation(t *testing.T) {
@@ -89,5 +90,66 @@ func TestAlertReviewAndOverviewCacheInvalidation(t *testing.T) {
 	}
 	if rec := do(h, http.MethodPost, "/api/alerts/review", `{"ids":[999999],"review":"excluded"}`, analyst); rec.Code != http.StatusNotFound {
 		t.Fatalf("不存在的告警应返回 404，实际 %d", rec.Code)
+	}
+}
+
+func TestAlertReviewAllUndoAndSuppressionLinkage(t *testing.T) {
+	s, _ := testServer(t, "admin", "secret")
+	s.Suppress, _ = suppress.Load("")
+	h := s.Handler()
+	admin := login(t, h, "admin", "secret")
+	analyst := newLocalUser(t, h, admin, "anna", auth.RoleAnalyst)
+	viewer := newLocalUser(t, h, admin, "vera", auth.RoleViewer)
+
+	now := time.Now().Truncate(time.Minute)
+	for i := 0; i < 3; i++ {
+		s.Store.Record(
+			&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113." + strconv.Itoa(20+i), Host: "www.example.com", Method: "GET", URI: "/search?q=1", Status: 200, Bytes: int64(3000 + i*151), Time: now},
+			[]model.Hit{{RuleID: "sqli-search", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+		)
+	}
+	s.Store.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.30", Host: "www.example.com", Method: "GET", URI: "/login", Status: 200, Bytes: 4999, Time: now},
+		[]model.Hit{{RuleID: "sqli-login", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "y"}},
+	)
+
+	getOverview := func() store.Overview {
+		rec := do(h, http.MethodGet, "/api/overview", "", viewer)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("overview: %d %s", rec.Code, rec.Body.String())
+		}
+		var o store.Overview
+		if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	if o := getOverview(); o.Totals.Success != 4 {
+		t.Fatalf("初始总览应为 4: %d", o.Totals.Success)
+	}
+
+	// 新增误报抑制规则：自动消减匹配的 3 条疑似成功并立即刷新缓存
+	if rec := do(h, http.MethodPost, "/api/suppressions", `{"rule_id":"sqli-search","target":"/search","reason":"搜索业务误报","days":30}`, analyst); rec.Code != http.StatusOK {
+		t.Fatalf("新增抑制失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if o := getOverview(); o.Totals.Success != 1 || o.SuccessDismissed != 3 {
+		t.Fatalf("误报抑制后应只剩 1: success=%d dismissed=%d", o.Totals.Success, o.SuccessDismissed)
+	}
+
+	// 一键全部消减：剩余 1 条与关联事件一并清零
+	rec := do(h, http.MethodPost, "/api/alerts/review", `{"all":true,"review":"resolved","note":"全部确认完毕","link_incident":true}`, analyst)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("全部消减失败: %d %s", rec.Code, rec.Body.String())
+	}
+	var res store.AlertReviewResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.SuccessPending != 0 || res.RecentSuccess != 0 {
+		t.Fatalf("全部消减返回值应为 0: %+v", res)
+	}
+	if o := getOverview(); o.Totals.Success != 0 || o.RecentSuccess != 0 {
+		t.Fatalf("全部消减后总览应为 0: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
 	}
 }

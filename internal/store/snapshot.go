@@ -35,6 +35,10 @@ type snapshotMeta struct {
 	Buckets          map[int64]*Bucket     `json:"buckets"`
 	Totals           Totals                `json:"totals"`
 	DismissedSuccess int64                 `json:"dismissed_success,omitempty"`
+	ManualDismissed  int64                 `json:"manual_dismissed,omitempty"`
+	DismissedBuckets map[int64]int64       `json:"dismissed_buckets,omitempty"`
+	SuccessClears    []SuccessClearRecord  `json:"success_clears,omitempty"`
+	NextClearID      uint64                `json:"next_clear_id,omitempty"`
 	Categories       map[string]int64      `json:"categories"`
 	Rules            map[string]int64      `json:"rules"`
 	RuleNames        map[string]string     `json:"rule_names"`
@@ -188,7 +192,9 @@ func (s *Store) writeSnapshot(f io.Writer, compress, delta bool, id string) erro
 
 	s.mu.RLock()
 	meta := snapshotMeta{
-		Version: snapshotVersion, SavedAt: time.Now(), NextID: s.nextID, Buckets: s.buckets, Totals: s.totals, DismissedSuccess: s.dismissedSuccess,
+		Version: snapshotVersion, SavedAt: time.Now(), NextID: s.nextID, Buckets: s.buckets, Totals: s.totals,
+		DismissedSuccess: s.dismissedSuccess, ManualDismissed: s.manualDismissed, DismissedBuckets: copyMap(s.dismissedBuckets),
+		SuccessClears: append([]SuccessClearRecord(nil), s.successClears...), NextClearID: s.nextClearID,
 		Categories: s.categories, Rules: s.rules, RuleNames: s.ruleNames, RuleMeta: s.ruleMeta, RuleTally: s.tally, SevCount: s.sevCount, Phases: s.phases,
 		Results: s.results, MinTime: s.minTime, MaxTime: s.maxTime, Scores: s.scores, NextInc: s.nextInc, Outbound: s.outboundList(),
 	}
@@ -662,6 +668,19 @@ func (s *Store) loadLocked(snap *snapshot) error {
 	}
 	s.totals = snap.Totals
 	s.dismissedSuccess = snap.DismissedSuccess
+	s.manualDismissed = snap.ManualDismissed
+	if snap.DismissedBuckets != nil {
+		s.dismissedBuckets = snap.DismissedBuckets
+	} else {
+		s.dismissedBuckets = map[int64]int64{}
+	}
+	s.successClears = snap.SuccessClears
+	s.nextClearID = snap.NextClearID
+	for _, rec := range s.successClears {
+		if rec.ID > s.nextClearID {
+			s.nextClearID = rec.ID
+		}
+	}
 	for _, m := range []struct {
 		dst *map[string]int64
 		src map[string]int64
@@ -786,17 +805,36 @@ func (s *Store) loadLocked(snap *snapshot) error {
 			s.incByKey[inc.Key] = id
 		}
 	}
-	// 旧快照中的事件没有记录按分钟的疑似成功分布：按保留的告警回填，升级后立即支持近 60 分钟计数消减
-	needSuccessAt := map[uint64]bool{}
+	// 旧快照中的事件没有记录按分钟的疑似成功分布：按保留的告警回填；若事件发生在近 60 分钟内且仍有因节流
+	// 或淘汰未覆盖的疑似成功次数，将差额补回 LastSeen 分钟桶，确保升级后关闭事件能准确消减近 60 分钟计数。
+	needSuccessAt := map[uint64]int{}
 	for id, inc := range s.incidents {
 		if inc.Success > 0 && len(inc.SuccessAt) == 0 {
-			needSuccessAt[id] = true
+			needSuccessAt[id] = 0
 		}
 	}
 	if len(needSuccessAt) > 0 {
 		for _, a := range s.alerts {
-			if a != nil && a.Result == model.ResultSuccess && needSuccessAt[a.IncidentID] {
-				s.incidents[a.IncidentID].addSuccessAt(a.Time)
+			if a != nil && a.Result == model.ResultSuccess {
+				if _, ok := needSuccessAt[a.IncidentID]; ok {
+					s.incidents[a.IncidentID].addSuccessAt(a.Time)
+					needSuccessAt[a.IncidentID]++
+				}
+			}
+		}
+		recentStart := s.maxTime.Add(-time.Hour)
+		for id, filled := range needSuccessAt {
+			inc := s.incidents[id]
+			if inc == nil || filled >= inc.Success || s.maxTime.IsZero() || inc.LastSeen.Before(recentStart) {
+				continue
+			}
+			rem := inc.Success - filled
+			if !inc.FirstSeen.Before(recentStart) || filled == 0 {
+				m := inc.LastSeen.Unix() / 60
+				if inc.SuccessAt == nil {
+					inc.SuccessAt = map[int64]int{}
+				}
+				inc.SuccessAt[m] += rem
 			}
 		}
 	}

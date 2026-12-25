@@ -149,13 +149,186 @@ func TestSuccessDismissalByIncidentLinkage(t *testing.T) {
 	if err != nil || len(res.Incidents) != 1 || res.Incidents[0].Status != IncIgnored {
 		t.Fatalf("联动关闭失败: %v %+v", err, res)
 	}
-	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 || o.SuccessDismissed != 4 {
-		t.Fatalf("联动关闭后应清零: success=%d recent=%d dismissed=%d", o.Totals.Success, o.RecentSuccess, o.SuccessDismissed)
+	// 联动关闭后：大屏疑似成功与疑似失陷资产同步清零
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 || o.SuccessDismissed != 4 || o.Compromised != 0 {
+		t.Fatalf("联动关闭后应清零: success=%d recent=%d dismissed=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.SuccessDismissed, o.Compromised)
 	}
 	for _, f := range s.Surface().Findings {
 		if f.Category == "攻击成功研判" {
 			t.Fatalf("联动忽略后无证据的疑似成功发现应撤销: %+v", f)
 		}
+	}
+}
+
+// 活跃事件下所有可见疑似成功告警全部核查完毕（即使未关闭事件），该事件的节流合并命中一并消减；
+// 一旦恢复某条告警或该来源再次出现新疑似成功告警，大屏计数立刻恢复。
+func TestThrottledHitsClearedWhenAllVisibleAlertsReviewed(t *testing.T) {
+	s := New(1000, 1000, 2, 24*time.Hour) // perRule = 2
+	now := time.Now().Truncate(time.Minute)
+	var alerts []*model.Alert
+	for i := 0; i < 6; i++ {
+		r := s.Record(
+			&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.90", Host: "app.example.com", Method: "GET", URI: "/q?id=" + itoa(i), Status: 200, Bytes: int64(2500 + i*199), Time: now.Add(time.Duration(i) * time.Second)},
+			[]model.Hit{{RuleID: "sqli-9", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+		)
+		alerts = append(alerts, r.Alerts...)
+	}
+	if len(alerts) != 2 {
+		t.Fatalf("应生成 2 条告警，实际 %d", len(alerts))
+	}
+	if o := s.Overview(); o.Totals.Success != 6 || o.RecentSuccess != 6 {
+		t.Fatalf("初始计数应为 6: %+v", o)
+	}
+
+	// 只核查 1 条且不关闭事件：仅消减 1 次
+	if _, err := s.ReviewAlerts([]uint64{alerts[0].ID}, "alice", AlertReviewUpdate{Review: ReviewExcluded, LinkIncident: false}); err != nil {
+		t.Fatal(err)
+	}
+	if o := s.Overview(); o.Totals.Success != 5 || o.RecentSuccess != 5 {
+		t.Fatalf("核查 1 条后应剩 5: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+
+	// 把第 2 条也核查（仍不关闭事件）：全部可见疑似成功告警已核查完毕，6 次（含 4 次节流）全部消减
+	if _, err := s.ReviewAlerts([]uint64{alerts[1].ID}, "alice", AlertReviewUpdate{Review: ReviewExcluded, LinkIncident: false}); err != nil {
+		t.Fatal(err)
+	}
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 || o.SuccessDismissed != 6 {
+		t.Fatalf("全部可见告警核查后节流命中应同步消减: success=%d recent=%d dismissed=%d", o.Totals.Success, o.RecentSuccess, o.SuccessDismissed)
+	}
+
+	// 恢复第 2 条告警：计数立即恢复为 5
+	if _, err := s.ReviewAlerts([]uint64{alerts[1].ID}, "alice", AlertReviewUpdate{Review: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if o := s.Overview(); o.Totals.Success != 5 || o.RecentSuccess != 5 {
+		t.Fatalf("恢复一条后应为 5: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+}
+
+// 已标误报或忽略的事件在节流窗口内再次出现疑似成功命中时，不产生无法消减的“幽灵数字”。
+func TestMutedSuccessOnClosedFalsePositiveDoesNotLeak(t *testing.T) {
+	s := New(1000, 1000, 1, 24*time.Hour) // perRule = 1
+	now := time.Now().Truncate(time.Minute)
+	r := s.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.91", Host: "app.example.com", Method: "GET", URI: "/fp", Status: 200, Bytes: 3100, Time: now},
+		[]model.Hit{{RuleID: "r-fp", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+	)
+	incID := r.Alerts[0].IncidentID
+	if _, err := s.UpdateIncidents([]uint64{incID}, "alice", IncidentUpdate{Status: IncFalsePositive, Note: "业务误报"}); err != nil {
+		t.Fatal(err)
+	}
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 {
+		t.Fatalf("标误报后应清零: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+	// 10 分钟节流窗口内同一来源再次命中同一规则（不生成告警）
+	for i := 1; i <= 5; i++ {
+		s.Record(
+			&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.91", Host: "app.example.com", Method: "GET", URI: "/fp", Status: 200, Bytes: 3100 + int64(i*101), Time: now.Add(time.Duration(i) * time.Second)},
+			[]model.Hit{{RuleID: "r-fp", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "x"}},
+		)
+	}
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 {
+		t.Fatalf("已标误报来源的节流命中不应回流大屏: success=%d recent=%d", o.Totals.Success, o.RecentSuccess)
+	}
+}
+
+// 全部消减（含历史/节流残留核销）、崩溃恢复（WAL + 快照）与一键撤销恢复。
+func TestReviewAllSuccessResidualAndUndo(t *testing.T) {
+	dir := t.TempDir()
+	snapPath := filepath.Join(dir, "state.json.gz")
+	jPath := filepath.Join(dir, "incidents.jsonl")
+
+	s := New(1000, 100, 5, 24*time.Hour)
+	if _, err := s.OpenIncidentJournal(jPath); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Minute)
+	// 正常记录 2 条疑似成功告警，并模拟历史快照中残留的 10 次无对应告警的历史疑似成功 + 3 次近 1 小时无源节流命中
+	s.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.92", Host: "app.example.com", Method: "GET", URI: "/a", Status: 200, Bytes: 4100, Time: now.Add(-2 * time.Hour)},
+		[]model.Hit{{RuleID: "r1", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Proven: true, Evidence: "x"}},
+	)
+	s.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "203.0.113.93", Host: "app.example.com", Method: "GET", URI: "/b", Status: 200, Bytes: 4300, Time: now},
+		[]model.Hit{{RuleID: "r1", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "y"}},
+	)
+	s.mu.Lock()
+	s.totals.Success += 13
+	if b := s.buckets[now.Unix()/60]; b != nil {
+		b.Success += 3
+	}
+	s.mu.Unlock()
+	if err := s.Save(snapPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if o := s.Overview(); o.Totals.Success != 15 || o.RecentSuccess != 4 || o.Compromised == 0 {
+		t.Fatalf("核销前总览不符: success=%d recent=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.Compromised)
+	}
+
+	// 一键全部消减（联动关闭事件 + 核销残留）
+	res, err := s.ReviewAllSuccess(AlertQuery{}, "alice", AlertReviewUpdate{Review: ReviewResolved, Note: "全部复核完毕", LinkIncident: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ReviewedCount != 2 || res.ResidualCleared != 13 || res.ClearID == 0 || res.SuccessPending != 0 || res.RecentSuccess != 0 {
+		t.Fatalf("全部消减结果不符: %+v", res)
+	}
+	if o := s.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 || o.Compromised != 0 {
+		t.Fatalf("全部消减后大屏应全部清零: success=%d recent=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.Compromised)
+	}
+	s.CloseJournal()
+
+	// 模拟崩溃重启（从旧快照 + WAL 恢复）：应仍为清零状态，且可撤销核销
+	s2 := New(1000, 100, 5, 24*time.Hour)
+	if err := s2.Load(snapPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s2.OpenIncidentJournal(jPath); err != nil {
+		t.Fatal(err)
+	}
+	defer s2.CloseJournal()
+	if o := s2.Overview(); o.Totals.Success != 0 || o.RecentSuccess != 0 || o.Compromised != 0 {
+		t.Fatalf("WAL 恢复后应保持清零: success=%d recent=%d comp=%d", o.Totals.Success, o.RecentSuccess, o.Compromised)
+	}
+
+	// 撤销上次核销：残留的 13 次与近期 3 次应恢复
+	undoRes, err := s2.UndoSuccessClear(res.ClearID, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if undoRes.SuccessPending != 13 || undoRes.RecentSuccess != 3 {
+		t.Fatalf("撤销核销后残留计数应恢复: %+v", undoRes)
+	}
+	// 重复撤销应报 ErrNoClearRecord
+	if _, err := s2.UndoSuccessClear(res.ClearID, "alice"); err != ErrNoClearRecord {
+		t.Fatalf("重复撤销应返回 ErrNoClearRecord: %v", err)
+	}
+}
+
+// 误报抑制规则自动联动消减内存中所有匹配的疑似成功告警。
+func TestApplySuppressionToSuccess(t *testing.T) {
+	s := newTestStore()
+	now := time.Now().Truncate(time.Minute)
+	for i := 0; i < 3; i++ {
+		s.Record(
+			&model.Event{Kind: model.KindWeb, SrcIP: "198.51.100." + itoa(50+i), Host: "app.example.com", Method: "GET", URI: "/api/search?q=select", Status: 200, Bytes: int64(2000 + i*177), Time: now},
+			[]model.Hit{{RuleID: "sqli-kw", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "select"}},
+		)
+	}
+	s.Record(
+		&model.Event{Kind: model.KindWeb, SrcIP: "198.51.100.60", Host: "app.example.com", Method: "GET", URI: "/admin?id=1", Status: 200, Bytes: 2999, Time: now},
+		[]model.Hit{{RuleID: "sqli-kw", Name: "SQL注入", Category: "SQL注入", Severity: model.SevHigh, Phase: model.PhaseExploit, Result: model.ResultSuccess, Evidence: "union"}},
+	)
+	if o := s.Overview(); o.Totals.Success != 4 {
+		t.Fatalf("初始应为 4: %d", o.Totals.Success)
+	}
+	n := s.ApplySuppressionToSuccess("sqli-kw", "", "", "/api/search", "搜索框误报", "alice")
+	if n != 3 {
+		t.Fatalf("应匹配并消减 3 条，实际 %d", n)
+	}
+	if o := s.Overview(); o.Totals.Success != 1 || o.SuccessDismissed != 3 {
+		t.Fatalf("抑制联动后应只剩 1 条: success=%d dismissed=%d", o.Totals.Success, o.SuccessDismissed)
 	}
 }
 

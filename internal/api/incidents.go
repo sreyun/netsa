@@ -106,27 +106,106 @@ func (s *Server) incidentUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"incidents": list})
 }
 
-type alertReviewForm struct {
-	IDs          []uint64 `json:"ids"`
-	Review       string   `json:"review"`
-	Note         string   `json:"note"`
-	LinkIncident bool     `json:"link_incident"`
+type alertReviewFilter struct {
+	Severity  string `json:"severity"`
+	Category  string `json:"category"`
+	IP        string `json:"ip"`
+	Kind      string `json:"kind"`
+	Search    string `json:"q"`
+	Phase     string `json:"phase"`
+	Target    string `json:"target"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Technique string `json:"technique"`
+	Asset     string `json:"asset"`
+	Incident  uint64 `json:"incident"`
 }
 
-// alertReview 核查 / 消减一条或多条疑似成功告警（POST /api/alerts/review，最多 500 条）。
-// review 为 excluded（复核排除）/ false_positive（误报）/ resolved（已处置），为空表示撤销消减、恢复待核查。
+type alertReviewForm struct {
+	IDs          []uint64           `json:"ids"`
+	All          bool               `json:"all"`
+	Filter       *alertReviewFilter `json:"filter"`
+	UndoClearID  uint64             `json:"undo_clear_id"`
+	Review       string             `json:"review"`
+	Note         string             `json:"note"`
+	LinkIncident bool               `json:"link_incident"`
+}
+
+// alertReview 核查 / 消减疑似成功告警（POST /api/alerts/review）：
+//   - 指定 ids：单条或批量（最多 500 条）核查或恢复（review 为空表示恢复待核查）；
+//   - all=true：按可选 filter 批量消减所有匹配的待核查疑似成功，全局或时间窗模式下同步核销节流与历史残留计数；
+//   - undo_clear_id>0：撤销指定的一次历史核销记录。
 func (s *Server) alertReview(w http.ResponseWriter, r *http.Request) {
 	var f alertReviewForm
 	if !decodeForm(w, r, &f) {
 		return
 	}
-	if len(f.IDs) == 0 || len(f.IDs) > 500 {
-		writeError(w, http.StatusBadRequest, "请选择 1 ~ 500 条疑似成功告警")
-		return
-	}
 	user := "anonymous"
 	if sess := sessionOf(r); sess != nil {
 		user = sess.User
+	}
+	if f.UndoClearID > 0 {
+		res, err := s.Store.UndoSuccessClear(f.UndoClearID, user)
+		s.audit(r, "撤销疑似成功核销", "核销记录 #"+strconv.FormatUint(f.UndoClearID, 10), err)
+		if err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, store.ErrNoClearRecord) {
+				code = http.StatusNotFound
+			}
+			writeError(w, code, err.Error())
+			return
+		}
+		s.cache.clear()
+		writeJSON(w, res)
+		return
+	}
+	if f.All {
+		var q store.AlertQuery
+		if f.Filter != nil {
+			q = store.AlertQuery{
+				MinSeverity: model.ParseSeverity(f.Filter.Severity),
+				Category:    f.Filter.Category,
+				IP:          canonIP(f.Filter.IP),
+				Kind:        f.Filter.Kind,
+				Search:      f.Filter.Search,
+				Phase:       f.Filter.Phase,
+				Target:      f.Filter.Target,
+				From:        qtime(f.Filter.From),
+				To:          qtime(f.Filter.To),
+				Technique:   f.Filter.Technique,
+				Asset:       f.Filter.Asset,
+				Incident:    f.Filter.Incident,
+			}
+		}
+		res, err := s.Store.ReviewAllSuccess(q, user, store.AlertReviewUpdate{
+			Review: f.Review, Note: f.Note, LinkIncident: f.LinkIncident,
+		})
+		detail := "全部待核查疑似成功 → " + store.AlertReviewLabel[f.Review]
+		if f.LinkIncident {
+			detail += "（联动关闭事件）"
+		}
+		if res != nil {
+			detail += "（核查告警 " + strconv.Itoa(res.ReviewedCount) + " 条"
+			if res.ResidualCleared > 0 {
+				detail += "，核销残留 " + strconv.FormatInt(res.ResidualCleared, 10) + " 次"
+			}
+			detail += "）"
+		}
+		s.audit(r, "批量消减疑似成功", detail, err)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(res.Incidents) > 0 {
+			s.learnFeedback(res.Incidents, user)
+		}
+		s.cache.clear()
+		writeJSON(w, res)
+		return
+	}
+	if len(f.IDs) == 0 || len(f.IDs) > 500 {
+		writeError(w, http.StatusBadRequest, "请选择 1 ~ 500 条疑似成功告警")
+		return
 	}
 	res, err := s.Store.ReviewAlerts(f.IDs, user, store.AlertReviewUpdate{
 		Review: f.Review, Note: f.Note, LinkIncident: f.LinkIncident,
@@ -257,6 +336,8 @@ func (s *Server) suppressionCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.Store.ApplySuppressionToSuccess(rule.RuleID, rule.Category, rule.IP, rule.Target, rule.Reason, user)
+	s.cache.clear()
 	writeJSON(w, rule)
 }
 

@@ -341,6 +341,9 @@ table { border-collapse: collapse; width: 100%; }
 .chip.warn { background: rgba(255,122,69,.13); border-color: rgba(255,122,69,.26); color: var(--high-text); }
 .chip.ok { background: rgba(82,196,26,.14); border-color: rgba(82,196,26,.3); color: var(--good-text); }
 tr.al-handled { opacity: .72; }
+.al-succ-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; padding: 10px 14px; border-radius: 6px; border: 1px solid rgba(54,207,201,.28); background: rgba(16,32,62,.72); font-size: 13px; }
+.al-succ-bar .al-succ-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.al-succ-bar .al-succ-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .chips { line-height: 2; }
 /* 同源关联依据：理由较长时允许换行 */
 td.reasons { min-width: 240px; line-height: 1.9; }
