@@ -91,6 +91,7 @@ type Server struct {
 	Assets    *assets.Manager    // 资产与漏洞
 	Exposure  *exposure.Manager  // 对外发布服务清单（DNAT 映射），为 nil 表示未启用
 	SourcesUI *srcui.Store       // 页面添加的数据源，为 nil 表示不可用（离线分析、温备机）
+	QueuesUI  *srcui.QueueStore  // 页面添加的 Kafka / Redis / 云日志队列消费通道，为 nil 表示不可用
 	Learn     *learn.Learner     // 自学习（研判反馈、平台行为基线、合规自检），可为空
 	AI        *ai.Client         // 可选的外部大模型（研判参考），未启用时为 nil
 	Trail     *audit.Trail       // 防篡改审计链
@@ -188,6 +189,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sources/ui", s.sourceUICreate)
 	mux.HandleFunc("DELETE /api/sources/ui/{name}", s.sourceUIDelete)
 	mux.HandleFunc("POST /api/sources/preview", s.sourcePreview)
+	mux.HandleFunc("GET /api/queues", s.queuesList)
+	mux.HandleFunc("POST /api/queues/kafka", s.queueKafkaCreate)
+	mux.HandleFunc("POST /api/queues/redis", s.queueRedisCreate)
+	mux.HandleFunc("DELETE /api/queues/{kind}/{name}", s.queueDelete)
+	mux.HandleFunc("POST /api/queues/test", s.queueTest)
 	mux.HandleFunc("GET /api/setup", s.setupCheck)
 	mux.HandleFunc("GET /api/rules", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.Engine.Rules()) })
 	mux.HandleFunc("GET /api/rules/stats", func(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +318,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/deception/{id}", s.deceptionDelete)
 	mux.HandleFunc("GET /api/aiuse", s.aiuseReport)
 	mux.HandleFunc("GET /api/aiuse/export", s.aiuseExport)
+	mux.HandleFunc("GET /api/aiuse/sessions", s.aiuseSessions)
+	mux.HandleFunc("GET /api/aiuse/sessions/export", s.aiuseSessionsExport)
 	mux.HandleFunc("GET /api/aiuse/services", s.aiuseCatalog)
 	mux.HandleFunc("POST /api/aiuse/services", s.aiuseServiceCreate)
 	mux.HandleFunc("PUT /api/aiuse/services/{id}", s.aiuseServicePolicy)

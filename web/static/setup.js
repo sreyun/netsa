@@ -30,6 +30,9 @@ function setupBadge(n) {
   if (!b) return;
   b.hidden = !n || !isAdmin();
   b.textContent = n;
+  if (typeof renderNav === 'function' && (currentTab === 'system' || currentTab === 'notify' || currentTab === 'setup')) {
+    renderNav(currentTab);
+  }
 }
 $('#setupBody').addEventListener('click', (e) => {
   const b = e.target.closest('[data-setup-tab]');
@@ -53,7 +56,149 @@ async function loadSourcesUI() {
     <td>${isAdmin() ? `<button type="button" class="btn danger" data-src-del="${esc(s.name)}">删除</button>` : ''}</td></tr>`).join('')}</tbody>`;
 }
 const _loadSources = loaders.sources;
-loaders.sources = () => { _loadSources(); loadSourcesUI().catch(console.error); };
+loaders.sources = () => { _loadSources(); loadSourcesUI().catch(console.error); loadQueuesUI().catch(console.error); };
+
+// ---------------- 高吞吐日志队列与云日志平台（Kafka / Redis / 阿里 SLS / 腾讯 CLS / 华为 LTS） ----------------
+async function loadQueuesUI() {
+  const panel = $('#queuePanel');
+  if (!panel) return;
+  let r;
+  try { r = await api('/api/queues'); } catch (_) { return; }
+  const editable = !!r.editable && isAdmin();
+  if ($('#qAddKafka')) $('#qAddKafka').hidden = !editable;
+  if ($('#qAddRedis')) $('#qAddRedis').hidden = !editable;
+  const kafka = r.kafka || [], redis = r.redis || [];
+  $('#queueSummary').textContent = `已配置 ${num(kafka.length)} 条 Kafka/云日志通道 · ${num(redis.length)} 条 Redis 队列（支持阿里云 SLS、腾讯云 CLS、华为云 LTS 与 Webhook）`;
+  const rows = [];
+  for (const k of kafka) {
+    const target = (k.brokers && k.brokers.length) ? k.brokers.join(', ') : [k.project, k.endpoint].filter(Boolean).join(' @ ');
+    rows.push(`<tr>
+      <td><b>${esc(k.name)}</b><div class="muted">${esc(k.provider_label || 'Kafka')}</div></td>
+      <td><span class="chip">Kafka</span>${k.tls ? ' <span class="chip">TLS</span>' : ''}${k.has_secret ? ' <span class="chip">已配密钥</span>' : ''}</td>
+      <td class="mono">${esc(target || '-')}</td>
+      <td class="mono">${esc((k.topics || []).join(', '))}<div class="muted">消费组 ${esc(k.group || 'netsa-consumer')} · 类型 ${esc(k.type || 'auto')}</div></td>
+      <td>${k.running ? '<span class="nt-on">消费中</span>' : '<span class="lv-medium">未启动</span>'}</td>
+      <td class="muted">${k.source === 'config' ? '配置文件' : `${esc(k.user || '')} · ${esc(fmtShort(k.created))}`}</td>
+      <td class="num">${isAdmin() && k.source !== 'config' ? `<button type="button" class="btn danger" data-q-del="kafka" data-q-name="${esc(k.name)}">删除</button>` : ''}</td>
+    </tr>`);
+  }
+  for (const rd of redis) {
+    rows.push(`<tr>
+      <td><b>${esc(rd.name)}</b><div class="muted">Redis ${esc(rd.mode || 'list')}</div></td>
+      <td><span class="chip">Redis</span>${rd.tls ? ' <span class="chip">TLS</span>' : ''}${rd.has_password ? ' <span class="chip">已配密码</span>' : ''}</td>
+      <td class="mono">${esc(rd.addr)} (DB ${rd.db || 0})</td>
+      <td class="mono">${esc((rd.keys || []).join(', '))}<div class="muted">${rd.mode === 'stream' ? `消费组 ${esc(rd.group || 'netsa')} · ` : ''}类型 ${esc(rd.type || 'auto')}</div></td>
+      <td>${rd.running ? '<span class="nt-on">消费中</span>' : '<span class="lv-medium">未启动</span>'}</td>
+      <td class="muted">${rd.source === 'config' ? '配置文件' : `${esc(rd.user || '')} · ${esc(fmtShort(rd.created))}`}</td>
+      <td class="num">${isAdmin() && rd.source !== 'config' ? `<button type="button" class="btn danger" data-q-del="redis" data-q-name="${esc(rd.name)}">删除</button>` : ''}</td>
+    </tr>`);
+  }
+  $('#queueTable').innerHTML = `<thead><tr><th>通道名称</th><th>协议 / 安全</th><th>集群地址 / 节点</th><th>主题 / 键名</th><th>状态</th><th>来源</th><th></th></tr></thead><tbody>${rows.join('') || empty(7, '尚未添加队列通道：点击上方“接入 Kafka / 云日志”或“接入 Redis 队列”即可在线对接')}</tbody>`;
+}
+
+$('#qAddKafka')?.addEventListener('click', async () => {
+  const f = await ui.form({
+    title: '接入 Kafka / 云日志平台（阿里 SLS · 腾讯 CLS · 华为 LTS）',
+    message: '阿里云 SLS 填 Project + Endpoint（自动拼接 :10012）+ AK/SK；腾讯云 CLS 填 Logset ID + Endpoint（自动拼接 :9096）+ SecretId/SecretKey；华为云 LTS/DMS 或自建 Kafka 填 Brokers 与 SASL。密钥仅保存在服务端 0600 文件中，绝不回显。',
+    ok: '保存并启动消费', wide: true,
+    fields: [
+      { name: 'name', label: '通道名称', required: true, placeholder: '如 aliyun-sls-ai' },
+      { name: 'provider', label: '日志平台预设', type: 'select', value: 'aliyun_sls', options: [
+        ['aliyun_sls', '阿里云 SLS（Kafka 消费协议）'],
+        ['tencent_cls', '腾讯云 CLS（Kafka 消费协议）'],
+        ['huawei_lts', '华为云 LTS / DMS Kafka'],
+        ['kafka', '标准 Apache Kafka / Redpanda'],
+        ['aliyun_kafka', '阿里云消息队列 Kafka'],
+        ['tencent_ckafka', '腾讯云 CKafka'],
+      ] },
+      { name: 'brokers', label: 'Brokers（逗号分隔；阿里云 SLS / 腾讯云 CLS 可留空由下方自动推导）', mono: true, placeholder: '10.0.1.10:9092,10.0.1.11:9092' },
+      { name: 'project', label: '云日志 Project / Logset ID（SLS / CLS 必填）', mono: true, placeholder: '如 prod-security' },
+      { name: 'endpoint', label: '云日志接入点 Endpoint（如 cn-hangzhou.log.aliyuncs.com / ap-guangzhou.cls.tencentcs.com）', mono: true },
+      { name: 'topics', label: 'Topics / Logstore / Topic ID（逗号分隔）', required: true, mono: true, placeholder: 'ai-gateway-audit,server-logs' },
+      { name: 'group', label: '消费组名称', value: 'netsa-consumer', mono: true },
+      { name: 'type', label: '日志类型', type: 'select', value: 'auto', options: [
+        ['auto', '自动识别（推荐：含 Web / 云日志 / 服务器 / AI 推理）'],
+        ['ai', 'AI 推理调用会话审计'], ['web', 'Web / WAF 访问日志'], ['auth', '主机 / 数据库 / 邮件认证'], ['edr', '主机进程 / 服务器 / 云审计'], ['firewall', '防火墙 / IDS / IPS'],
+      ] },
+      { name: 'sasl_mechanism', label: 'SASL 认证方式（SLS/CLS 默认 PLAIN）', type: 'select', value: '', options: [
+        ['', '跟随平台预设 / 无认证'], ['plain', 'PLAIN'], ['scram-sha-256', 'SCRAM-SHA-256'], ['scram-sha-512', 'SCRAM-SHA-512'],
+      ] },
+      { name: 'username', label: 'SASL 用户名（SLS/CLS 留空自动使用 Project/Logset）', mono: true },
+      { name: 'access_key_id', label: 'AccessKey ID / SecretId（SLS / CLS）', mono: true },
+      { name: 'password', label: 'SASL 密码 或 AccessKey Secret（安全存储，不回显）', type: 'password' },
+      { name: 'tls', label: '启用 TLS 加密传输（SLS / CLS 自动开启）', type: 'checkbox', value: true },
+      { name: 'from_beginning', label: '首次消费从队列最早偏移量开始读取', type: 'checkbox', value: false },
+    ],
+  });
+  if (!f) return;
+  const splitCSV = (s) => (s || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+  const isCloudAK = f.provider === 'aliyun_sls' || f.provider === 'tencent_cls';
+  const payload = {
+    name: f.name.trim(), provider: f.provider, brokers: splitCSV(f.brokers),
+    project: f.project.trim(), endpoint: f.endpoint.trim(), topics: splitCSV(f.topics),
+    group: f.group.trim(), type: f.type, sasl_mechanism: f.sasl_mechanism,
+    username: f.username.trim(), tls: !!f.tls, from_beginning: !!f.from_beginning,
+  };
+  if (isCloudAK && f.access_key_id.trim()) {
+    payload.access_key_id = f.access_key_id.trim();
+    payload.access_key_secret = f.password;
+  } else if (f.password) {
+    payload.password = f.password;
+  }
+  try {
+    await api('/api/queues/kafka', 'POST', payload);
+    ui.toast(`已添加并启动队列通道 ${payload.name}`);
+    loaders.sources();
+  } catch (err) { ui.toast(err.message, 'err'); }
+});
+
+$('#qAddRedis')?.addEventListener('click', async () => {
+  const f = await ui.form({
+    title: '接入 Redis 日志队列（List / Stream / PubSub）',
+    message: '适配 Filebeat / Logstash / Fluentd / Vector 写入的 Redis 缓冲队列，支持高吞吐批量消费与 Stream 消费组 ACK。',
+    ok: '保存并启动消费', wide: true,
+    fields: [
+      { name: 'name', label: '通道名称', required: true, placeholder: '如 redis-server-logs' },
+      { name: 'addr', label: 'Redis 地址（host:port）', required: true, mono: true, value: '127.0.0.1:6379' },
+      { name: 'mode', label: '消费模式', type: 'select', value: 'list', options: [
+        ['list', 'List 队列（BLPOP / BRPOP 批量消费）'],
+        ['stream', 'Stream 消费组（XREADGROUP + XACK）'],
+        ['pubsub', 'Pub/Sub 订阅频道（SUBSCRIBE）'],
+      ] },
+      { name: 'keys', label: '键名 / 频道名（逗号分隔）', required: true, mono: true, placeholder: 'netsa:logs,ai:audit' },
+      { name: 'group', label: 'Stream 消费组（仅 stream 模式）', value: 'netsa', mono: true },
+      { name: 'db', label: 'DB 编号（0 ~ 15）', type: 'number', value: '0' },
+      { name: 'username', label: 'ACL 用户名（可选）', mono: true },
+      { name: 'password', label: '密码（可选，安全存储不回显）', type: 'password' },
+      { name: 'type', label: '日志类型', type: 'select', value: 'auto', options: [
+        ['auto', '自动识别（推荐）'], ['ai', 'AI 推理调用会话审计'], ['web', 'Web / WAF'], ['auth', '主机 / 数据库 / 邮件认证'], ['edr', '主机进程 / 服务器 / 云审计'], ['firewall', '防火墙 / IDS / IPS'],
+      ] },
+      { name: 'tls', label: '启用 TLS 加密连接', type: 'checkbox', value: false },
+    ],
+  });
+  if (!f) return;
+  const payload = {
+    name: f.name.trim(), addr: f.addr.trim(), mode: f.mode,
+    keys: (f.keys || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean),
+    group: f.group.trim(), db: parseInt(f.db, 10) || 0,
+    username: f.username.trim(), password: f.password, type: f.type, tls: !!f.tls,
+  };
+  try {
+    await api('/api/queues/redis', 'POST', payload);
+    ui.toast(`已添加并启动 Redis 通道 ${payload.name}`);
+    loaders.sources();
+  } catch (err) { ui.toast(err.message, 'err'); }
+});
+
+$('#queueTable')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-q-del]');
+  if (!b || !(await ui.confirm(`确定停止并删除队列通道「${b.dataset.qName}」？`, { danger: true, ok: '删除' }))) return;
+  try {
+    await api(`/api/queues/${encodeURIComponent(b.dataset.qDel)}/${encodeURIComponent(b.dataset.qName)}`, 'DELETE');
+    ui.toast(`已删除队列通道 ${b.dataset.qName}`);
+    loaders.sources();
+  } catch (err) { ui.toast(err.message, 'err'); }
+});
 
 function srcBody() {
   return { path: $('#srcPath').value.trim(), name: $('#srcName').value.trim(), type: $('#srcType').value, host: $('#srcHost').value.trim(),

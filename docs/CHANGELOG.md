@@ -4,6 +4,24 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.24.0
+
+全面升级 **高吞吐队列与多云日志平台接入**、**AI 推理会话审计与 OWASP LLM 防护**、**服务器系统日志深度审计** 与 **控制台精简重构与视觉统一**：
+
+- **高吞吐队列消费与多云日志平台无缝对接**：
+  - **Kafka 与三大云日志平台直连消费**（`queues.kafka` + 页面「数据接入 → 队列与云日志平台」在线配置热启停）：内置 **阿里云 SLS（Kafka 消费协议）**、**腾讯云 CLS（Kafka 消费协议 / CKafka）**、**华为云 LTS（转储 DMS Kafka）** 及标准 Apache Kafka / Redpanda 预设；自动按云厂商补全 Broker 端点、TLS 与 SASL 认证，自动解包 SLS (`logs`) / CLS (`LogGroupList`) / LTS (`events`) / AWS CloudTrail (`Records`) / `systemd-journald` 批量及外层封装，保留宿主机名与 HostIP 元数据。
+  - **零外部依赖纯 Go Redis 队列消费**（`queues.redis`）：支持 **List（`BLPOP` / `BRPOP` 突发批拉）**、**Stream（Consumer Group `XREADGROUP` + `XACK`）** 与 **Pub/Sub（`SUBSCRIBE`）** 三种模式，兼容 Filebeat / Logstash / Fluent Bit Redis 输出，支持 ACL 认证、TLS 与断线指数退避重连。
+  - **HTTP Webhook 升级**：`POST /api/ingest/webhook` 新增 `Content-Encoding: gzip` 解压（16 MB 炸弹防护）、`?provider=` 与多云批量信封拆包；所有队列凭据支持环境变量注入、页面零回显并以 `0600` 权限持久化。
+- **AI 推理调用会话审计与 OWASP LLM 安全检测**：
+  - **全栈大模型审计解析（`AIAudit`）**：自动识别 **阿里云百炼 / DashScope**、**腾讯云混元**、**华为云 ModelArts / 盘古**、**AWS Bedrock (`ModelInvocationLog`)**、**Azure OpenAI**、**One-API / New-API**、**LiteLLM**、**Higress / APISIX / Kong AI Proxy**、**vLLM**、**Ollama** 推理日志；同时自动从 Nginx / 网关开启的 `request_body` 中还原大模型调用模型名与提示词摘要，自动对 API Key 与提示词中的敏感密钥做掩码脱敏。
+  - **6 类 OWASP LLM 安全风险检测**：实时检测 **提示词注入 / 越狱（`ai-prompt-injection`）**、**敏感凭证/私钥/AK 外泄给外部大模型（`ai-secret-leak`，证据脱敏）**、**身份证/银行卡/手机等 PII 敏感数据外泄（`ai-pii-leak`）**、**公网暴露 Ollama 等模型管理/篡改接口（`ai-model-tamper`）**、**未授权推理调用（`ai-unauth-inference`）** 与 **单次海量 Token 滥用（`ai-token-abuse`）**，联动 AI 服务目录 `deny` 策略标记并记入安全告警与 AI 会话审计库。
+  - **AI 推理会话审计面板与接口**：新增 `GET /api/aiuse/sessions` 与 `/api/aiuse/sessions/export`，在「AI 使用与审计」页展示调用次数、Token 消耗、热门模型 TOP 排行、按风险标签筛选及脱敏 Prompt 摘要审查。
+- **服务器系统日志深度审计**：
+  - 新增 `ServerAudit` 解析与检测能力，覆盖 Linux `systemd-journald` JSON 拆包、**恶意 `CRON` 定时任务持久化（`T1053.003`）**、**停用防火墙/安全代理服务（`firewalld`/`ufw`/`auditd`/`wazuh-agent`/`falco`/`aegis` 等，`T1562.001`）**、**`systemd` 执行 `/tmp` 等临时目录可疑程序（`T1543.002`）** 以及 **网卡进入混杂模式嗅探（`ANOM_PROMISCUOUS`，`T1040`）**，正常系统日志自动跳过不产生噪音。
+- **控制台信息架构合并与 UI/UX 深度优化**：
+  - **左侧导航由 20 项 5 分组精简合并为 11 项 4 分组**（态势感知 / 威胁溯源 / 响应防护 / 治理与配置），将关联密切的功能收敛到同一工作区的 **顶部上下文子页签栏（`#subTabs`）**（如 `评估与攻击面`、`告警与日志`、`攻击溯源`、`检测与自学习`、`资产与合规`、`平台管理`），同时保持所有历史 `#tab=<id>` 路由与权限完全兼容。
+  - **重构态势总览顶部布局**：修复此前顶部 15 张卡片密集拥挤且「安全评分」孤立掉到第 3 行的问题——升级为 **单行执行态势研判条（结论 + 安全评分/失陷/近 1h 胶囊指标）** + **严格对称的 6 卡核心 KPI 网格**（桌面 6 列 / 平板 3 列 / 手机 2 列，顶部语义色条 + 右上微标签 + 无截断副标题）。
+
 ## 1.23.0
 
 全面升级为具备 **全链路处置消减联动**、**专业级 IDS / IPS 主动防护闭环** 与 **65+ 企业级/云原生日志覆盖** 的一体化安全平台：

@@ -25,6 +25,7 @@ var routePolicy = map[string]string{
 	"GET /api/ip/{ip}": auth.RoleViewer, "GET /api/ip/{ip}/rdap": auth.RoleViewer, "GET /api/alerts": auth.RoleViewer, "GET /api/alerts/summary": auth.RoleViewer,
 	"GET /api/map": auth.RoleViewer, "GET /api/surface": auth.RoleViewer, "GET /api/assessment": auth.RoleViewer, "GET /api/sources": auth.RoleViewer,
 	"GET /api/sources/ui": auth.RoleViewer, "POST /api/sources/ui": auth.RoleAdmin, "DELETE /api/sources/ui/{name}": auth.RoleAdmin, "POST /api/sources/preview": auth.RoleAdmin,
+	"GET /api/queues": auth.RoleViewer, "POST /api/queues/kafka": auth.RoleAdmin, "POST /api/queues/redis": auth.RoleAdmin, "DELETE /api/queues/{kind}/{name}": auth.RoleAdmin, "POST /api/queues/test": auth.RoleAdmin,
 	"GET /api/setup": auth.RoleAdmin, "GET /api/rules/quality": auth.RoleViewer,
 	"GET /api/settings/ops": auth.RoleAdmin, "PUT /api/settings/ops": auth.RoleAdmin,
 	"PUT /api/block/auto": auth.RoleAdmin, "PUT /api/block/settings": auth.RoleAdmin, "POST /api/block/release-auto": auth.RoleAdmin,
@@ -47,7 +48,7 @@ var routePolicy = map[string]string{
 	"POST /api/authscans": auth.RoleAnalyst, "POST /api/authscans/{id}/end": auth.RoleAnalyst, "DELETE /api/authscans/{id}": auth.RoleAnalyst, "POST /api/deception": auth.RoleAnalyst, "DELETE /api/deception/{id}": auth.RoleAnalyst, "PUT /api/vulns/{id}": auth.RoleAnalyst,
 	"GET /api/block": auth.RoleAnalyst, "POST /api/block": auth.RoleAnalyst,
 	// AI 使用统计是员工的上网行为：查看、导出与忽略疑似域名需要运营分析员
-	"GET /api/aiuse": auth.RoleAnalyst, "GET /api/aiuse/export": auth.RoleAnalyst, "GET /api/aiuse/services": auth.RoleAnalyst,
+	"GET /api/aiuse": auth.RoleAnalyst, "GET /api/aiuse/export": auth.RoleAnalyst, "GET /api/aiuse/sessions": auth.RoleAnalyst, "GET /api/aiuse/sessions/export": auth.RoleAnalyst, "GET /api/aiuse/services": auth.RoleAnalyst,
 	"POST /api/aiuse/candidates/{domain}/{action}": auth.RoleAnalyst,
 
 	// 管理员：账号、审计、配置、会改变检测结果的操作、审批封禁、备份
@@ -71,7 +72,7 @@ var routePolicy = map[string]string{
 var routeRe = regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+) ([^"]+)"`)
 
 func routePath(p string) string {
-	return strings.NewReplacer("{ip}", "198.51.100.1", "{id}", "1", "{name}", "nobody", "{rule}", "r", "{action}", "approve").Replace(p)
+	return strings.NewReplacer("{ip}", "198.51.100.1", "{id}", "1", "{name}", "nobody", "{kind}", "kafka", "{rule}", "r", "{action}", "approve").Replace(p)
 }
 
 func TestAuthzMatrix(t *testing.T) {

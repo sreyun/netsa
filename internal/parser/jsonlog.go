@@ -125,46 +125,143 @@ func flattenLower(m map[string]any) map[string]string {
 	return out
 }
 
-// 包装格式：容器运行时或日志采集器把原始日志放在 JSON 字段或固定前缀之后。
+// 包装格式：容器运行时、云日志平台或日志采集器把原始日志放在 JSON 字段或固定前缀之后。
 const (
-	wrapNone    int32 = iota
-	wrapLog           // Docker json-file、Fluent Bit、Fluentd：{"log": "..."}
-	wrapMessage       // Filebeat、Logstash、Vector 等：{"message": "..."}
-	wrapCRI           // containerd / CRI-O（Kubernetes）：<时间> stdout F <日志>
+	wrapNone       int32 = iota
+	wrapLog              // Docker json-file、Fluent Bit、Fluentd：{"log": "..."}
+	wrapMessage          // Filebeat、Logstash、Vector 等：{"message": "..."}
+	wrapCRI              // containerd / CRI-O（Kubernetes）：<时间> stdout F <日志>
+	wrapAliyunSLS        // 阿里云 SLS：{"__source__":"...","__topic__":"...","content":"..."}
+	wrapTencentCLS       // 腾讯云 CLS：{"__SOURCE__":"...","__HOSTNAME__":"...","__CONTENT__":"..."}
+	wrapHuaweiLTS        // 华为云 LTS：{"host_ip":"...","host_name":"...","log_group_id":"...","content":"..."}
+	wrapJournald         // Linux systemd-journald JSON：{"MESSAGE":"...","_HOSTNAME":"...","SYSLOG_IDENTIFIER":"..."}
 )
 
-var wrapLabel = [...]string{wrapLog: "log 字段包装", wrapMessage: "message 字段包装", wrapCRI: "容器 CRI 包装"}
+var wrapLabel = [...]string{
+	wrapLog:        "log 字段包装",
+	wrapMessage:    "message 字段包装",
+	wrapCRI:        "容器 CRI 包装",
+	wrapAliyunSLS:  "阿里云 SLS 包装",
+	wrapTencentCLS: "腾讯云 CLS 包装",
+	wrapHuaweiLTS:  "华为云 LTS 包装",
+	wrapJournald:   "systemd-journald 包装",
+}
+
+// wrapMeta 保存外层云日志平台或采集器信封中携带的宿主机元数据，用于补齐内层原始日志缺失的主机名 / IP / 时间。
+type wrapMeta struct {
+	Host   string
+	HostIP string
+	Time   string
+}
 
 // unwrapLine 取出被包装的原始日志，返回原始日志与包装格式。
 func unwrapLine(line string) (string, int32) {
+	inner, kind, _ := unwrapLineMeta(line)
+	return inner, kind
+}
+
+// unwrapLineMeta 取出被容器运行时、采集器、阿里云 SLS、腾讯云 CLS、华为云 LTS 或 systemd-journald 包装的原始日志及其宿主机元数据。
+func unwrapLineMeta(line string) (string, int32, wrapMeta) {
 	if strings.HasPrefix(line, "{") {
-		if !strings.Contains(line, `"log"`) && !strings.Contains(line, `"message"`) && !strings.Contains(line, `"msg"`) {
-			return "", wrapNone
+		hasKnown := strings.Contains(line, `"log"`) || strings.Contains(line, `"message"`) || strings.Contains(line, `"msg"`) ||
+			strings.Contains(line, `"content"`) || strings.Contains(line, `"__CONTENT__"`) || strings.Contains(line, `"__content__"`) ||
+			strings.Contains(line, `"MESSAGE"`) || strings.Contains(line, `"raw"`)
+		if !hasKnown {
+			return "", wrapNone, wrapMeta{}
 		}
-		var w struct {
-			Log     any `json:"log"`
-			Message any `json:"message"`
-			Msg     any `json:"msg"`
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) != nil {
+			return "", wrapNone, wrapMeta{}
 		}
-		if json.Unmarshal([]byte(line), &w) != nil {
-			return "", wrapNone
+		strOf := func(keys ...string) string {
+			for _, k := range keys {
+				if v, ok := m[k]; ok {
+					switch x := v.(type) {
+					case string:
+						if s := strings.TrimRight(x, "\r\n"); strings.TrimSpace(s) != "" {
+							return s
+						}
+					case float64:
+						return strconv.FormatFloat(x, 'f', -1, 64)
+					}
+				}
+			}
+			return ""
 		}
-		for _, c := range [...]struct {
-			v    any
-			kind int32
-		}{{w.Log, wrapLog}, {w.Message, wrapMessage}, {w.Msg, wrapMessage}} {
-			if s, ok := c.v.(string); ok {
-				if s = strings.TrimRight(s, "\r\n"); strings.TrimSpace(s) != "" {
-					return s, c.kind
+
+		// 1. 腾讯云 CLS
+		if _, hasCLS := m["__CONTENT__"]; hasCLS || m["__content__"] != nil || m["__SOURCE__"] != nil || m["__HOSTNAME__"] != nil {
+			if inner := strOf("__CONTENT__", "__content__", "content", "message", "log"); inner != "" {
+				return inner, wrapTencentCLS, wrapMeta{
+					Host:   strOf("__HOSTNAME__", "__hostname__", "hostname"),
+					HostIP: strOf("__SOURCE__", "__source__", "host_ip"),
+					Time:   strOf("__TIMESTAMP__", "__timestamp__", "timestamp"),
 				}
 			}
 		}
-		return "", wrapNone
+		// 2. 阿里云 SLS
+		if m["__topic__"] != nil || m["__source__"] != nil || m["__tag__:__hostname__"] != nil || m["__time__"] != nil {
+			if inner := strOf("content", "raw", "message", "log", "body"); inner != "" {
+				return inner, wrapAliyunSLS, wrapMeta{
+					Host:   strOf("__tag__:__hostname__", "hostname", "host"),
+					HostIP: strOf("__source__", "__tag__:__client_ip__", "host_ip"),
+					Time:   strOf("__time__", "time", "timestamp"),
+				}
+			}
+		}
+		// 3. 华为云 LTS
+		if m["log_group_id"] != nil || m["log_stream_id"] != nil || (m["line_no"] != nil && (m["host_ip"] != nil || m["host_name"] != nil)) {
+			if inner := strOf("content", "log", "message", "raw"); inner != "" {
+				return inner, wrapHuaweiLTS, wrapMeta{
+					Host:   strOf("host_name", "hostname"),
+					HostIP: strOf("host_ip", "hostIP"),
+					Time:   strOf("collect_time", "log_time", "time", "timestamp"),
+				}
+			}
+		}
+		// 4. Linux systemd-journald JSON（journalctl -o json / Fluent Bit systemd / Vector journald）
+		if msg := strOf("MESSAGE"); msg != "" && (m["_HOSTNAME"] != nil || m["SYSLOG_IDENTIFIER"] != nil || m["_SYSTEMD_UNIT"] != nil) {
+			ident := strOf("SYSLOG_IDENTIFIER", "_COMM", "_SYSTEMD_UNIT")
+			inner := msg
+			if ident != "" && !strings.Contains(msg, ident) {
+				inner = ident + ": " + msg
+			}
+			ts := strOf("__REALTIME_TIMESTAMP", "_SOURCE_REALTIME_TIMESTAMP")
+			if len(ts) == 16 { // journald 微秒时间戳 → 秒
+				ts = ts[:10]
+			}
+			return inner, wrapJournald, wrapMeta{
+				Host: strOf("_HOSTNAME"),
+				Time: ts,
+			}
+		}
+		// 5. Docker / Fluent Bit / Filebeat / Logstash / Vector 通用包装
+		for _, c := range [...]struct {
+			key  string
+			kind int32
+		}{{"log", wrapLog}, {"message", wrapMessage}, {"msg", wrapMessage}} {
+			if s := strOf(c.key); s != "" {
+				meta := wrapMeta{
+					Host:   strOf("hostname", "host_name"),
+					HostIP: strOf("host_ip"),
+				}
+				if hm, ok := m["host"].(map[string]any); ok {
+					if hn, ok := hm["name"].(string); ok && meta.Host == "" {
+						meta.Host = hn
+					}
+					if hi, ok := hm["ip"].(string); ok && meta.HostIP == "" {
+						meta.HostIP = hi
+					}
+				}
+				return s, c.kind, meta
+			}
+		}
+		return "", wrapNone, wrapMeta{}
 	}
 	if i := criPrefix(line); i > 0 {
-		return line[i:], wrapCRI
+		return line[i:], wrapCRI, wrapMeta{}
 	}
-	return "", wrapNone
+	return "", wrapNone, wrapMeta{}
 }
 
 // criPrefix 返回 CRI 日志（2026-10-26T10:00:00.123456789+08:00 stdout F <日志>，P 表示超长日志被拆分的片段）中原始日志的起始位置，

@@ -43,15 +43,17 @@ async function loadAIUse() {
   notes.push(`统计按域名识别，看不到对话内容；按天保留 ${num(cv.retention_days)} 天${cv.since ? `，最早记录 ${esc(cv.since)}` : ''}。目录中共 ${num(cv.services)} 个服务。`);
   $('#auNote').innerHTML = notes.map((n) => `<div>${n}</div>`).join('');
   const bytesTip = cv.bytes ? '' : ' title="需要 TLS 握手日志与会话日志"';
+  const st = rep.session_totals || {};
   $('#auKpis').innerHTML = `
-    <div class="kpi"><span class="label">使用 AI 的终端</span><span class="value">${num(t.subjects)}</span><span class="sub">${esc(rep.from)} ~ ${esc(rep.to)}</span></div>
-    <div class="kpi"><span class="label">AI 服务</span><span class="value">${num(t.services)}</span><span class="sub">新出现 ${num(t.new_services)}</span></div>
-    <div class="kpi"><span class="label">使用境外服务的终端</span><span class="value ${t.overseas_subj ? 'lv-medium' : ''}">${num(t.overseas_subj)}</span><span class="sub"${bytesTip}>境外上传 ${cv.bytes ? auBytes(t.overseas_up) : '—'}</span></div>
-    <div class="kpi"><span class="label">使用禁止类服务的终端</span><span class="value ${t.deny_subjects ? 'lv-critical' : ''}">${num(t.deny_subjects)}</span><span class="sub">策略在“服务目录”中设定</span></div>
-    <div class="kpi"><span class="label">上传 / 下载</span><span class="value"${bytesTip}>${cv.bytes ? auBytes(t.up) : '—'}</span><span class="sub"${bytesTip}>下载 ${cv.bytes ? auBytes(t.down) : '—'}</span></div>
-    <div class="kpi"><span class="label">被拦截的尝试</span><span class="value">${num(t.denied)}</span><span class="sub">DNS 拦截、握手未建立</span></div>`;
+    <div class="kpi"><span class="label">使用 AI 的终端</span><span class="value">${num(t.subjects)}</span><span class="sub">${esc(rep.from)} ~ ${esc(rep.to)} · 服务 ${num(t.services)}</span></div>
+    <div class="kpi"><span class="label">AI 推理调用</span><span class="value" style="color:var(--hl)">${num(st.calls || 0)}</span><span class="sub">模型 ${num(st.models || 0)} 个 · 均耗 ${st.avg_latency_ms ? num(st.avg_latency_ms) + 'ms' : '—'}</span></div>
+    <div class="kpi"><span class="label">推理 Token 消耗</span><span class="value">${numShort(st.total_tokens || 0)}</span><span class="sub">输入 ${numShort(st.prompt_tokens || 0)} · 输出 ${numShort(st.completion_tokens || 0)}</span></div>
+    <div class="kpi"><span class="label">高风险推理会话</span><span class="value ${st.risk_calls ? 'lv-critical' : ''}">${num(st.risk_calls || 0)}</span><span class="sub">注入 / 凭证外泄 / 越权 · 拦截 ${num(st.blocked_calls || 0)}</span></div>
+    <div class="kpi"><span class="label">使用境外服务终端</span><span class="value ${t.overseas_subj ? 'lv-medium' : ''}">${num(t.overseas_subj)}</span><span class="sub"${bytesTip}>境外上传 ${cv.bytes ? auBytes(t.overseas_up) : '—'}</span></div>
+    <div class="kpi"><span class="label">使用禁止类终端</span><span class="value ${t.deny_subjects ? 'lv-critical' : ''}">${num(t.deny_subjects)}</span><span class="sub">被拦截尝试 ${num(t.denied)}</span></div>`;
   renderAUCharts(rep, cv.bytes);
   renderAUTables();
+  loadAISessions().catch(console.error);
 }
 
 function renderAUCharts(rep, bytes) {
@@ -125,7 +127,58 @@ function renderAUTables() {
       <td class="nowrap">${e.internal ? '<span class="chip">内网服务</span>' : '<span class="chip">外部服务</span>'}${e.external ? `<div class="lv-medium" title="来自外网的来源数">外网来源 ${num(e.external)}</div>` : ''}</td>
       <td class="num">${num(e.clients)}</td><td class="num">${num(e.hits)}</td><td class="muted nowrap">${auSince(e.last)}</td></tr>`).join('')
       || empty(6, '暂无：Web 或流量日志中出现 /v1/chat/completions、/v1/messages、Ollama（11434 端口）等大模型接口时列在这里')}</tbody>`;
+
+  const models = (rep.models || []).filter((m) => !kw || `${m.model} ${m.provider}`.toLowerCase().includes(kw));
+  if ($('#auModelCount')) $('#auModelCount').textContent = models.length ? `共 ${num(models.length)} 个大模型` : '接入百炼 / 混元 / ModelArts / One-API / LiteLLM / vLLM / Ollama / Nginx 推理日志后自动统计';
+  if ($('#auModelTable')) {
+    $('#auModelTable').innerHTML = `<thead><tr><th>模型</th><th>平台 / 供应商</th><th class="num">调用次数</th><th class="num">用户/终端</th><th class="num">输入 Token</th><th class="num">输出 Token</th><th class="num">总 Token</th><th class="num">平均耗时</th><th class="num">风险 / 拦截</th><th>最近调用</th></tr></thead><tbody>${
+      models.map((m) => `<tr>
+        <td class="mono"><b>${esc(m.model)}</b></td><td><span class="chip">${esc(m.provider)}</span></td>
+        <td class="num">${num(m.calls)}</td><td class="num">${num(m.users)}</td>
+        <td class="num">${num(m.prompt_tokens)}</td><td class="num">${num(m.completion_tokens)}</td><td class="num"><b>${num(m.total_tokens)}</b></td>
+        <td class="num muted">${m.avg_latency_ms ? num(m.avg_latency_ms) + 'ms' : '—'}</td>
+        <td class="num">${m.risk_calls ? `<span class="lv-critical">${num(m.risk_calls)}</span>` : '0'} / ${num(m.blocked_calls)}</td>
+        <td class="muted nowrap">${auSince(m.last)}</td></tr>`).join('')
+        || empty(10, '暂无推理模型审计记录（通过 Kafka / Redis / 云日志平台 / Webhook 接入大模型网关或推理服务日志即可展示）')}</tbody>`;
+  }
 }
+
+async function loadAISessions() {
+  const tbl = $('#auSessTable');
+  if (!tbl || !au.data) return;
+  const p = new URLSearchParams({
+    range: au.range,
+    risk: $('#auSessRisk')?.value || 'all',
+    q: $('#auSessSearch')?.value.trim() || '',
+    limit: 200,
+  });
+  const r = await api('/api/aiuse/sessions?' + p);
+  const list = r.sessions || [];
+  const rfLabels = (r.labels?.risk_flags) || (au.labels?.risk_flags) || {};
+  $('#auSessCount').textContent = `共 ${num(r.total || 0)} 条推理会话${list.length < (r.total || 0) ? `（展示最新 ${num(list.length)} 条）` : ''}`;
+  tbl.innerHTML = `<thead><tr><th>时间</th><th>调用者 / 来源 IP</th><th>平台 · 模型</th><th class="num">Token（入 / 出）</th><th class="num">耗时 / 状态</th><th>风险审计</th><th>脱敏 Prompt 摘要</th></tr></thead><tbody>${
+    list.map((s) => {
+      const caller = [s.user, s.owner || s.asset, s.dept].filter(Boolean).join(' · ');
+      const flags = (s.risk_flags || []).map((f) => `<span class="badge lv-${s.risk_level === 'critical' ? 'critical' : 'high'} bg-${s.risk_level === 'critical' ? 'critical' : 'high'}">${esc(rfLabels[f] || f)}</span>`).join(' ');
+      const riskCell = flags || '<span class="nt-on">正常</span>';
+      return `<tr>
+        <td class="nowrap muted">${esc(fmtShort(s.time))}</td>
+        <td><div class="mono">${s.src_ip ? ipLink(s.src_ip) : '-'}</div>${caller ? `<div class="muted">${esc(caller)}</div>` : ''}${s.api_key_mask ? `<div class="mono muted">${esc(s.api_key_mask)}</div>` : ''}</td>
+        <td><b>${esc(s.model)}</b> <span class="chip">${esc(s.provider)}</span>${s.endpoint ? `<div class="mono muted">${esc(s.endpoint)}</div>` : ''}</td>
+        <td class="num nowrap"><b>${num(s.total_tokens || 0)}</b><div class="muted">${num(s.prompt_tokens || 0)} / ${num(s.completion_tokens || 0)}</div></td>
+        <td class="num nowrap">${s.latency_ms ? num(s.latency_ms) + 'ms' : '—'}<div class="muted">HTTP ${s.status || 200}${s.action === 'deny' ? ' · 拦截' : ''}</div></td>
+        <td><div class="cell-chips">${riskCell}</div></td>
+        <td class="evidence mono">${esc(s.prompt_preview || '—')}${s.source ? `<div class="muted">${esc(s.source)}</div>` : ''}</td></tr>`;
+    }).join('') || empty(7, '暂无 AI 推理调用会话审计记录')}</tbody>`;
+}
+let auSessTimer;
+$('#auSessRisk')?.addEventListener('change', () => loadAISessions().catch(console.error));
+$('#auSessSearch')?.addEventListener('input', () => { clearTimeout(auSessTimer); auSessTimer = setTimeout(() => loadAISessions().catch(console.error), 260); });
+$('#auSessRefresh')?.addEventListener('click', () => loadAISessions().catch(console.error));
+$('#auSessExport')?.addEventListener('click', () => {
+  const p = new URLSearchParams({ range: au.range, risk: $('#auSessRisk')?.value || 'all', q: $('#auSessSearch')?.value.trim() || '' });
+  window.open('/api/aiuse/sessions/export?' + p, '_blank', 'noopener');
+});
 
 document.addEventListener('click', async (e) => {
   const sv = e.target.closest('[data-au-svc]');

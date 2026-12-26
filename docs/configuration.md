@@ -1,8 +1,26 @@
-# 配置参考
+# 使用与配置指南
 
 [← 返回 README](../README.md)
 
-常用配置项与运行注意事项，完整说明见 [configs/config.yaml](../configs/config.yaml)。
+本指南覆盖 **控制台使用速查**、**核心配置项说明**、**Kafka / Redis 与多云日志平台（阿里云 SLS / 腾讯云 CLS / 华为云 LTS）接入配置** 以及 **AI 推理调用会话审计**。完整带注释模板见 [configs/config.yaml](../configs/config.yaml)。
+
+## 控制台工作区速查
+
+自 `1.24.0` 起，控制台左侧导航精简为 **4 大分组、11 个一级入口**，关联工作流通过页面顶部的 **上下文子页签栏** 一键切换（所有历史 `#tab=<id>` 链接保持完全兼容）：
+
+| 分组 | 左侧导航入口 | 内含子页签 / 核心用途 |
+|---|---|---|
+| **态势感知** | **态势总览** | 顶部单行执行研判 + 6 卡核心 KPI + 内外双向攻击地图 + 实时告警 + 趋势与排行 |
+| | **评估与攻击面** | `安全评估`（7 维评分、疑似失陷一键处置与封禁、ATT&CK 矩阵）/ `攻击面分析`（对外暴露风险发现单条/批量消减） |
+| **威胁溯源** | **告警与日志** | `告警事件`（研判证据、疑似成功明细核查消减与批量清零）/ `日志检索`（原始留存日志分页检索、导出与哈希链校验） |
+| | **攻击溯源** | `攻击源画像`（多源定位与 IP 抽屉）/ `攻击活动`（同源团伙归并）/ `资产攻击链路`（单资产 8 阶段时间线） |
+| **响应防护** | **事件处置** | 聚合安全事件、SLA 倒计时、一键取证包、关闭事件同步消减大屏疑似成功与失陷资产 |
+| | **IDS / IPS 防护** | 8 项 IPS 自动封禁策略、观察转正式封禁、手动一步封禁、`netsa guard` 执行代理、OpenResty 虚拟补丁与 Suricata 规则中心 |
+| | **检测与自学习** | `检测调优`（误报抑制、授权扫描、诱饵）/ `白名单`（全局信任源）/ `自学习与模型`（自动校准、自我纠错、外部大模型） |
+| **治理与配置** | **AI 使用与审计** | 员工 AI 服务使用治理 + **AI 推理调用会话审计（大模型 Token 排行、提示词注入 / 密钥外泄 / PII 外泄检测）** |
+| | **资产与合规** | `资产与漏洞`（台账、部门归属、漏洞管理）/ `报表与合规`（周报月报、等保 2.0 自查） |
+| | **数据接入** | 文件数据源试读与热添加、**Kafka / 云日志平台 / Redis 队列热启停与连通测试**、Syslog 发送端白名单、数据质量诊断 |
+| | **平台管理**（管理员） | `系统与规则`（账号 / 2FA / API 令牌 / 自定义规则 / 规则包 / 审计链 / 备份）/ `告警推送`（钉钉·企微·飞书·邮件）/ `上线检查` |
 
 ## 常用配置项
 
@@ -22,6 +40,8 @@
 | `server.demo_user` / `demo_password` | 只读演示账号（配置文件账号，只能查看，不能修改任何配置）。设置后 `demo_login` 显示的是它而不是管理员；不设置时显示 `server.username`（管理员，访客能修改配置，不建议公开） |
 | `syslog.tls` / `tls_cert` / `tls_key` / `tls_client_ca` | syslog over TLS 监听与证书；配置客户端 CA 时要求双向认证 |
 | `syslog.allowlist` / `senders` / `rate_limit` | 发送端白名单（`true` 时界面不能关闭）/ 配置文件登记的发送端（名称、分组、`allow` / `block`、断流阈值）/ 单发送端每秒日志上限 |
+| `queues.kafka[]` | 高吞吐 Kafka 与多云日志平台消费通道：`provider`（`kafka` / `aliyun_sls` / `tencent_cls` / `huawei_lts` / `aliyun_kafka` / `tencent_ckafka` / `huawei_dms`）、`brokers`、`region`、`project` / `logset_id`、`topics`、`group`、`access_key_env` / `access_secret_env`、`sasl_mechanism`、`tls`、`start_offset`、`type`（详见下文示例） |
+| `queues.redis[]` | 纯 Go Redis 队列消费通道：`addr`、`mode`（`list` / `stream` / `pubsub`）、`keys`、`group` / `consumer`（Stream 模式）、`password_env`、`db`、`batch_size`、`tls`、`type` |
 | `sources[].discover` / `discover_root` | 自动接入网站日志：`auto` 或 `nginx`、`nginxui`、`1panel`、`bt`（宝塔）的列表，按 nginx 配置与面板目录找到每个站点的日志与站点名，每分钟重新查找，新建的站点自动接入，可以不写 `paths`；宿主机根目录的挂载位置（见[自动接入网站日志](#自动接入网站日志)） |
 | `sources[].paths` / `host` | 日志路径，支持通配符（每 10 秒重新匹配，新出现的文件从头读取）；可含一处 `{host}`，匹配到的部分作为站点名 / 日志中没有 `$host` 时的固定站点名 |
 | `source_roots` | “数据源”页面添加数据源时允许读取的目录；默认 `/logs`、`/var/log` 与配置文件中各数据源所在的目录。状态目录（账号、密钥、快照、审计、原始日志留存）始终不允许。页面添加的数据源保存在状态目录的 `sources-ui.json`，增删立即生效、不需要重启；Docker 部署时目录需先挂载进容器 |
@@ -111,6 +131,124 @@ sources:
 - **两个来源**：配置文件 `detect.whitelist`（启动时校验写法，修改后重启生效，页面上只读）；“平台配置 → 白名单”中由管理员登记（必须填写说明，立即生效，不需要重启，保存在状态目录的 `whitelist.json`，登记与删除写入操作审计）。页面上可以查询某个 IP 是否在名单中、命中的是哪一条，每条显示放行的日志数与最近命中时间；管理员也可以在攻击源的溯源详情中点击“加入白名单”，预填地址后填写说明提交。
 - **范围**：判断的是日志的来源地址（反向代理之后按还原的真实地址）；内网主机出站连接的公网目的地址在名单中时（信任的外部服务，如被情报误标的 CDN、合作方接口）同样不检测。攻击白名单中服务器的流量照常检测（白名单信任的是来源，不是被访问的目标），内网主机的 DNS 查询与主机失陷迹象也照常检测。
 - 加入白名单后，名单内地址生效中的联动封禁自动解除、待审批的申请驳回；已有的告警与攻击源记录保留。
+
+## 高吞吐队列与多云日志平台接入（Kafka / Redis / 阿里 SLS / 腾讯 CLS / 华为 LTS）
+
+支持两种配置方式：**方式一**在 Web 页面 **「数据接入 → 队列与云日志平台（Kafka / 云日志 / Redis）」** 在线新增、先点「测试连通」再热启动消费（保存在状态目录 `queues-ui.json`，权限 `0600`，密钥永不回显）；**方式二**在 `configs/config.yaml` 中静态声明并通过 `*_env` 环境变量注入密钥（适合 GitOps 与容器编排）。
+
+### 1. 阿里云日志服务 SLS（Kafka 消费协议）
+
+在阿里云 SLS 控制台目标 Logstore 中开启「Kafka 协议消费」，准备具备 `AliyunLogReadOnlyAccess` 权限的 RAM 子账号 AK/SK（注入 `.env` 中的 `ALIYUN_SLS_AK` / `ALIYUN_SLS_SK`）：
+
+```yaml
+queues:
+  kafka:
+    - name: aliyun-sls-prod
+      provider: aliyun_sls          # 自动拼装 <project>.<region>.log.aliyuncs.com:10012 + TLS + SASL-PLAIN
+      region: cn-hangzhou           # 若内网 ECS 访问，可填 cn-hangzhou-intranet 或手动写 brokers
+      project: corp-security-logs
+      topics:
+        - nginx-access-log          # Web 访问与 WAF 日志
+        - linux-server-syslog       # 服务器 journald / cron / auth 日志
+        - bailian-ai-audit          # 阿里云百炼 / AI 网关推理审计日志
+      group: netsa-soc-prod
+      access_key_env: ALIYUN_SLS_AK
+      access_secret_env: ALIYUN_SLS_SK
+      type: auto                    # auto 自动区分 Web / 防火墙 / 服务器 / AI 推理审计
+      start_offset: latest          # 首次接入建议 latest；补录历史可临时改 earliest
+```
+
+### 2. 腾讯云日志服务 CLS（Kafka 消费协议 / CKafka）
+
+在腾讯云 CLS 控制台为目标日志主题开启「Kafka 协议消费」，获取所在地域、**日志集 ID（LogsetId）**、**日志主题 ID（TopicId）** 及具备 CLS 只读权限的 `SecretId` / `SecretKey`：
+
+```yaml
+queues:
+  kafka:
+    - name: tencent-cls-prod
+      provider: tencent_cls         # 自动设置 SASL username=logset_id、password=SecretId#SecretKey 并启用 TLS
+      region: ap-shanghai
+      logset_id: "12345678-aaaa-bbbb-cccc-1234567890ab"
+      topics:
+        - "87654321-dddd-eeee-ffff-0987654321ba"  # CLS 日志主题 ID
+      group: netsa-soc-cls
+      access_key_env: TENCENT_SECRET_ID
+      access_secret_env: TENCENT_SECRET_KEY
+      type: auto
+```
+
+> 若通过腾讯云 **CKafka** 消费自建集中日志，使用 `provider: tencent_ckafka` 并填写内网或公网 `brokers`、`sasl_mechanism` 与账密。
+
+### 3. 华为云云日志服务 LTS（转储至 DMS Kafka）
+
+在华为云 LTS 控制台将目标日志组/日志流配置「转储至 DMS Kafka」，再由 `netsa` 直连消费（自动拆包 LTS `{"events":[...]}` 与外层 `host_ip` / `host_name` 元数据）：
+
+```yaml
+queues:
+  kafka:
+    - name: huawei-lts-prod
+      provider: huawei_lts          # 兼容 huawei_dms
+      brokers:
+        - "10.0.10.21:9093"
+        - "10.0.10.22:9093"
+      topics:
+        - lts-ecs-server-logs       # 华为云 ECS 服务器日志
+        - lts-modelarts-audit       # 华为云 ModelArts / 盘古大模型调用日志
+      group: netsa-soc-lts
+      sasl_mechanism: scram-sha-512 # plain | scram-sha-256 | scram-sha-512
+      username: netsa-consumer
+      password_env: HUAWEI_DMS_PASSWORD
+      tls: true
+      type: auto
+```
+
+### 4. Redis 集中式队列消费（List / Stream / PubSub）
+
+内置纯 Go Redis 客户端（零外部依赖），无缝对接 Filebeat / Logstash / Fluent Bit Redis 输出或内部 AI 网关异步审计队列：
+
+```yaml
+queues:
+  redis:
+    # List 模式：BLPOP 阻塞拉取 + 突发批量 LPOP（吞吐高，适合 Filebeat / Logstash）
+    - name: redis-list-bus
+      addr: "10.0.0.50:6379"
+      mode: list                    # list | stream | pubsub
+      keys: ["netsa:logs:nginx", "netsa:logs:server", "netsa:logs:ai-audit"]
+      password_env: NETSA_REDIS_PASSWORD
+      db: 0
+      batch_size: 128
+      tls: false
+
+    # Stream 模式：支持 Consumer Group（XREADGROUP + XACK），重启不丢消息
+    - name: redis-stream-ai
+      addr: "10.0.0.50:6379"
+      mode: stream
+      keys: ["stream:ai:inference:audit"]
+      group: netsa-ai-audit
+      consumer: netsa-node-1
+      password_env: NETSA_REDIS_PASSWORD
+      type: ai
+```
+
+### 5. HTTP Webhook 批量与 GZIP 推送
+
+无 Kafka/Redis 时，可直接将阿里云 SLS / 腾讯云 CLS / 华为云 LTS / Vector / Fluent Bit / Cloudflare Logpush 以 HTTP POST（支持 `Content-Encoding: gzip`）推送到 `netsa`：
+
+```bash
+curl -X POST "https://soc.example.com/api/ingest/webhook?source=aliyun-ai-gw&type=auto&provider=aliyun_sls" \
+  -H "Authorization: Bearer <运营分析员或管理员API令牌>" \
+  -H "Content-Type: application/json" \
+  -H "Content-Encoding: gzip" \
+  --data-binary @batch.json.gz
+```
+
+## AI 推理调用会话审计配置
+
+`netsa` 自动识别云上大模型平台与自建 AI 网关的推理审计日志，无需额外插件即可输出 **模型调用排行、Token 统计、脱敏 Prompt 审查** 与 **6 类 OWASP LLM 安全告警**（提示词注入、敏感密钥外泄、PII 外泄、公网模型管理篡改、未授权调用、海量 Token 滥用）：
+
+1. **云平台与 AI 网关直连**：将阿里云百炼/DashScope、腾讯云混元、华为云 ModelArts/盘古、AWS Bedrock `ModelInvocationLog`、Azure OpenAI、One-API / New-API、LiteLLM、Higress / APISIX / Kong AI Proxy、vLLM 或 Ollama 日志接入文件数据源、Syslog、Kafka/Redis 或 Webhook（`type: auto` 或 `type: ai` 均可）。
+2. **通过 Nginx 反向代理补充审计**：若内网自建模型前面有 Nginx，可在 JSON 日志中增加 `"request_body":"$request_body"`，请求命中 `/v1/chat/completions`、`/v1/messages`、`/api/generate`、`/api/chat` 等推理路径时自动提取模型名与脱敏提示词进入 AI 会话审计。
+3. **敏感信息脱敏保护**：API Key（`sk-...`、`Bearer ...`）与提示词中出现的私钥、阿里云/AWS AK、密码等字段在入库与告警前自动掩码脱敏，绝不落盘明文凭证。
 
 ## 运行注意事项
 

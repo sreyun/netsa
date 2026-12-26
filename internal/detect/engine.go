@@ -174,10 +174,15 @@ func (e *Engine) Inspect(ev *model.Event) []model.Hit {
 		hits = inspectAuth(ev)
 	case model.KindProcess:
 		hits = inspectProcess(ev)
+	case model.KindAI:
+		hits = inspectAI(ev)
 	default:
 		hits = e.inspectWeb(ev)
 		if ev.Body != "" && ev.Threat == "" {
 			hits = e.inspectBody(ev, hits)
+		}
+		if ev.AI != nil {
+			hits = append(hits, inspectAI(ev)...)
 		}
 	}
 	for i := range hits {

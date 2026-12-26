@@ -334,26 +334,86 @@ function secNav(tab) {
   }));
 }
 
-// 导航（左侧，按工作场景分组）：当前页高亮，顶栏显示“分组 › 页面”与一句话说明；分组内都无权访问时隐藏分组。
-// 导航可收起为图标栏（记住选择）；手机宽度下为抽屉，选择页面后自动收起。
+// ---------------- 导航与合并工作区子标签 ----------------
+// 左侧导航精简为 11 项（4 大场景分组），相关页面合并为带顶部上下文子标签的工作区；
+// 同时完全兼容全部 #tab=<id> 锚点路由与角色权限控制。
+const TAB_META = {
+  overview:  { group: '态势感知', title: '态势总览', desc: '实时态势研判、攻击来源地图、核心指标与实时告警流' },
+  assess:    { group: '态势感知', title: '安全评估', desc: '七维安全评分、失陷研判、处置建议与 ATT&CK 矩阵', parent: 'assess' },
+  surface:   { group: '态势感知', title: '攻击面分析', desc: '对外暴露服务、入口与风险发现（支持处置消减）', parent: 'assess' },
+  alerts:    { group: '威胁溯源', title: '告警事件', desc: '实时告警、疑似攻击成功核查消减与归档告警检索', parent: 'alerts' },
+  rawlog:    { group: '威胁溯源', title: '原始日志检索', desc: '原始日志回溯、前后文排查与取证导出', parent: 'alerts', role: 'analyst' },
+  attackers: { group: '威胁溯源', title: '攻击源画像', desc: '攻击来源画像、地理定位与同源关联分析', parent: 'attackers' },
+  campaigns: { group: '威胁溯源', title: '攻击活动', desc: '同源攻击者归并的攻击活动与批量处置', parent: 'attackers' },
+  chains:    { group: '威胁溯源', title: '资产攻击链路', desc: '以资产为中心串起侦察、利用、突破、控制与横向移动', parent: 'attackers' },
+  incidents: { group: '响应防护', title: '事件处置', desc: '待处置安全事件：指派、研判、封禁、取证与关闭' },
+  protect:   { group: '响应防护', title: 'IDS / IPS 防护', desc: 'IPS 主动封禁、自动处置策略、Web 虚拟补丁与 Suricata 规则', role: 'analyst' },
+  tuning:    { group: '响应防护', title: '检测调优', desc: '误报抑制、授权扫描登记与蜜罐诱饵', parent: 'tuning' },
+  whitelist: { group: '响应防护', title: '全局白名单', desc: '信任的 IP、网段与地址范围，不做攻击检测、永不封禁', parent: 'tuning' },
+  learn:     { group: '响应防护', title: '自学习与模型', desc: '规则质量、自动校准、行为基线、合规自检与外部 AI 研判', parent: 'tuning', role: 'analyst' },
+  aiuse:     { group: '治理与配置', title: 'AI 使用与推理审计', desc: 'AI 服务使用治理、大模型推理会话审计与提示词/外泄检测', role: 'analyst' },
+  assets:    { group: '治理与配置', title: '资产与漏洞', desc: '资产台账管理与未修复漏洞关联', parent: 'assets' },
+  reports:   { group: '治理与配置', title: '报表与等保合规', desc: '安全周报月报与等保 2.0 合规自动检查', parent: 'assets' },
+  sources:   { group: '治理与配置', title: '数据接入', desc: '文件数据源、Kafka/Redis 队列、阿里/腾讯/华为云日志、Syslog 与 Webhook' },
+  system:    { group: '治理与配置', title: '系统与规则', desc: '账号权限、API 令牌、自定义规则运营、外部对接与操作审计', parent: 'system', role: 'admin' },
+  notify:    { group: '治理与配置', title: '告警推送', desc: '钉钉 / 企业微信 / 飞书机器人与日报、周报邮件设置', parent: 'system' },
+  setup:     { group: '治理与配置', title: '上线检查', desc: '账号安全、数据接入、告警推送与数据保存交付核查', parent: 'system', role: 'admin' },
+};
+const WORKSPACE_TABS = {
+  assess:    ['assess', 'surface'],
+  alerts:    ['alerts', 'rawlog'],
+  attackers: ['attackers', 'campaigns', 'chains'],
+  tuning:    ['tuning', 'whitelist', 'learn'],
+  assets:    ['assets', 'reports'],
+  system:    ['system', 'notify', 'setup'],
+};
+function canViewTab(t) {
+  const role = TAB_META[t]?.role;
+  if (role === 'admin') return isAdmin();
+  if (role === 'analyst') return canOperate();
+  return true;
+}
+function parentNavOf(tab) {
+  return TAB_META[tab]?.parent || tab;
+}
 function renderNav(tab) {
-  let cur = null;
+  const parent = parentNavOf(tab);
   $$('#tabs .nav-group').forEach((g) => {
     const kids = $$('[data-tab]', g).filter((b) => !b.hidden);
     g.hidden = kids.length === 0;
-    const b = kids.find((x) => x.dataset.tab === tab);
-    if (b) cur = { g, b };
   });
   $$('#tabs [data-tab]').forEach((b) => {
-    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    const active = b.dataset.tab === parent;
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
-  if (!cur) return;
-  $('#phGroup').textContent = cur.g.dataset.label;
-  $('#phTitle').textContent = cur.b.dataset.label;
-  $('#phDesc').textContent = $('.nd', cur.b)?.textContent || '';
-  document.title = cur.b.dataset.label + ' · 网络安全态势感知平台';
+  const m = TAB_META[tab] || { group: '', title: tab, desc: '' };
+  $('#phGroup').textContent = m.group;
+  $('#phTitle').textContent = m.title;
+  $('#phDesc').textContent = m.desc;
+  document.title = m.title + ' · 网络安全态势感知平台';
+
+  const bar = $('#subTabs');
+  if (bar) {
+    const siblings = (WORKSPACE_TABS[parent] || []).filter(canViewTab);
+    if (siblings.length > 1) {
+      bar.hidden = false;
+      const setupN = $('#setupCount') && !$('#setupCount').hidden ? $('#setupCount').textContent : '';
+      bar.innerHTML = siblings.map((id) => {
+        const badgeHtml = id === 'setup' && setupN ? `<i class="sub-badge">${esc(setupN)}</i>` : '';
+        return `<button type="button" data-subtab="${esc(id)}" class="${id === tab ? 'active' : ''}">${esc(TAB_META[id]?.title || id)}${badgeHtml}</button>`;
+      }).join('');
+    } else {
+      bar.hidden = true;
+      bar.innerHTML = '';
+    }
+  }
 }
+$('#subTabs')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-subtab]');
+  if (b) switchTab(b.dataset.subtab);
+});
 function setNavOpen(on) {
   document.body.classList.toggle('nav-open', on);
   $('#sideMask').hidden = !on;
@@ -482,38 +542,42 @@ async function loadOverview() {
   const sc = o.sev_counts || {};
   // 两类“等级”含义不同：攻击事件按单次攻击的告警等级统计；攻击源按 IP 的综合威胁等级统计
   // （不低于其触发过的最高告警等级）。一个同时触发高危与严重告警的 IP 计为严重攻击源。
+  // 6 张对称核心 KPI 卡片（合并冗余计数、强化视觉层级，彻底消除截断与孤岛卡片）
+  const dis = o.success_dismissed || 0;
+  const rawSucc = o.success_raw || (t.success + dis);
+  const succSub = dis > 0 ? (t.success > 0 ? `已消减 ${numShort(dis)} · 累计 ${numShort(rawSucc)}` : `已全部消减 ${numShort(dis)} 次`) : '点击查看明细并核查处置';
+  const succTag = t.success > 0 ? [`近 1h ${numShort(o.recent_success || 0)}`, 'risk'] : ['已清零', 'good'];
+  const fDis = o.findings_dismissed || 0;
+  const surfSub = fDis > 0 ? `待处置 ${numShort(o.findings)} · 已消减 ${numShort(fDis)}` : `风险发现 ${numShort(o.findings)} 项`;
+  const highSrc = (lc.critical || 0) + (lc.high || 0);
+  const ipsTitle = lastIPS ? (lastIPS.mode === 'ips' ? 'IPS 拦截' : lastIPS.mode === 'ids' ? 'IDS 监测' : '未启用') : 'IDS 监测';
+  const ipsColor = lastIPS ? (lastIPS.block_leaking > 0 ? LV_COLOR.high : lastIPS.mode === 'ips' ? '#52c41a' : 'var(--hl)') : 'var(--hl)';
+  const ipsTag = lastIPS
+    ? (lastIPS.mode === 'ips' ? [`封禁 ${num(lastIPS.block_active)}`, lastIPS.block_leaking ? 'warn' : 'good'] : [`${num(lastIPS.ids_rules_total)} 规则`, ''])
+    : ['监测中', ''];
+  const ipsSub = lastIPS
+    ? `虚拟补丁 ${num(lastIPS.shield_block)}/${num(lastIPS.shield_total)} · 代理 ${num(lastIPS.agents_online)}/${num(lastIPS.agents_total)}`
+    : '点击配置联动封禁与虚拟补丁';
+
   const kpis = [
-    // 副标题按万 / 亿显示（numShort），提示里给出精确值
-    ['总事件', numBig(t.events), `Web ${numShort(t.web)} · 防火墙 ${numShort(t.firewall)}`, 'var(--hl)',
-      `共 ${num(t.events)} 条（Web ${num(t.web)} · 防火墙 ${num(t.firewall)}）。点击查看各日志数据源的采集与解析情况`, 'sources:'],
-    ['攻击事件', numBig(t.attacks), `严重 ${numShort(sc.critical || 0)} · 高危 ${numShort(sc.high || 0)} · 中危 ${numShort(sc.medium || 0)}`, LV_COLOR.high,
-      `共 ${num(t.attacks)} 次。按告警等级统计的攻击命中次数：严重 ${num(sc.critical || 0)} · 高危 ${num(sc.high || 0)} · 中危 ${num(sc.medium || 0)} · 低危 ${num(sc.low || 0)}；近 1 小时 ${num(o.recent.attacks)} 次`, 'alerts:'],
-    ['攻击源 IP', num(o.attackers), `独立来源 ${numShort(o.unique_ips)} · 近 1 小时活跃 ${numShort(o.recent.attackers)}`, '#ffc53d',
-      `攻击源 ${num(o.attackers)} 个；独立来源 ${num(o.unique_ips)} 个（含正常访客）· 近 1 小时活跃 ${num(o.recent.attackers)} 个`, 'attackers:'],
-    ['高危以上攻击源', num((lc.critical || 0) + (lc.high || 0)), `严重 ${numShort(lc.critical || 0)} · 高危 ${numShort(lc.high || 0)}`, LV_COLOR.critical,
-      `按攻击源 IP 的综合威胁等级统计：严重 ${num(lc.critical || 0)} · 高危 ${num(lc.high || 0)} · 中危 ${num(lc.medium || 0)} · 低危 ${num(lc.low || 0)}。触发过高危告警的 IP 至少为高危`, 'attackers:high'],
-    ['攻击拦截率', `${o.block_rate}%`, `已拦截 ${numShort(t.blocked)}`, o.block_rate >= 80 ? '#52c41a' : o.block_rate >= 40 ? 'var(--hl)' : LV_COLOR.medium, `已拦截 ${num(t.blocked)} 次，点击查看已拦截的告警`, 'alerts:blocked'],
-    (() => {
-      const dis = o.success_dismissed || 0;
-      const raw = o.success_raw || (t.success + dis);
-      const sub = dis > 0 ? (t.success > 0 ? `已消减 ${numShort(dis)} · 待核查` : `已全部消减 ${numShort(dis)} 次`) : '需优先排查是否失陷';
-      const tip = dis > 0
-        ? `待核查 ${num(t.success)} 次 · 已消减/处置 ${num(dis)} 次（累计检出 ${num(raw)} 次）。点击查看疑似成功明细并核查消减`
-        : '需优先排查是否失陷，点击查看疑似成功明细并支持核查消减';
-      return ['疑似成功攻击', num(t.success), sub, t.success > 0 ? LV_COLOR.critical : '#52c41a', tip, 'alerts:success'];
-    })(),
-    (() => {
-      const fDis = o.findings_dismissed || 0;
-      const sub = fDis > 0 ? (o.findings > 0 ? `待处置 ${numShort(o.findings)} · 已消减 ${numShort(fDis)}` : `已全部消减 ${numShort(fDis)} 项`) : `风险发现 ${numShort(o.findings)} 项`;
-      const tip = fDis > 0
-        ? `待处置风险发现 ${num(o.findings)} 项 · 已处置消减 ${num(fDis)} 项。点击进入攻击面分析继续处置或恢复`
-        : `待处置风险发现 ${num(o.findings)} 项，点击进入攻击面分析并支持处置消减`;
-      return ['攻击面风险指数', `${o.surface_score}`, sub,
-        o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a', tip, 'surface:'];
-    })(),
-    ['攻击来源地域', num(o.country_count), `国家/地区 · 城市 ${numShort(o.city_count)}`, 'var(--hl)', '点击查看全部攻击源（可在下方“来源国家/地区”“攻击来源城市”图表中点击具体地域）', 'attackers:'],
+    ['攻击事件', numBig(t.attacks), `总事件 ${numShort(t.events)}`, '', `严重 ${numShort(sc.critical || 0)} · 高危 ${numShort(sc.high || 0)} · 中危 ${numShort(sc.medium || 0)}`, LV_COLOR.high,
+      `累计攻击 ${num(t.attacks)} 次（总事件 ${num(t.events)}：Web ${num(t.web)} · 防火墙 ${num(t.firewall)}）；严重 ${num(sc.critical || 0)} · 高危 ${num(sc.high || 0)} · 中危 ${num(sc.medium || 0)}`, 'alerts:'],
+    ['攻击源 IP', num(o.attackers), `高危+ ${numShort(highSrc)}`, highSrc > 0 ? 'warn' : '', `活跃高危 ${numShort(o.active_high || 0)} · ${num(o.country_count)} 国家/地区`, '#ffc53d',
+      `攻击源 ${num(o.attackers)} 个（独立来源 ${num(o.unique_ips)} 个）；高危以上 ${num(highSrc)} 个（严重 ${num(lc.critical || 0)} · 高危 ${num(lc.high || 0)}）；覆盖 ${num(o.country_count)} 个国家/地区、${num(o.city_count)} 个城市`, 'attackers:'],
+    ['攻击拦截率', `${o.block_rate}%`, `已拦截 ${numShort(t.blocked)}`, o.block_rate >= 70 ? 'good' : '', `Web ${numShort(t.web)} · 防火墙 ${numShort(t.firewall)}`,
+      o.block_rate >= 80 ? '#52c41a' : o.block_rate >= 40 ? 'var(--hl)' : LV_COLOR.medium, `已拦截 ${num(t.blocked)} 次，点击查看已拦截的告警`, 'alerts:blocked'],
+    ['疑似成功攻击', num(t.success), succTag[0], succTag[1], succSub, t.success > 0 ? LV_COLOR.critical : '#52c41a',
+      dis > 0 ? `待核查 ${num(t.success)} 次 · 已消减/处置 ${num(dis)} 次（累计检出 ${num(rawSucc)} 次）` : '需优先核查是否失陷，点击明细支持一键消减', 'alerts:success'],
+    ['攻击面风险', `${o.surface_score}`, o.compromised > 0 ? `失陷 ${num(o.compromised)}` : '风险指数', o.compromised > 0 || o.surface_score >= 60 ? 'risk' : o.surface_score >= 30 ? 'warn' : 'good', surfSub,
+      o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a',
+      `攻击面风险指数 ${o.surface_score}；待处置风险发现 ${num(o.findings)} 项（已消减 ${num(fDis)} 项）；疑似失陷资产 ${num(o.compromised)} 个`, 'surface:'],
+    ['IDS / IPS 防护', ipsTitle, ipsTag[0], ipsTag[1], ipsSub, ipsColor,
+      lastIPS ? `模式 ${ipsTitle} · 生效封禁 ${num(lastIPS.block_active)} · 封禁拦截 ${num(lastIPS.block_hits)} 次 · 虚拟补丁拦截 ${num(lastIPS.shield_block)} / ${num(lastIPS.shield_total)}` : '点击进入 IDS / IPS 联动防护中心', 'protect:'],
   ];
-  $('#kpis').innerHTML = kpis.map(([l, v, s, c, tip, go]) => `<div class="kpi${go ? ' clickable' : ''}"${go ? ` data-go="${go}"` : ''} title="${esc(tip || s)}"><div class="label">${l}</div><div class="value" style="color:${c}">${v}</div><div class="sub">${esc(s)}</div></div>`).join('');
+  $('#kpis').innerHTML = kpis.map(([l, v, tag, tagCls, s, c, tip, go]) =>
+    `<div class="kpi${go ? ' clickable' : ''}" style="--kc:${c}"${go ? ` data-go="${go}"` : ''} title="${esc(tip || s)}">`
+    + `<div class="kpi-head"><span class="label">${esc(l)}</span>${tag ? `<span class="kpi-tag ${tagCls}">${esc(tag)}</span>` : ''}</div>`
+    + `<div class="value" style="color:${c}">${v}</div><div class="sub">${esc(s)}</div></div>`).join('');
   const tb = $('#threatBadge');
   tb.innerHTML = `威胁等级 <b>${esc(LV[o.threat_level] === '信息' ? '安全' : LV[o.threat_level])}</b> · ${o.threat_index}`;
   const tc = LV_COLOR[o.threat_level] || '#52c41a';
@@ -594,25 +658,19 @@ function renderSituation() {
     : o.recent_success > 0 ? `近 1 小时出现 ${o.recent_success} 次疑似成功攻击，请尽快核查`
       : lvl === 'critical' || lvl === 'high' ? '攻击活动频繁，请关注高危攻击源并及时封禁'
         : lvl === 'medium' ? '存在持续的攻击活动，整体可控' : '整体态势平稳';
-  // 环比放在数字右侧，各卡片保持同样的两行高度
-  const item = (go, label, value, extra = '', cls = '') => `<button type="button" class="sit-item ${cls}" data-sit="${go}"><span>${label}</span><div class="sit-val"><b>${value}</b>${extra}</div></button>`;
-  const ipsCard = (() => {
-    if (!lastIPS) return '';
-    const ipMode = lastIPS.mode === 'ips' ? 'IPS 拦截' : lastIPS.mode === 'ids' ? 'IDS 监测' : '未启用';
-    const ipExtra = lastIPS.mode === 'ips'
-      ? `<em>封禁 ${num(lastIPS.block_active)} · 补丁 ${num(lastIPS.shield_block)}</em>`
-      : `<em>${num(lastIPS.ids_rules_total)} 条规则</em>`;
-    const cls = lastIPS.block_leaking > 0 ? 'warn' : lastIPS.mode === 'ips' ? 'good' : '';
-    return item('protect', 'IDS / IPS 防护', ipMode, ipExtra, cls);
-  })();
-  $('#situation').innerHTML = `<div class="sit-verdict" style="--c:${o.compromised ? LV_COLOR.critical : LV_COLOR[lvl] || '#52c41a'}"><span>态势研判</span><b>${esc(verdict)}</b></div>`
-    + item('trend', '近 1 小时攻击', num(cur), delta)
-    + item('new', '新增攻击源', num(o.new_attackers))
-    + item('high', '活跃高危攻击源', num(o.active_high), '', o.active_high ? 'warn' : '')
-    + item('success', '近 1 小时疑似成功', num(o.recent_success), '', o.recent_success ? 'risk' : '')
-    + item('comp', '疑似失陷资产', num(o.compromised), '', o.compromised ? 'risk' : '')
-    + ipsCard
-    + (a ? item('assess', '安全评分', `${a.score}<small> ${esc(a.grade)} ${esc(a.grade_label)}</small>`, '', a.score < 60 ? 'risk' : a.score < 80 ? 'warn' : 'good') : '');
+  const accentColor = o.compromised ? LV_COLOR.critical : LV_COLOR[lvl] || '#52c41a';
+  const sitEl = $('#situation');
+  sitEl.style.setProperty('--sc', accentColor);
+  const pill = (go, label, value, extra = '', cls = '') =>
+    `<button type="button" class="sit-item ${cls}" data-sit="${go}"><span>${label}</span><b>${value}</b>${extra}</button>`;
+  sitEl.innerHTML = `<button type="button" class="sit-verdict" data-sit="${o.compromised ? 'comp' : 'assess'}"><i class="sit-dot"></i><span>态势研判</span><b title="${esc(verdict)}">${esc(verdict)}</b></button>`
+    + '<div class="sit-pills">'
+    + (a ? pill('assess', '安全评分', `${a.score}<small>${esc(a.grade)} ${esc(a.grade_label)}</small>`, '', a.score < 60 ? 'risk' : a.score < 80 ? 'warn' : 'good') : '')
+    + pill('comp', '疑似失陷', num(o.compromised), '', o.compromised ? 'risk' : 'good')
+    + pill('trend', '近 1h 攻击', num(cur), delta)
+    + pill('new', '新增攻击源', num(o.new_attackers))
+    + pill('success', '近 1h 成功', num(o.recent_success), '', o.recent_success ? 'risk' : '')
+    + '</div>';
 }
 $('#situation').addEventListener('click', (e) => {
   const b = e.target.closest('[data-sit]');
@@ -2001,7 +2059,7 @@ async function loadSources() {
             : '外部流量命中该策略被放行，但没有转发到任何内部服务：通常是出站策略的源安全域 / 源地址配置过宽，建议限定为内网安全域'}</div></div>`).join('')
       : '未开启 <span class="muted">（exposure.reach_check: false）</span>'}</div>
     <div class="k">告警归档</div><div>${meta.archive ? 'PostgreSQL（历史告警可在“告警事件 → 历史告警”中查询与导出）' : '未启用 <span class="muted">（配置 archive.dsn 后可长期留存与检索历史告警）</span>'}</div>
-    <div class="k">支持的日志格式</div><div>Web / 代理 / WAF：nginx、Apache、IIS W3C、HAProxy（HTTP/TCP）、Envoy / Istio、APISIX、Kong、Nginx Proxy Manager、Cloudflare Logpush、雷池/云 WAF JSON、ModSecurity、naxsi、OpenResty Lua WAF、netsa-shield 虚拟补丁日志；防火墙 / IDS / IPS：CEF / LEEF 标准安全设备日志、Suricata / Snort、Zeek（TSV/JSON）、iptables / UFW / firewalld / nftables、pfSense / OPNsense、Windows 防火墙、Cisco ASA / FTD、Palo Alto、FortiGate / 华为 USG / H3C / 深信服 / 山石；主机 / 云原生 / 身份与数据库：Linux SSH / sudo / su、Windows 安全事件与 AD Kerberos（4768/4769）、Sysmon / auditd / Wazuh、Kubernetes API 审计、Falco 容器运行时 IDS、AWS CloudTrail / 阿里云 ActionTrail / 腾讯云 CloudAudit / 华为云 CTS、JumpServer 堡垒机、Postfix / Dovecot / Exchange 邮件网关、MySQL / PostgreSQL / MSSQL / Redis / MongoDB 登录、BIND / dnsmasq / CoreDNS / Windows DNS；另支持 NetFlow / IPFIX / sFlow 流量采集与 HTTP Webhook 推送（<code>POST /api/ingest/webhook</code>）</div>
+    <div class="k">支持的日志格式</div><div>Web / 代理 / WAF：nginx、Apache、IIS W3C、HAProxy（HTTP/TCP）、Envoy / Istio、APISIX、Kong、Nginx Proxy Manager、Cloudflare Logpush、雷池/云 WAF JSON、ModSecurity、naxsi、OpenResty Lua WAF、netsa-shield 虚拟补丁日志；防火墙 / IDS / IPS：CEF / LEEF 标准安全设备日志、Suricata / Snort、Zeek（TSV/JSON）、iptables / UFW / firewalld / nftables、pfSense / OPNsense、Windows 防火墙、Cisco ASA / FTD、Palo Alto、FortiGate / 华为 USG / H3C / 深信服 / 山石；主机 / 服务器 / 云原生 / 数据库与邮件：Linux SSH / sudo / su / cron / systemd-journald、Windows 安全事件与 AD Kerberos（4768/4769）、Sysmon / auditd / Wazuh、Kubernetes API 审计、Falco 容器运行时 IDS、AWS CloudTrail / 阿里云 ActionTrail / 腾讯云 CloudAudit / 华为云 CTS、JumpServer 堡垒机、Postfix / Dovecot / Exchange、MySQL / PostgreSQL / MSSQL / Redis / MongoDB、BIND / dnsmasq / CoreDNS / Windows DNS；AI 推理审计：阿里云百炼 / 腾讯云混元 / 华为云 ModelArts·盘古 / AWS Bedrock / Azure OpenAI / One-API / LiteLLM / vLLM / Ollama 及 Web 推理体；接入通道：文件跟踪、Syslog、NetFlow/IPFIX/sFlow、Kafka（含阿里云 SLS / 腾讯云 CLS / 华为云 LTS 协议）、Redis（List / Stream / PubSub）与 HTTP Webhook（<code>POST /api/ingest/webhook</code>，支持 GZIP）</div>
     <div class="k">日志时区</div><div>${esc(meta.timezone || '系统时区')}</div>
     <div class="k">版本</div><div>netsa ${esc(meta.version)} · ${esc(rt.go || '')} · 启动于 ${esc(fmtTime(meta.started))}</div></div>`;
   if (meta.archive) await loadArchiveStatus();
@@ -3098,7 +3156,8 @@ function openFromHash() {
   // #tab=assess：日报消息中的“查看安全评估”链接
   // #tab=incidents&incident=12：事件超时提醒中的链接；#tab=sources：数据源断流通知
   const t = /^#tab=(\w+)((?:&[\w=%.-]*)*)$/.exec(location.hash);
-  if (t && loaders[t[1]] && !$('#tabs [data-tab="' + t[1] + '"]').hidden) {
+  const parentBtn = t ? $('#tabs [data-tab="' + parentNavOf(t[1]) + '"]') : null;
+  if (t && loaders[t[1]] && canViewTab(t[1]) && (!parentBtn || !parentBtn.hidden)) {
     hashParams = new URLSearchParams(t[2].slice(1));
     switchTab(t[1]);
     return;

@@ -267,3 +267,39 @@ exposure:
 - 为什么不主动连接探测端口：netsa 位于内网，探测自己的公网地址依赖回流 NAT；而且很多端口只对特定来源开放，内部测得的结果和攻击者看到的不一致。一旦误判为“不通”，真实攻击就不会再告警。用防火墙自身记录的会话证据更可靠，也不会对生产网络产生额外流量。
 - 华为建议同时开启会话日志（会话结束时输出收发包计数）。策略匹配日志（`POLICYPERMIT`）只有安全域，没有应答计数。
 - 关闭：`exposure.reach_check: false`。指标 `netsa_exposure_unreached_total`。
+
+## 高吞吐队列与多云日志平台（Kafka / Redis / 阿里云 SLS / 腾讯云 CLS / 华为云 LTS）
+
+除本地文件、Syslog 与 HTTP Webhook 外，`netsa` 原生支持从集中式消息队列与主流公有云日志平台高吞吐消费日志，支持在 **「数据接入 → 队列与云日志平台」** 页面热启停或在 `configs/config.yaml` 的 `queues` 段声明：
+
+| 平台 / 通道 | `provider` / `mode` | 自动拆包与元数据保留 |
+|---|---|---|
+| **阿里云 SLS** | `provider: aliyun_sls` | 自动拼装 SLS Kafka 协议端点（`:10012` + TLS + SASL-PLAIN），解包 `{"logs":[...]}` 与 `__source__` / `__topic__` / `__tag__:__hostname__` 外层字段 |
+| **腾讯云 CLS** | `provider: tencent_cls` | 自动拼装 CLS Kafka 消费协议与 `SecretId#SecretKey` 认证，解包 `{"LogGroupList":[...]}` 与 `__CONTENT__` / `__SOURCE__` / `__HOSTNAME__` |
+| **华为云 LTS** | `provider: huawei_lts` | 直连 LTS 转储目标 DMS Kafka，解包 `{"events":[...]}` 与 `log_group_id` / `host_ip` / `host_name` 外层字段 |
+| **标准 Kafka / CKafka / DMS** | `kafka` / `aliyun_kafka` / `tencent_ckafka` / `huawei_dms` | 支持 SASL `PLAIN` / `SCRAM-SHA-256` / `SCRAM-SHA-512` 与 TLS，自动拆包 JSON 数组、NDJSON、CloudTrail `Records` |
+| **Redis 队列** | `mode: list` / `stream` / `pubsub` | 纯 Go RESP2 实现，兼容 Filebeat / Logstash / Fluent Bit Redis 输出，支持 ACL 认证、TLS、`XREADGROUP` 消费组确认与断线重连 |
+| **HTTP Webhook（含 GZIP）** | `POST /api/ingest/webhook` | 支持 `Content-Encoding: gzip`（16 MB 防炸弹上限）、`?provider=` 与上述全部云日志批量信封格式 |
+
+完整 YAML 配置模板见[使用与配置指南 → 高吞吐队列与多云日志平台接入](configuration.md#高吞吐队列与多云日志平台接入kafka--redis--阿里-sls--腾讯-cls--华为-lts)。
+
+## 服务器系统日志深度审计（journald / cron / systemd / 混杂模式）
+
+当服务器通过 `rsyslog`、`systemd-journald`（JSON 导出）、阿里云 Logtail、腾讯云 LogListener 或华为云 ICAgent 将主机系统日志汇入 `netsa` 后，`ServerAudit` 与外层拆包器自动处理以下高价值服务器安全信号（常规系统运行日志自动跳过，不计入解析失败）：
+
+- **`systemd-journald` JSON 自动拆包**：还原 `MESSAGE`、`_HOSTNAME`、`SYSLOG_IDENTIFIER`、`_PID`、`_UID` 与微秒级 `__REALTIME_TIMESTAMP`，内层自动交由 SSH / `sudo` / `ServerAudit` / `firewall` 解析器处理。
+- **恶意计划任务持久化（ATT&CK `T1053.003`）**：检测 `CRON` / `CROND` 执行 `curl|sh`、`wget|bash`、`/dev/tcp` 反弹 Shell、`base64 -d` 解码执行、`python -c`、`nc -e` 等高危载荷，以及异常 `crontab` 编辑行为。
+- **停用安全与防火墙服务（ATT&CK `T1562.001`）**：检测 `systemd` 停止或关闭 `firewalld`、`ufw`、`iptables`、`nftables`、`auditd`、`wazuh-agent`、`falco`、`ossec`、`aegis`（阿里云安骑士）、`yunjing`（腾讯云主机安全）、`hss`（华为云主机安全）等安全守护进程。
+- **临时目录持久化服务（ATT&CK `T1543.002`）**：检测 `systemd` 启动位于 `/tmp/`、`/var/tmp/`、`/dev/shm/` 下的可疑二进制或脚本。
+- **网卡混杂模式嗅探（ATT&CK `T1040`）**：检测内核 `device eth0 entered promiscuous mode` 或 `auditd` `ANOM_PROMISCUOUS` 异常流量监听事件。
+
+## AI 推理调用会话审计日志
+
+为企业大模型调用提供完整可视化与 OWASP LLM 风险监测，支持以下日志源自动识别（`type: auto` 或显式 `type: ai`）：
+
+- **云厂商大模型平台**：阿里云百炼 / DashScope、腾讯云混元、华为云 ModelArts / 盘古、AWS Bedrock `ModelInvocationLog`、Azure OpenAI；
+- **AI 网关与代理层**：One-API / New-API、LiteLLM、Higress / APISIX / Kong AI Proxy；
+- **自建推理引擎**：vLLM、Ollama（含 GIN 访问日志与 `/api/pull`、`/api/delete` 模型管理操作检测）；
+- **Nginx 反向代理透传**：当 Nginx JSON 访问日志开启 `"request_body":"$request_body"` 且命中 `/v1/chat/completions`、`/v1/messages`、`/api/chat` 等 LLM 路径时，自动提取 `model` 与脱敏 Prompt 摘要写入 AI 推理会话审计。
+
+安全告警覆盖 **提示词注入 / 越狱**、**敏感凭证/私钥外泄**、**PII 个人敏感信息外泄**、**公网模型管理接口篡改暴露**、**未授权推理调用** 与 **单次海量 Token 滥用**，详情见[AI 使用与推理会话审计](ai-usage.md)。

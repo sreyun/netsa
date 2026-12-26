@@ -107,6 +107,52 @@ syslog:
   #  - cidr: 203.0.113.66
   #    action: block         # 阻止：任何模式下都拒绝该来源
 
+# 集中式队列与云日志平台消费（高吞吐场景，也可在页面「数据接入 → 队列与云日志平台」在线配置并即时生效）：
+# 支持标准 Kafka、阿里云 SLS / Kafka、腾讯云 CLS / CKafka、华为云 LTS（转储 DMS Kafka）以及 Redis（List / Stream / PubSub）。
+# 密钥建议优先通过 *_env 环境变量注入，避免明文落盘；详细对接示例见 docs/configuration.md。
+queues:
+  kafka: []
+  #  # 1. 阿里云 SLS（开启 Kafka 消费协议）：自动拼装 <project>.<region>.log.aliyuncs.com:10012 并启用 TLS + SASL-PLAIN
+  #  - name: aliyun-sls-prod
+  #    provider: aliyun_sls          # kafka | aliyun_sls | tencent_cls | huawei_lts | aliyun_kafka | tencent_ckafka | huawei_dms
+  #    region: cn-hangzhou
+  #    project: my-sls-project
+  #    topics: ["nginx-access", "ai-gateway-audit", "linux-syslog"]
+  #    group: netsa-soc
+  #    access_key_env: ALIYUN_SLS_AK
+  #    access_secret_env: ALIYUN_SLS_SK
+  #    type: auto                    # auto | nginx | firewall | auth | dns | ai
+  #    start_offset: latest          # latest | earliest
+  #  # 2. 腾讯云 CLS（开启 Kafka 消费协议）：username 为日志集 ID，password 为 SecretId#SecretKey
+  #  - name: tencent-cls-prod
+  #    provider: tencent_cls
+  #    region: ap-shanghai
+  #    logset_id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+  #    topics: ["cls-topic-id-1"]
+  #    group: netsa-soc
+  #    access_key_env: TENCENT_SECRET_ID
+  #    access_secret_env: TENCENT_SECRET_KEY
+  #  # 3. 华为云 LTS（LTS 转储至 DMS Kafka 后直连消费）
+  #  - name: huawei-lts-prod
+  #    provider: huawei_lts
+  #    brokers: ["10.0.10.21:9093", "10.0.10.22:9093"]
+  #    topics: ["lts-server-logs", "lts-modelarts-audit"]
+  #    group: netsa-soc
+  #    sasl_mechanism: scram-sha-512 # plain | scram-sha-256 | scram-sha-512
+  #    username: netsa-consumer
+  #    password_env: HUAWEI_DMS_PASSWORD
+  #    tls: true
+  redis: []
+  #  # Redis List（BLPOP/BRPOP，兼容 Filebeat / Logstash / Fluent Bit Redis Output）或 Stream（XREADGROUP）或 PubSub
+  #  - name: redis-log-bus
+  #    addr: "127.0.0.1:6379"
+  #    mode: list                    # list | stream | pubsub
+  #    keys: ["netsa:logs:nginx", "netsa:logs:ai-audit", "netsa:logs:server"]
+  #    password_env: NETSA_REDIS_PASSWORD
+  #    db: 0
+  #    batch_size: 128
+  #    tls: false
+
 # 流量采集（NetFlow v5 / v9、IPFIX、sFlow v5，UDP）：用于带宽型 DDoS、东西向与出站流量统计。监听地址为空时不启用。
 # 同一（源、目的、目的端口、协议）的流在合并窗口内合并为一个事件；字节数与包数按采样率还原
 # （设备在选项模板中报告的采样率、sFlow 样本自带的采样率，或下面按设备配置的采样率）。

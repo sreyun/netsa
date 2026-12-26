@@ -31,6 +31,7 @@ type Config struct {
 	SourceRoots []string        `yaml:"source_roots"`
 	Syslog      SyslogConfig    `yaml:"syslog"`
 	Flow        FlowConfig      `yaml:"flow"`
+	Queues      QueuesConfig    `yaml:"queues"`
 	Deception   DeceptionConfig `yaml:"deception"`
 	RealIP      RealIPConfig    `yaml:"real_ip"`
 	Geo         GeoConfig       `yaml:"geo"`
@@ -671,6 +672,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("rawlog 配置超出范围：retention_days 为 0 至 3650，max_size_gb 不能为负数")
 	}
 	if err := c.validateSyslog(); err != nil {
+		return err
+	}
+	if err := c.validateQueues(); err != nil {
 		return err
 	}
 	if _, err := ParseSilence(c.Alert.SourceSilence, 0); err != nil {

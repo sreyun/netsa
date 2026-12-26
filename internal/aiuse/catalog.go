@@ -144,6 +144,7 @@ var builtin = []Service{
 	{ID: "jimeng", Name: "即梦", Vendor: "字节跳动", Category: CatImage, Region: RegionDomestic, Domains: []string{"jimeng.jianying.com"}},
 	{ID: "yuanbao", Name: "腾讯元宝", Vendor: "腾讯", Category: CatChat, Region: RegionDomestic, Domains: []string{"yuanbao.tencent.com"}},
 	{ID: "hunyuan", Name: "腾讯混元 API", Vendor: "腾讯", Category: CatAPI, Region: RegionDomestic, Domains: []string{"hunyuan.tencentcloudapi.com", "api.hunyuan.cloud.tencent.com"}},
+	{ID: "modelarts", Name: "华为云 ModelArts / 盘古", Vendor: "华为云", Category: CatAPI, Region: RegionDomestic, Domains: []string{"modelarts.*.myhuaweicloud.com", "maas.*.myhuaweicloud.com", "pangu.*.myhuaweicloud.com"}},
 	{ID: "codebuddy", Name: "腾讯云 AI 代码助手", Vendor: "腾讯", Category: CatCoding, Region: RegionDomestic, Domains: []string{"copilot.tencent.com"}},
 	{ID: "chatglm", Name: "智谱清言", Vendor: "智谱", Category: CatChat, Region: RegionDomestic, Domains: []string{"chatglm.cn", "chat.z.ai"}},
 	{ID: "bigmodel", Name: "智谱开放平台", Vendor: "智谱", Category: CatAPI, Region: RegionDomestic, Domains: []string{"open.bigmodel.cn", "api.z.ai"}},

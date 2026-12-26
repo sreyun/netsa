@@ -209,13 +209,15 @@ type Manager struct {
 	order    []string            // 目录顺序
 	match    atomic.Pointer[matcher]
 
-	cells      map[cellKey]*cell
-	minDay     day
-	flows      map[flowKey]flowVal
-	pairs      map[pairKey]*pairVal
-	svcSeen    map[string]*seen
-	candidates map[string]*Candidate
-	endpoints  map[string]*Endpoint
+	cells         map[cellKey]*cell
+	minDay        day
+	flows         map[flowKey]flowVal
+	pairs         map[pairKey]*pairVal
+	svcSeen       map[string]*seen
+	candidates    map[string]*Candidate
+	endpoints     map[string]*Endpoint
+	sessions      []AISession
+	nextSessionID uint64
 
 	hasPairs  atomic.Bool // 学到过“终端 + 目的地址”：之前的会话日志不需要加锁查找
 	dropped   int64       // 超过上限没有记录的
@@ -373,6 +375,12 @@ func internal(ip string) bool { return ip != "" && geo.IsPrivate(ip) }
 func (m *Manager) Observe(ev *model.Event) {
 	if m == nil || ev == nil || ev.Replay || ev.Response {
 		return
+	}
+	if ev.AI != nil {
+		m.observeAI(ev)
+		if ev.Kind == model.KindAI {
+			return
+		}
 	}
 	switch {
 	case ev.Kind == model.KindDNS:
@@ -892,6 +900,17 @@ func (m *Manager) Prune() {
 			delete(m.endpoints, k)
 			m.dirty = true
 		}
+	}
+	if len(m.sessions) > 0 {
+		kept := m.sessions[:0]
+		for _, s := range m.sessions {
+			if !s.Time.Before(old) {
+				kept = append(kept, s)
+			} else {
+				m.dirty = true
+			}
+		}
+		m.sessions = kept
 	}
 	sweep(m.flows, now.Unix())
 	sweep(m.pairs, now.Unix())

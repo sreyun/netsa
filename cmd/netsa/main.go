@@ -72,7 +72,7 @@ import (
 
 // version 是构建版本号。默认值用于本地构建；镜像构建通过
 // -ldflags "-X main.version=<tag>" 注入，`netsa version` 与 /api/meta 都会显示注入后的值。
-var version = "1.23.0"
+var version = "1.24.0"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `netsa %s —— 网络安全态势感知与攻击面分析系统
@@ -172,7 +172,8 @@ type app struct {
 	block     *block.Manager
 	playbooks *playbook.Engine
 	api       *api.Server
-	srcui     *srcui.Store // 页面添加的数据源（只在实时服务中启用）
+	srcui     *srcui.Store      // 页面添加的数据源（只在实时服务中启用）
+	queuesui  *srcui.QueueStore // 页面添加的 Kafka / Redis / 云日志平台队列消费通道
 }
 
 func build(cfg *config.Config) (*app, error) {
@@ -389,7 +390,7 @@ func (a *app) server(listen string) (*http.Server, error) {
 		Cfg: a.cfg, Store: a.store, Ingest: a.ingest, Pipeline: a.pipe, Geo: a.geo, Engine: a.engine,
 		RDAP: a.rdap, Static: staticFS(a.cfg), Version: version, Broker: a.broker, Notifier: a.notifier,
 		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
-		SourcesUI: a.srcui, Guard: guard.NewRegistry(dataFile(a.cfg, "", "guard-agents.json")),
+		SourcesUI: a.srcui, QueuesUI: a.queuesui, Guard: guard.NewRegistry(dataFile(a.cfg, "", "guard-agents.json")),
 	}
 	// 虚拟补丁（netsa shield）的模式设置；文件损坏时按默认（观察）重新开始，不影响服务启动
 	if st, err := shield.New(dataFile(a.cfg, "", "shield.json")); err != nil {
@@ -699,6 +700,40 @@ func cmdServe(args []string) error {
 	}
 	if err := a.ingest.StartFlow(ctx, cfg.Flow); err != nil {
 		return fmt.Errorf("启动流量采集失败: %w", err)
+	}
+	// 配置文件中的高吞吐日志队列（Kafka / 云日志平台 / Redis）
+	for _, kc := range cfg.Queues.Kafka {
+		if err := a.ingest.StartKafka(ctx, kc); err != nil {
+			return fmt.Errorf("启动 Kafka 队列 %s 失败: %w", kc.Name, err)
+		}
+	}
+	for _, rc := range cfg.Queues.Redis {
+		if err := a.ingest.StartRedis(ctx, rc); err != nil {
+			return fmt.Errorf("启动 Redis 队列 %s 失败: %w", rc.Name, err)
+		}
+	}
+	// 页面添加的队列与云日志平台通道（保存在状态目录的 queues-ui.json，权限 0600）
+	a.queuesui = srcui.NewQueueStore(dataFile(cfg, "", "queues-ui.json"),
+		func(kc config.KafkaSourceConfig) (func(), error) {
+			cctx, cancel := context.WithCancel(ctx)
+			if err := a.ingest.StartKafka(cctx, kc); err != nil {
+				cancel()
+				return nil, err
+			}
+			return func() { cancel(); a.ingest.RemoveGroup("queue:kafka:" + strings.TrimSpace(kc.Name)) }, nil
+		},
+		func(rc config.RedisSourceConfig) (func(), error) {
+			cctx, cancel := context.WithCancel(ctx)
+			if err := a.ingest.StartRedis(cctx, rc); err != nil {
+				cancel()
+				return nil, err
+			}
+			return func() { cancel(); a.ingest.RemoveGroup("queue:redis:" + strings.TrimSpace(rc.Name)) }, nil
+		},
+		cfg.Queues,
+	)
+	for _, err := range a.queuesui.Load() {
+		log.Printf("[queue] %v", err)
 	}
 
 	srv, err := a.server(cfg.Server.Listen)

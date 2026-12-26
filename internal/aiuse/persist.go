@@ -52,6 +52,8 @@ type savedFile struct {
 	Cells      []savedCell       `json:"cells,omitempty"`
 	Candidates []savedCandidate  `json:"candidates,omitempty"`
 	Endpoints  []savedEndpoint   `json:"endpoints,omitempty"`
+	Sessions   []AISession       `json:"sessions,omitempty"`
+	NextSessID uint64            `json:"next_session_id,omitempty"`
 	BytesSeen  bool              `json:"bytes_seen,omitempty"`
 	SNISeen    bool              `json:"sni_seen,omitempty"`
 	Dropped    int64             `json:"dropped,omitempty"`
@@ -159,6 +161,21 @@ func (m *Manager) restore(sf *savedFile) {
 		cp := e
 		m.endpoints[e.Host+"|"+e.Kind] = &cp
 	}
+	for _, s := range sf.Sessions {
+		if len(m.sessions) >= maxSessions {
+			break
+		}
+		if m.dayOf(s.Time) < cut {
+			continue
+		}
+		m.sessions = append(m.sessions, s)
+		if s.ID > m.nextSessionID {
+			m.nextSessionID = s.ID
+		}
+	}
+	if sf.NextSessID > m.nextSessionID {
+		m.nextSessionID = sf.NextSessID
+	}
 	m.bytesSeen, m.sniSeen, m.dropped = sf.BytesSeen, sf.SNISeen, sf.Dropped
 	m.lastSave = m.now()
 }
@@ -166,6 +183,7 @@ func (m *Manager) restore(sf *savedFile) {
 // snapshotLocked 复制要保存的状态（调用方持锁）；编码与写文件在锁外进行。
 func (m *Manager) snapshotLocked() *savedFile {
 	sf := &savedFile{Version: fileVersion, Services: append([]Service(nil), m.uiSvcs...), Policies: map[string]string{}, Seen: map[string]*seen{},
+		Sessions: append([]AISession(nil), m.sessions...), NextSessID: m.nextSessionID,
 		BytesSeen: m.bytesSeen, SNISeen: m.sniSeen, Dropped: m.dropped}
 	for k, v := range m.uiPol {
 		sf.Policies[k] = v

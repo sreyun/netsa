@@ -87,6 +87,11 @@ var catFloor = map[string]model.Severity{
 	"恶意文件":    model.SevHigh,
 	"账号盗用":    model.SevMedium, // 不可能的旅行、新国家登录、多地并发：需要核实是否为出差、代理
 	"诱饵命中":    model.SevMedium, // 诱饵本身不承载业务：访问即说明在搜集信息，等级由诱饵类型给出
+	// AI 推理安全检测（OWASP LLM Top 10）
+	"AI提示词注入":  model.SevMedium,
+	"AI敏感数据外泄": model.SevHigh,
+	"AI模型滥用":   model.SevMedium,
+	"AI未授权暴露":  model.SevHigh,
 }
 
 // responseProvable 是「响应码 / 响应大小可以判定攻击是否成功」的分类。

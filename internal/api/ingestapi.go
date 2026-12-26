@@ -1,13 +1,13 @@
 package api
 
 import (
-	"bytes"
-	"encoding/json"
+	"compress/gzip"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 
+	"netsa/internal/ingest"
 	"netsa/internal/model"
 	"netsa/internal/parser"
 )
@@ -39,9 +39,9 @@ func getWebhookParser(source, typ string) (*parser.Auto, error) {
 	return p, nil
 }
 
-// ingestWebhook 通过 HTTP POST 接收外部日志推送（POST /api/ingest/webhook?source=xxx&type=auto）：
-// 适配 Cloudflare Logpush、Fluent Bit、Vector、Filebeat、云 WAF、Falco、K8s Audit Webhook 等无 Syslog 条件的云原生场景。
-// 请求体支持：单条 JSON 对象、JSON 数组、NDJSON（每行一条 JSON）或纯文本日志行（上限 4 MB / 2000 条）。
+// ingestWebhook 通过 HTTP POST 接收外部日志推送（POST /api/ingest/webhook?source=xxx&type=auto&provider=aliyun_sls|tencent_cls|huawei_lts）：
+// 适配阿里云 SLS、腾讯云 CLS、华为云 LTS、Cloudflare Logpush、Fluent Bit、Vector、Filebeat、云 WAF、Falco、K8s Audit、AI 网关等场景。
+// 请求体支持：gzip 压缩（Content-Encoding: gzip）、单条 JSON、JSON 数组、NDJSON、云日志批量信封（logs / events / Records / LogGroupList）或纯文本（上限 4 MB 压缩 / 16 MB 解压 / 2000 条）。
 func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.Ingest == nil {
 		writeError(w, http.StatusServiceUnavailable, "采集通道未就绪")
@@ -49,6 +49,9 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	source := strings.TrimSpace(q.Get("source"))
+	if source == "" {
+		source = strings.TrimSpace(q.Get("provider"))
+	}
 	if source == "" {
 		source = "webhook"
 	}
@@ -62,45 +65,31 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20+1))
+	var body io.Reader = io.LimitReader(r.Body, 4<<20+1)
+	maxBytes := int64(4 << 20)
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Encoding")), "gzip") {
+		gr, err := gzip.NewReader(body)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "gzip 解压失败")
+			return
+		}
+		defer gr.Close()
+		maxBytes = 16 << 20
+		body = io.LimitReader(gr, maxBytes+1)
+	}
+	raw, err := io.ReadAll(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "读取请求体失败")
 		return
 	}
-	if len(raw) > 4<<20 {
-		writeError(w, http.StatusRequestEntityTooLarge, "单次推送不能超过 4 MB")
+	if int64(len(raw)) > maxBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "单次推送数据量超过上限")
 		return
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
+	lines := ingest.ExtractPayloadLines(raw, 2000)
+	if len(lines) == 0 {
 		writeError(w, http.StatusBadRequest, "请求体为空")
 		return
-	}
-
-	var lines []string
-	if trimmed[0] == '[' {
-		var arr []json.RawMessage
-		if err := json.Unmarshal(trimmed, &arr); err != nil {
-			writeError(w, http.StatusBadRequest, "JSON 数组格式无效")
-			return
-		}
-		for _, item := range arr {
-			if len(lines) >= 2000 {
-				break
-			}
-			lines = append(lines, string(bytes.TrimSpace(item)))
-		}
-	} else {
-		for _, line := range bytes.Split(trimmed, []byte("\n")) {
-			line = bytes.TrimSpace(line)
-			if len(line) == 0 {
-				continue
-			}
-			if len(lines) >= 2000 {
-				break
-			}
-			lines = append(lines, string(line))
-		}
 	}
 
 	var batch []*model.Event

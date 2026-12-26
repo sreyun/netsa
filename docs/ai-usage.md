@@ -1,10 +1,11 @@
-# AI 使用统计
+# AI 使用与推理会话审计
 
 [← 返回 README](../README.md)
 
-员工自行使用大量 AI 工具（对话助手、编程助手、模型接口、AI 搜索……），单位需要先知道“谁在用什么、用了多少、往境外传了多少数据”，才能制定和落实使用制度。netsa 用已经接入的日志统计这些信息，不需要新的采集端：“风险管理 → AI 使用”。
+`netsa` 提供 **两层 AI 安全治理能力**（控制台 **「治理与配置 → AI 使用与审计」**）：
 
-这是 AI 使用治理的第一阶段（看得见）：只统计与展示，不拦截、不告警，也不进入攻击检测、威胁评分、失陷研判与自学习。
+1. **全网 AI 使用治理（网络层）**：基于已接入的 DNS、TLS 握手（SNI）与会话日志，统计“谁在用什么 AI 工具、用了多少、往境外传了多少数据”，发现目录之外的影子 AI 与内网自建模型接口。
+2. **AI 推理调用会话审计与 OWASP LLM 防护（应用/网关层，1.24.0 新增）**：直接解析阿里云百炼/DashScope、腾讯云混元、华为云 ModelArts/盘古、AWS Bedrock、Azure OpenAI、One-API/New-API、LiteLLM、Higress/APISIX/Kong AI Proxy、vLLM、Ollama 及开启 `request_body` 的 Nginx 反向代理日志，按模型统计调用次数与 Token 消耗，并实时检测 6 类高危 LLM 安全风险。
 
 ## 数据来源
 
@@ -76,6 +77,23 @@ ai_usage:
 ```
 
 状态（页面登记的服务与策略、按天的统计、疑似域名、AI 接口）有变化时最多每 5 分钟保存一次，退出时立即保存；离线分析（`netsa analyze`）不读写这份状态。
+
+## AI 推理调用会话审计与 OWASP LLM 风险检测
+
+当企业通过云日志平台（阿里云 SLS / 腾讯云 CLS / 华为云 LTS）、Kafka / Redis、Webhook 或文件接入 AI 网关与大模型推理日志后，系统会自动构建 **AI 推理会话审计库**（持久化在状态目录 `aiuse.json.gz`，内存中滚动保留最近 5,000 条详细会话与全量模型/Token 聚合统计）：
+
+| 检测规则 | 风险标签 | 说明与响应 |
+|---|---|---|
+| `ai-prompt-injection` | `prompt_injection` | 识别中英文系统提示词劫持、越狱指令（如 `ignore previous instructions`、诱导泄露 system prompt、`DAN mode` 等），产生高危安全告警 |
+| `ai-secret-leak` | `secret_leak` | 识别向模型输入私钥（`-----BEGIN ... PRIVATE KEY-----`）、阿里云 `LTAI...` / AWS `AKIA...` / OpenAI `sk-...` / GitHub `ghp_...` 等凭证，证据自动掩码脱敏并产生严重/高危告警 |
+| `ai-pii-leak` | `pii_leak` | 识别向外部大模型发送批量中国居民身份证号、手机号、银行卡号等个人敏感数据 |
+| `ai-model-tamper` | `model_tamper` | 识别公网访问 Ollama 等推理引擎的模型管理接口（`/api/pull`、`/api/delete`、`/api/create`、`/api/push`） |
+| `ai-unauth-inference` | `unauth_model` | 识别公网未携带鉴权凭据且返回 200 的大模型推理接口暴露（如未加认证的公网 Ollama / vLLM） |
+| `ai-token-abuse` | `high_tokens` | 识别单次请求消耗超大规模 Token（`≥ 64,000`）的异常刷额度或上下文投毒行为 |
+| 服务目录策略联动 | `policy_deny` | 命中 AI 服务目录中标记为 `deny`（禁止）的供应商时，在会话审计明细中自动标注「禁止类服务」 |
+
+- **隐私与脱敏**：所有 API Key 仅保存脱敏掩码（如 `sk-12****89ab`），Prompt 预览在提取阶段即对敏感密钥做自动替换并截断，兼顾审计溯源与凭据零泄露。
+- **查询与导出**：支持在页面「AI 使用与审计」下方或通过 `GET /api/aiuse/sessions` 按风险标签、模型、厂商、用户/IP 检索，并通过 `GET /api/aiuse/sessions/export` 导出合规审计 CSV（操作写入防篡改审计链）。
 
 ## 能力边界
 

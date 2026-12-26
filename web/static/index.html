@@ -17,38 +17,26 @@
     <nav class="tabs" id="tabs" aria-label="主菜单">
       <div class="nav-group" data-group="situation" data-label="态势感知">
         <div class="nav-gt">态势感知</div>
-        <button data-tab="overview" data-label="态势总览" class="active"><svg class="ni" aria-hidden="true"><use href="#i-overview"/></svg><b>态势总览</b><span class="nd">攻击态势、来源地图、实时告警与高威胁攻击源</span></button>
-        <button data-tab="assess" data-label="安全评估"><svg class="ni" aria-hidden="true"><use href="#i-assess"/></svg><b>安全评估</b><span class="nd">安全评分、失陷研判与处置建议</span></button>
+        <button data-tab="overview" data-label="态势总览" class="active"><svg class="ni" aria-hidden="true"><use href="#i-overview"/></svg><b>态势总览</b><span class="nd">实时态势研判、攻击地图、核心指标与告警流</span></button>
+        <button data-tab="assess" data-subtabs="assess,surface" data-label="评估与攻击面"><svg class="ni" aria-hidden="true"><use href="#i-assess"/></svg><b>评估与攻击面</b><span class="nd">安全评分、失陷研判、ATT&amp;CK 矩阵与攻击面风险发现</span></button>
       </div>
-      <div class="nav-group" data-group="threat" data-label="威胁分析">
-        <div class="nav-gt">威胁分析</div>
-        <button data-tab="alerts" data-label="告警事件"><svg class="ni" aria-hidden="true"><use href="#i-alerts"/></svg><b>告警事件</b><span class="nd">实时告警与归档告警检索</span></button>
-        <button data-tab="attackers" data-label="攻击溯源"><svg class="ni" aria-hidden="true"><use href="#i-attackers"/></svg><b>攻击溯源</b><span class="nd">攻击源画像、定位与同源关联</span></button>
-        <button data-tab="campaigns" data-label="攻击活动"><svg class="ni" aria-hidden="true"><use href="#i-campaigns"/></svg><b>攻击活动</b><span class="nd">多个攻击源归并的攻击活动与整体处置</span></button>
-        <button data-tab="chains" data-label="资产攻击链路"><svg class="ni" aria-hidden="true"><use href="#i-chains"/></svg><b>资产攻击链路</b><span class="nd">按资产串起侦察、利用、突破、控制与横向</span></button>
-        <button data-tab="surface" data-label="攻击面分析"><svg class="ni" aria-hidden="true"><use href="#i-surface"/></svg><b>攻击面分析</b><span class="nd">暴露的服务、入口与风险发现</span></button>
-        <button data-tab="rawlog" data-label="日志检索" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-rawlog"/></svg><b>日志检索</b><span class="nd">原始日志回溯与取证导出</span></button>
+      <div class="nav-group" data-group="threat" data-label="威胁溯源">
+        <div class="nav-gt">威胁溯源</div>
+        <button data-tab="alerts" data-subtabs="alerts,rawlog" data-label="告警与日志"><svg class="ni" aria-hidden="true"><use href="#i-alerts"/></svg><b>告警与日志</b><span class="nd">实时告警、归档告警与原始日志回溯取证</span></button>
+        <button data-tab="attackers" data-subtabs="attackers,campaigns,chains" data-label="攻击溯源"><svg class="ni" aria-hidden="true"><use href="#i-attackers"/></svg><b>攻击溯源</b><span class="nd">攻击源画像、同源攻击活动与资产攻击链路</span></button>
       </div>
-      <div class="nav-group" data-group="response" data-label="事件响应">
-        <div class="nav-gt">事件响应</div>
-        <button data-tab="incidents" data-label="事件处置"><svg class="ni" aria-hidden="true"><use href="#i-incidents"/></svg><b>事件处置<span class="tab-badge" id="incBadge" hidden></span></b><span class="nd">待处置的安全事件：指派、研判、封禁与关闭</span></button>
-        <button data-tab="protect" data-label="联动防护（IDS / IPS）" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>联动防护</b><span class="nd">IPS 主动封禁、自动处置策略、虚拟补丁与 Suricata 规则</span></button>
-        <button data-tab="tuning" data-label="检测调优"><svg class="ni" aria-hidden="true"><use href="#i-tuning"/></svg><b>检测调优</b><span class="nd">误报抑制、授权扫描登记与诱饵</span></button>
+      <div class="nav-group" data-group="response" data-label="响应防护">
+        <div class="nav-gt">响应防护</div>
+        <button data-tab="incidents" data-label="事件处置"><svg class="ni" aria-hidden="true"><use href="#i-incidents"/></svg><b>事件处置<span class="tab-badge" id="incBadge" hidden></span></b><span class="nd">待处置安全事件：指派、研判、封禁与关闭</span></button>
+        <button data-tab="protect" data-label="IDS / IPS 防护" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>IDS / IPS 防护</b><span class="nd">IPS 主动封禁、自动策略、虚拟补丁与 Suricata 规则</span></button>
+        <button data-tab="tuning" data-subtabs="tuning,whitelist,learn" data-label="检测与自学习"><svg class="ni" aria-hidden="true"><use href="#i-tuning"/></svg><b>检测与自学习</b><span class="nd">误报抑制、诱饵、全局白名单、规则校准与 AI 研判</span></button>
       </div>
-      <div class="nav-group" data-group="risk" data-label="资产与合规">
-        <div class="nav-gt">资产与合规</div>
-        <button data-tab="assets" data-label="资产漏洞"><svg class="ni" aria-hidden="true"><use href="#i-assets"/></svg><b>资产漏洞</b><span class="nd">资产台账与漏洞关联</span></button>
-        <button data-tab="aiuse" data-label="AI 使用" class="need-analyst" id="tabAIUse"><svg class="ni" aria-hidden="true"><use href="#i-aiuse"/></svg><b>AI 使用</b><span class="nd">员工使用的 AI 服务、数据上传与疑似 AI 服务发现</span></button>
-        <button data-tab="reports" data-label="报表合规"><svg class="ni" aria-hidden="true"><use href="#i-reports"/></svg><b>报表合规</b><span class="nd">周报月报与等保 2.0 合规检查</span></button>
-      </div>
-      <div class="nav-group" data-group="admin" data-label="平台配置">
-        <div class="nav-gt">平台配置</div>
-        <button data-tab="sources" data-label="数据源"><svg class="ni" aria-hidden="true"><use href="#i-sources"/></svg><b>数据源</b><span class="nd">日志接入、Syslog 发送端与断流</span></button>
-        <button data-tab="whitelist" data-label="白名单"><svg class="ni" aria-hidden="true"><use href="#i-whitelist"/></svg><b>白名单</b><span class="nd">信任的 IP、网段与地址范围，不做攻击检测、不能封禁</span></button>
-        <button data-tab="notify" data-label="告警推送"><svg class="ni" aria-hidden="true"><use href="#i-notify"/></svg><b>告警推送</b><span class="nd">钉钉 / 企业微信 / 飞书机器人，推送与报告设置</span></button>
-        <button data-tab="learn" data-label="自学习" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-learn"/></svg><b>自学习</b><span class="nd">研判反馈学习、平台行为基线与合规自检</span></button>
-        <button data-tab="setup" data-label="上线检查" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-setup"/></svg><b>上线检查 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号安全、数据接入、告警推送与数据保存的待办</span></button>
-        <button data-tab="system" data-label="系统管理" id="tabSystem" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>系统管理</b><span class="nd">账号、API 令牌、规则运营与操作审计</span></button>
+      <div class="nav-group" data-group="gov" data-label="治理与配置">
+        <div class="nav-gt">治理与配置</div>
+        <button data-tab="aiuse" data-label="AI 使用与审计" class="need-analyst" id="tabAIUse"><svg class="ni" aria-hidden="true"><use href="#i-aiuse"/></svg><b>AI 使用与审计</b><span class="nd">AI 服务使用治理、大模型推理会话审计与提示词/外泄检测</span></button>
+        <button data-tab="assets" data-subtabs="assets,reports" data-label="资产与合规"><svg class="ni" aria-hidden="true"><use href="#i-assets"/></svg><b>资产与合规</b><span class="nd">资产台账、漏洞关联、安全周报月报与等保 2.0 合规检查</span></button>
+        <button data-tab="sources" data-label="数据接入"><svg class="ni" aria-hidden="true"><use href="#i-sources"/></svg><b>数据接入</b><span class="nd">文件、Kafka/Redis 队列、阿里/腾讯/华为云日志、Syslog 与 Webhook</span></button>
+        <button data-tab="system" data-subtabs="system,notify,setup" data-label="平台管理" id="tabSystem" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>平台管理 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号令牌、规则运营、告警推送、上线检查与操作审计</span></button>
       </div>
     </nav>
   <button type="button" class="side-collapse" id="sideCollapse" title="收起导航" aria-label="收起导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -90,10 +78,11 @@
 </div>
 
 <main>
+  <nav class="subtabs" id="subTabs" aria-label="子视图切换" hidden></nav>
   <!-- 态势总览 -->
   <section id="tab-overview" class="tab active">
-    <div class="kpis" id="kpis"></div>
     <div class="situation" id="situation" aria-live="polite"></div>
+    <div class="kpis kpis-overview" id="kpis"></div>
     <!-- 统一 8 列栅格：KPI、主体两行、底部一行共用相同的列线，所有面板左右边缘与上下边界对齐 -->
     <div class="grid-overview">
       <div class="stack area-stack">
@@ -400,6 +389,31 @@
       <div class="panel"><h3>疑似 AI 服务 <small>不在目录中、域名具有 AI 特征（API 中转站、新工具），确认后登记到目录</small></h3><div class="scroll"><table class="table" id="auCandTable"></table></div></div>
       <div class="panel"><h3>AI 接口发现 <small>Web 日志中出现大模型接口路径的站点：内网自建的模型服务、对外提供的模型接口</small></h3><div class="scroll"><table class="table" id="auEpTable"></table></div></div>
     </div>
+    <div class="panel" id="auModelPanel">
+      <h3>AI 推理模型分布 <small id="auModelCount">来自阿里云百炼、腾讯云混元、华为云 ModelArts/盘古、One-API、LiteLLM、vLLM、Ollama 及 Web 推理体审计</small></h3>
+      <div class="table-wrap"><table class="table" id="auModelTable"></table></div>
+    </div>
+    <div class="panel" id="auSessPanel">
+      <h3>AI 推理调用会话审计 <small id="auSessCount"></small></h3>
+      <div class="toolbar">
+        <select id="auSessRisk" aria-label="按推理风险筛选">
+          <option value="all">全部会话</option>
+          <option value="risky">仅看风险会话</option>
+          <option value="prompt_injection">提示词注入 / 越狱</option>
+          <option value="secret_leak">密钥 / 凭证外泄</option>
+          <option value="pii_leak">敏感信息外泄</option>
+          <option value="model_tamper">模型管理暴露</option>
+          <option value="unauth_model">未授权模型调用</option>
+          <option value="high_tokens">异常海量 Token</option>
+          <option value="policy_deny">违规调用禁止服务</option>
+        </select>
+        <input id="auSessSearch" placeholder="搜索模型 / 供应商 / 用户 / IP / RequestID / Prompt 摘要" aria-label="搜索推理会话">
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="auSessRefresh">刷新</button>
+        <button type="button" class="btn" id="auSessExport">导出审计 CSV</button>
+      </div>
+      <div class="table-wrap"><table class="table" id="auSessTable"></table></div>
+    </div>
   </section>
 
   <!-- 报表与合规 -->
@@ -643,6 +657,22 @@ netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -bac
       <div class="table-wrap"><table class="table" id="srcTable"></table></div>
       <div id="srcUIBox" hidden><h3 style="margin-top:14px">页面添加的数据源 <small>保存在状态目录，删除后立即停止读取</small></h3>
         <div class="table-wrap"><table class="table" id="srcUITable"></table></div></div>
+    </div>
+    <div class="panel" id="queuePanel">
+      <h3>高吞吐队列与云日志平台接入 <small id="queueSummary">支持 Kafka、阿里云 SLS、腾讯云 CLS、华为云 LTS / DMS、Redis（List / Stream / PubSub）与 HTTP Webhook</small></h3>
+      <div class="toolbar">
+        <span class="muted">集中式日志平台与 AI 推理审计日志推荐通过 Kafka / 云日志协议、Redis 队列或 Webhook 推送实时接入</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn primary need-admin" id="qAddKafka" hidden>＋ 接入 Kafka / 云日志</button>
+        <button type="button" class="btn need-admin" id="qAddRedis" hidden>＋ 接入 Redis 队列</button>
+      </div>
+      <div class="table-wrap"><table class="table" id="queueTable"></table></div>
+      <details class="dq-fmt" style="margin-top:10px"><summary>HTTP Webhook 推送接入示例（支持 GZIP、阿里云 SLS / 腾讯云 CLS / 华为云 LTS 批量信封与 AI 网关日志）</summary>
+        <pre class="mono" id="whExample">curl -X POST "https://&lt;平台地址&gt;/api/ingest/webhook?source=aliyun-sls&amp;type=auto" \
+  -H "Authorization: Bearer &lt;运营分析员API令牌&gt;" \
+  -H "Content-Encoding: gzip" \
+  -H "Content-Type: application/json" --data-binary @logs.json.gz</pre>
+      </details>
     </div>
     <div class="panel" id="dqPanel" hidden><h3>数据质量 <small>各数据源的解析情况，以及 Web 日志记录了哪些字段、补上后能多发现什么</small></h3>
       <div class="table-wrap"><table class="table" id="dqTable"></table></div>

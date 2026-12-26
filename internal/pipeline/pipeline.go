@@ -217,13 +217,13 @@ func (p *Pipeline) inspect(ev *model.Event) item {
 			it.hits = append(it.hits, *h)
 		}
 	}
-	// 白名单用于信任的访问来源（如内部扫描器）；DNS 查询与主机事件的主体是内网主机本身（检测的是其是否失陷），不受白名单影响
-	if ev.Kind != model.KindDNS && !ev.SubjectHost && p.whitelisted(ev) {
+	// 白名单用于信任的访问来源（如内部扫描器）；DNS 查询、主机事件与 AI 推理审计的主体可能是内网员工/主机（检测越狱、凭证外泄与失陷），不受白名单屏蔽
+	if ev.Kind != model.KindDNS && ev.Kind != model.KindAI && !ev.SubjectHost && p.whitelisted(ev) {
 		it.whitelisted, it.hits = true, nil
 		return it
 	}
 	// 授权扫描：登记的时间窗内照常检测，命中只计入登记的统计，不告警、不计入攻击统计与评分、不参与自学习
-	if ev.Kind != model.KindDNS && !ev.SubjectHost {
+	if ev.Kind != model.KindDNS && ev.Kind != model.KindAI && !ev.SubjectHost {
 		if e := p.AuthScan.Match(ev.SrcIP, ev.Time); e != nil {
 			p.AuthScan.Record(e, ev, p.CurrentEngine().Inspect(ev))
 			it.whitelisted = true

@@ -22,8 +22,13 @@ func FirewallParsers() []Parser {
 
 // AllParsers 返回全部内置解析器。
 func AllParsers() []Parser {
-	// Zeek 在最前：JSON 要求 id.orig_h 键、制表符格式要求关键字段合法，不会误认其他日志；放在后面则 Zeek 的 JSON 可能被通用解析器截走
-	return append(append(append(append(ZeekParsers(), WebParsers()...), HostParsers()...), ProcessParsers()...), FirewallParsers()...)
+	// Zeek 与 AIAudit 在 Web 之前：Zeek 要求 id.orig_h，AIAudit 要求明确的模型/Token 审计字段，
+	// 避免被通用的 NginxJSON 解析器截走而丢失 Token 消耗与推理会话上下文。
+	all := append(ZeekParsers(), AIAudit{})
+	all = append(all, WebParsers()...)
+	all = append(all, HostParsers()...)
+	all = append(all, ProcessParsers()...)
+	return append(all, FirewallParsers()...)
 }
 
 // Skippable 判断是否为空行或注释行（例如 W3C / Windows 防火墙日志头）。
@@ -71,8 +76,10 @@ func NewAuto(typ, logFormat string) (*Auto, error) {
 		cands = append(cands, BindDNS{}, Dnsmasq{}, CoreDNS{}, WindowsDNS{}, ZeekDNS{}, JSONDNS{})
 	case "auth", "host", "secure", "vpn", "db", "database", "mail":
 		cands = append(cands, LinuxAuth{}, WindowsSecurity{}, VPNAuth{}, AppLogin{})
-	case "edr", "hids", "process", "sysmon", "k8s", "kubernetes", "container", "cloud", "bastion":
+	case "edr", "hids", "process", "sysmon", "k8s", "kubernetes", "container", "cloud", "bastion", "server":
 		cands = append(cands, ProcessParsers()...)
+	case "ai", "llm", "aiaudit", "ai_audit":
+		cands = append(cands, AIAudit{}, NginxJSON{}, Nginx{})
 	case "zeek", "bro":
 		cands = append(append(cands, ZeekParsers()...), ZeekDNS{})
 	default:
@@ -183,26 +190,62 @@ func (a *Auto) Parse(line string) (*model.Event, bool) {
 	return a.parseWrapped(line)
 }
 
-// parseWrapped 拆开包装后解析（最多两层，例如 Fluent Bit 转发的 Docker 日志）。
+// parseWrapped 拆开包装后解析（最多两层，例如 Fluent Bit / 阿里云 SLS 转发的 Docker 或服务器日志），
+// 并把外层信封携带的宿主机名、IP 与时间戳回填到缺失对应字段的事件上。
 func (a *Auto) parseWrapped(line string) (*model.Event, bool) {
 	outer := wrapNone // 记录最外层的包装格式
+	var meta wrapMeta
 	for range 2 {
-		inner, kind := unwrapLine(line)
+		inner, kind, m := unwrapLineMeta(line)
 		if kind == wrapNone {
 			return nil, false
 		}
 		if outer == wrapNone {
 			outer = kind
 		}
+		if meta.Host == "" && m.Host != "" {
+			meta.Host = m.Host
+		}
+		if meta.HostIP == "" && m.HostIP != "" {
+			meta.HostIP = m.HostIP
+		}
+		if meta.Time == "" && m.Time != "" {
+			meta.Time = m.Time
+		}
 		if ev, ok := a.parseLine(inner); ok {
 			if a.wrap.Load() == wrapNone {
 				a.wrap.Store(outer)
 			}
+			applyWrapMeta(ev, meta)
 			return ev, true
 		}
 		line = inner
 	}
 	return nil, false
+}
+
+func applyWrapMeta(ev *model.Event, meta wrapMeta) {
+	if ev == nil {
+		return
+	}
+	if ev.Host == "" && meta.Host != "" {
+		ev.Host = strings.ToLower(meta.Host)
+	}
+	if isIP(meta.HostIP) {
+		if ip, ok := NormIP(meta.HostIP); ok {
+			if ev.SubjectHost && (ev.SrcIP == "" || ev.SrcIP == "127.0.0.1") {
+				ev.SrcIP = ip
+			}
+			if ev.DstIP == "" && (ev.Kind == model.KindAuth || ev.Kind == model.KindProcess || ev.Kind == model.KindWeb) {
+				ev.DstIP = ip
+			}
+		}
+	}
+	if meta.Time != "" && (ev.Time.IsZero() || time.Since(ev.Time) < 2*time.Second && ev.Time.Nanosecond() != 0) {
+		if t := ParseTime(meta.Time); !t.IsZero() {
+			ev.Time = t
+		}
+	}
 }
 
 func (a *Auto) parseLine(line string) (*model.Event, bool) {
@@ -323,6 +366,9 @@ func parseWith(p Parser, line, msg string, hdr SyslogHeader, sys bool) (*model.E
 	}
 	if ev.Host == "" && (ev.Kind == model.KindFirewall || ev.Kind == model.KindAuth) && hdr.Host != "" {
 		ev.Host = hdr.Host
+	}
+	if ev.Kind == model.KindWeb {
+		EnrichWebAI(ev)
 	}
 	ev.Raw = line
 	return ev, true

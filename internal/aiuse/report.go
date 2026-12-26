@@ -85,18 +85,21 @@ type RankItem struct {
 
 // Report 是统计结果。
 type Report struct {
-	From        string       `json:"from"`
-	To          string       `json:"to"`
-	Totals      Totals       `json:"totals"`
-	Services    []ServiceRow `json:"services"`
-	Subjects    []SubjectRow `json:"subjects"`
-	SubjectsAll int          `json:"subjects_all"` // 终端总数（列表可能被截断）
-	Daily       []DayRow     `json:"daily"`
-	Categories  []RankItem   `json:"categories"` // 按类别的终端数
-	Candidates  []Candidate  `json:"candidates"`
-	Endpoints   []Endpoint   `json:"endpoints"`
-	Coverage    Coverage     `json:"coverage"`
-	Detail      []ServiceUse `json:"detail,omitempty"` // 只看一个终端时：按服务、按天的明细
+	From          string        `json:"from"`
+	To            string        `json:"to"`
+	Totals        Totals        `json:"totals"`
+	Services      []ServiceRow  `json:"services"`
+	Subjects      []SubjectRow  `json:"subjects"`
+	SubjectsAll   int           `json:"subjects_all"` // 终端总数（列表可能被截断）
+	Daily         []DayRow      `json:"daily"`
+	Categories    []RankItem    `json:"categories"` // 按类别的终端数
+	Candidates    []Candidate   `json:"candidates"`
+	Endpoints     []Endpoint    `json:"endpoints"`
+	SessionTotals SessionTotals `json:"session_totals"`
+	Models        []ModelRow    `json:"models"`
+	Sessions      []AISession   `json:"sessions"`
+	Coverage      Coverage      `json:"coverage"`
+	Detail        []ServiceUse  `json:"detail,omitempty"` // 只看一个终端时：按服务、按天的明细
 }
 
 // ServiceUse 是一个终端在一天内使用一个服务的记录。
@@ -231,7 +234,8 @@ func (m *Manager) Report(q Query) *Report {
 	m.mu.Unlock()
 
 	r := &Report{From: q.From.In(m.loc).Format("2006-01-02"), To: q.To.In(m.loc).Format("2006-01-02"), Subjects: []SubjectRow{},
-		Services: []ServiceRow{}, Candidates: []Candidate{}, Endpoints: []Endpoint{}, Coverage: cov}
+		Services: []ServiceRow{}, Candidates: []Candidate{}, Endpoints: []Endpoint{}, Models: []ModelRow{}, Sessions: []AISession{}, Coverage: cov}
+	r.SessionTotals, r.Models, r.Sessions = m.summarizeSessions(q.From, q.To, q.IP, q.Service, 100)
 	svc := map[string]*svcAgg{}
 	subjects := map[string]*subjAgg{}
 	days := map[day]*DayRow{}

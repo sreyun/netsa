@@ -90,6 +90,8 @@ const (
 	// KindProcess 是主机的进程、文件、注册表、进程访问事件与 EDR / HIDS 告警（Sysmon、Windows 4688、auditd、Wazuh），
 	// 主体为上报日志的主机：DstIP 为主机地址（日志记录了时），Host 为主机名
 	KindProcess Kind = "process"
+	// KindAI 是大模型 / AI 推理调用会话审计日志（阿里云百炼、腾讯云混元、华为云 ModelArts/盘古、One-API、LiteLLM、Higress、vLLM、Ollama、Bedrock 等）。
+	KindAI Kind = "ai"
 )
 
 // 防火墙动作归一化取值。
@@ -231,9 +233,10 @@ type Event struct {
 	Aux bool
 	// SNI 是 TLS 握手中的服务器名称（Zeek ssl.log 的 server_name）
 	SNI string
-	// File 是传输的文件（Zeek files.log），Proc 是进程事件的详情（KindProcess）
+	// File 是传输的文件（Zeek files.log），Proc 是进程事件的详情（KindProcess），AI 是大模型推理调用的会话审计详情（KindAI 或携带推理请求体的 Web 日志）
 	File *FileInfo
 	Proc *ProcInfo
+	AI   *AIInfo
 	// Bps / Pps 是抗 D 服务、流量设备报告的攻击峰值（比特每秒、包每秒）
 	Bps int64
 	Pps int64
@@ -273,12 +276,48 @@ type ProcInfo struct {
 	Mitre       []string
 }
 
+// AIInfo 记录一次 AI / 大模型推理调用的会话审计信息与脱敏后的风险摘要（不包含明文密钥）。
+type AIInfo struct {
+	Provider         string   `json:"provider"`
+	Model            string   `json:"model"`
+	SessionID        string   `json:"session_id,omitempty"`
+	RequestID        string   `json:"request_id,omitempty"`
+	User             string   `json:"user,omitempty"`
+	APIKeyMask       string   `json:"api_key_mask,omitempty"`
+	Endpoint         string   `json:"endpoint,omitempty"`
+	PromptTokens     int64    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int64    `json:"completion_tokens,omitempty"`
+	TotalTokens      int64    `json:"total_tokens,omitempty"`
+	LatencyMS        int64    `json:"latency_ms,omitempty"`
+	Stream           bool     `json:"stream,omitempty"`
+	PromptPreview    string   `json:"prompt_preview,omitempty"`
+	RiskFlags        []string `json:"risk_flags,omitempty"`
+	RiskLevel        string   `json:"risk_level,omitempty"` // none / low / medium / high / critical
+	Action           string   `json:"action,omitempty"`     // allow / block / error
+}
+
 // Target 返回事件的攻击目标描述。其中来自日志的内容（账号、域名、进程、URI）里的控制字符与非法字节转义为 \xHH，
 // 页面、告警推送与导出中不会出现乱码。
 func (e *Event) Target() string { return Printable(e.target(), 0) }
 
 func (e *Event) target() string {
 	switch e.Kind {
+	case KindAI:
+		t := "AI 推理"
+		if e.AI != nil {
+			if e.AI.Provider != "" {
+				t += " " + e.AI.Provider
+			}
+			if e.AI.Model != "" {
+				t += "/" + e.AI.Model
+			}
+			if e.AI.Endpoint != "" {
+				t += " " + e.AI.Endpoint
+			}
+		} else if e.Host != "" {
+			t += " " + e.Host
+		}
+		return t
 	case KindProcess:
 		t := e.Host
 		if t == "" {

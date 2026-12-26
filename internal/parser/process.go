@@ -19,9 +19,9 @@ import (
 // 事件的主体是上报日志的主机（SubjectHost）：SrcIP 为日志中记录的本机地址（Winlogbeat 的 host.ip、Wazuh 的 agent.ip），
 // 没有记录时经 syslog 接收的取发送端地址。
 
-// ProcessParsers 返回主机进程、容器运行时、Kubernetes 审计、多云审计与堡垒机日志解析器。
+// ProcessParsers 返回主机进程、服务器安全运维、AI 推理审计、容器运行时、Kubernetes 审计、多云审计与堡垒机日志解析器。
 func ProcessParsers() []Parser {
-	return []Parser{SysmonJSON{}, WazuhAlert{}, K8sAudit{}, Falco{}, CloudAudit{}, BastionAudit{}, NewAuditd()}
+	return []Parser{AIAudit{}, SysmonJSON{}, WazuhAlert{}, K8sAudit{}, Falco{}, CloudAudit{}, BastionAudit{}, ServerAudit{}, NewAuditd()}
 }
 
 func procEvent(format, hostIP, host string, p *model.ProcInfo) *model.Event {
