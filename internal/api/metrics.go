@@ -26,7 +26,7 @@ func newPromWriter() *promWriter {
 }
 
 func promEscape(s string) string {
-	return strings.NewReplacer(`\`, `\`, `"`, `\"`, "\n", `\n`).Replace(s)
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s)
 }
 
 // metric 写一个样本。labels 为成对的键、值。
@@ -166,7 +166,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 		a.lines, a.parsed, a.failed, a.skipped = a.lines+st.Lines, a.parsed+st.Parsed, a.failed+st.Failed, a.skipped+st.Skipped
 		a.silent = a.silent || st.Silent
-		a.up = a.up || st.Status == "tailing" || st.Status == "listening" || st.Status == "done"
+		a.up = a.up || st.Status == "tailing" || st.Status == "listening" || st.Status == "consuming" || st.Status == "done"
 		if st.LastEvent.After(a.last) {
 			a.last = st.LastEvent
 		}
@@ -295,6 +295,24 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		p.metric("netsa_rawlog_written_total", "counter", "留存的原始日志条数", float64(written))
 		p.metric("netsa_rawlog_dropped_total", "counter", "因写入跟不上未能留存的原始日志条数", float64(dropped))
 		p.metric("netsa_rawlog_bytes_total", "counter", "留存的原始日志字节数（压缩前）", float64(n))
+	}
+
+	// HTTP Webhook 推送采集观测指标
+	wh := webhookTelemetrySnapshot()
+	p.metric("netsa_webhook_requests_total", "counter", "HTTP Webhook 推送请求次数", float64(wh["requests"]))
+	p.metric("netsa_webhook_events_accepted_total", "counter", "HTTP Webhook 成功入队的事件数", float64(wh["accepted"]))
+	p.metric("netsa_webhook_events_failed_total", "counter", "HTTP Webhook 解析失败的日志行数", float64(wh["failed"]))
+	p.metric("netsa_webhook_rate_limited_total", "counter", "HTTP Webhook 触发速率限制被拒绝的请求数", float64(wh["rate_limited"]))
+
+	// AI 推理会话审计观测指标
+	if s.AIUse != nil {
+		am := s.AIUse.SessionMetrics()
+		p.metric("netsa_ai_inference_calls_total", "gauge", "内存中保留的 AI 推理审计调用次数", float64(am.Calls))
+		p.metric("netsa_ai_inference_models", "gauge", "观测到的大模型种类数", float64(am.Models))
+		p.metric("netsa_ai_inference_tokens_total", "gauge", "AI 推理审计累计 Token 消耗（按方向）", float64(am.PromptTokens), "type", "prompt")
+		p.metric("netsa_ai_inference_tokens_total", "gauge", "AI 推理审计累计 Token 消耗（按方向）", float64(am.CompletionTokens), "type", "completion")
+		p.metric("netsa_ai_inference_risk_calls_total", "gauge", "检出提示词注入/凭证外泄/未授权等风险的 AI 推理会话数", float64(am.RiskCalls))
+		p.metric("netsa_ai_inference_blocked_total", "gauge", "已被网关或平台拦截的 AI 推理会话数", float64(am.BlockedCalls))
 	}
 
 	var ms runtime.MemStats

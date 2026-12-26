@@ -190,6 +190,23 @@ func (s *Server) setupCheck(w http.ResponseWriter, r *http.Request) {
 	if len(silent) > 0 {
 		add("silent", "数据接入", "断流", "warn", "已断流："+strings.Join(limitList(silent, 5), "、"), "sources")
 	}
+	var queueTotal int
+	var queueBad []string
+	for _, st := range stats {
+		if strings.HasPrefix(st.Name, "kafka:") || strings.HasPrefix(st.Name, "redis:") {
+			queueTotal++
+			if st.Status == "error" || st.Status == "reconnecting" {
+				queueBad = append(queueBad, st.Name+"("+st.Status+")")
+			}
+		}
+	}
+	if queueTotal > 0 {
+		if len(queueBad) > 0 {
+			add("queues", "数据接入", "集中式队列与云日志通道", "warn", "以下队列通道连接异常或正在重连："+strings.Join(limitList(queueBad, 5), "、"), "sources")
+		} else {
+			add("queues", "数据接入", "集中式队列与云日志通道", "ok", "已正常运行 "+itoa(queueTotal)+" 条 Kafka / 云日志 / Redis 消费通道", "sources")
+		}
+	}
 	pending := 0
 	for _, p := range s.proxyPeers() {
 		if !p.Trusted {

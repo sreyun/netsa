@@ -54,6 +54,8 @@ check 403 '命令注入' "$B/ping?host=127.0.0.1;cat%20/etc/passwd"
 check 403 '二次编码的 UNION 注入' "$B/item?id=1%2520union%2520select%25201"
 check 403 '已知漏洞接口（畅捷通 CRM 注入）' "$B/webservice/get_usedspace.php?site_id=1"
 check 403 '已知漏洞接口加 ;参数绕过' "$B/webservice/get_usedspace.php;.js?site_id=1"
+check 403 '已知漏洞接口加路径穿越归一化绕过' "$B/static/../webservice/get_usedspace.php?site_id=1"
+check 403 '已知漏洞接口加反斜杠与空字节绕过' "$B/webservice%5cget_usedspace.php%2500?site_id=1"
 check 200 '漏洞接口缺少必需参数不命中' "$B/webservice/get_usedspace.php"
 
 echo '== 规则编译'

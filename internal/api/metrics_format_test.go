@@ -16,10 +16,10 @@ func TestPromWriterGroupsAndDedups(t *testing.T) {
 	p.metric("b", "gauge", "B", 2)
 	p.metric("a_total", "counter", "A", 3, "source", "ufw")
 	p.metric("a_total", "counter", "A", 9, "source", "ssh") // 标签完全相同：只保留第一条
-	p.metric("c", "gauge", "C", 1, "note", `x"y`)
+	p.metric("c", "gauge", "C", 1, "note", `x"y\z`)
 	want := "# HELP a_total A\n# TYPE a_total counter\na_total{source=\"ssh\"} 1\na_total{source=\"ufw\"} 3\n" +
 		"# HELP b B\n# TYPE b gauge\nb 2\n" +
-		"# HELP c C\n# TYPE c gauge\n" + `c{note="x\"y"} 1` + "\n"
+		"# HELP c C\n# TYPE c gauge\n" + `c{note="x\"y\\z"} 1` + "\n"
 	if got := string(p.bytes()); got != want {
 		t.Fatalf("输出:\n%s\n应为:\n%s", got, want)
 	}

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"netsa/internal/ingest"
 	"netsa/internal/model"
@@ -16,7 +18,70 @@ import (
 var (
 	webhookParserMu sync.Mutex
 	webhookParsers  = map[string]*parser.Auto{}
+
+	webhookRateMu sync.Mutex
+	webhookRates  = map[string]*webhookBucket{}
+
+	whRequests    atomic.Int64
+	whAccepted    atomic.Int64
+	whFailed      atomic.Int64
+	whRateLimited atomic.Int64
 )
+
+type webhookBucket struct {
+	tokens float64
+	last   time.Time
+}
+
+const (
+	webhookRatePerSec = 60.0 // 单客户端/来源每秒持续推送上限
+	webhookRateBurst  = 120.0
+)
+
+func allowWebhookRate(key string, now time.Time) bool {
+	webhookRateMu.Lock()
+	defer webhookRateMu.Unlock()
+	if len(webhookRates) >= 1024 {
+		for k, b := range webhookRates {
+			if now.Sub(b.last) > 5*time.Minute {
+				delete(webhookRates, k)
+			}
+		}
+		if len(webhookRates) >= 1024 {
+			for k := range webhookRates {
+				delete(webhookRates, k)
+				break
+			}
+		}
+	}
+	b := webhookRates[key]
+	if b == nil {
+		webhookRates[key] = &webhookBucket{tokens: webhookRateBurst - 1, last: now}
+		return true
+	}
+	elapsed := now.Sub(b.last).Seconds()
+	if elapsed > 0 {
+		b.tokens += elapsed * webhookRatePerSec
+		if b.tokens > webhookRateBurst {
+			b.tokens = webhookRateBurst
+		}
+		b.last = now
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+func webhookTelemetrySnapshot() map[string]int64 {
+	return map[string]int64{
+		"requests":     whRequests.Load(),
+		"accepted":     whAccepted.Load(),
+		"failed":       whFailed.Load(),
+		"rate_limited": whRateLimited.Load(),
+	}
+}
 
 func getWebhookParser(source, typ string) (*parser.Auto, error) {
 	key := source + "|" + typ
@@ -47,6 +112,7 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "采集通道未就绪")
 		return
 	}
+	whRequests.Add(1)
 	q := r.URL.Query()
 	source := strings.TrimSpace(q.Get("source"))
 	if source == "" {
@@ -56,6 +122,13 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 		source = "webhook"
 	}
 	source = "webhook:" + guardClean(source, 48)
+	clientIP := s.clientIP(r)
+	if !allowWebhookRate(clientIP+"|"+source, s.now()) {
+		whRateLimited.Add(1)
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "Webhook 推送速率超出上限，请稍后重试或改用 Kafka / Redis 队列通道")
+		return
+	}
 	typ := strings.TrimSpace(q.Get("type"))
 	if typ == "" {
 		typ = "auto"
@@ -94,7 +167,6 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 
 	var batch []*model.Event
 	var parsed, failed, skipped int
-	clientIP := s.clientIP(r)
 	for _, l := range lines {
 		if parser.Skippable(l) {
 			skipped++
@@ -116,10 +188,14 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request) {
 	if len(batch) > 0 {
 		select {
 		case s.Ingest.Out <- batch:
+			whAccepted.Add(int64(len(batch)))
 		default:
 			writeError(w, http.StatusServiceUnavailable, "检测流水线繁忙，请稍后重试")
 			return
 		}
+	}
+	if failed > 0 {
+		whFailed.Add(int64(failed))
 	}
 	writeJSON(w, map[string]any{
 		"source":   source,

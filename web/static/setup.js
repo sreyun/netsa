@@ -68,7 +68,20 @@ async function loadQueuesUI() {
   if ($('#qAddKafka')) $('#qAddKafka').hidden = !editable;
   if ($('#qAddRedis')) $('#qAddRedis').hidden = !editable;
   const kafka = r.kafka || [], redis = r.redis || [];
-  $('#queueSummary').textContent = `已配置 ${num(kafka.length)} 条 Kafka/云日志通道 · ${num(redis.length)} 条 Redis 队列（支持阿里云 SLS、腾讯云 CLS、华为云 LTS 与 Webhook）`;
+  const whs = r.webhook?.stats || {};
+  const whText = whs.accepted ? ` · Webhook 已入队 ${num(whs.accepted)} 条` : '';
+  $('#queueSummary').textContent = `已配置 ${num(kafka.length)} 条 Kafka/云日志通道 · ${num(redis.length)} 条 Redis 队列${whText}（支持阿里云 SLS、腾讯云 CLS、华为云 LTS 与 GZIP Webhook）`;
+  const renderQueueStatus = (q) => {
+    const st = q.status || (q.running ? 'consuming' : 'stopped');
+    const badge = st === 'consuming' ? '<span class="nt-on">消费中</span>'
+      : st === 'connecting' ? '<span class="lv-low">连接中</span>'
+      : st === 'reconnecting' ? '<span class="lv-medium">重连中</span>'
+      : st === 'error' ? '<span class="lv-critical">连接异常</span>'
+      : '<span class="muted">未启动</span>';
+    const countHtml = (q.lines || q.parsed) ? `<div class="muted mono">已消费 ${num(q.parsed || q.lines)}${q.failed ? ` · 失败 ${num(q.failed)}` : ''}</div>` : '';
+    const errHtml = q.error ? `<div class="nt-err" title="${esc(q.error)}">${esc(q.error)}</div>` : '';
+    return badge + countHtml + errHtml;
+  };
   const rows = [];
   for (const k of kafka) {
     const target = (k.brokers && k.brokers.length) ? k.brokers.join(', ') : [k.project, k.endpoint].filter(Boolean).join(' @ ');
@@ -77,7 +90,7 @@ async function loadQueuesUI() {
       <td><span class="chip">Kafka</span>${k.tls ? ' <span class="chip">TLS</span>' : ''}${k.has_secret ? ' <span class="chip">已配密钥</span>' : ''}</td>
       <td class="mono">${esc(target || '-')}</td>
       <td class="mono">${esc((k.topics || []).join(', '))}<div class="muted">消费组 ${esc(k.group || 'netsa-consumer')} · 类型 ${esc(k.type || 'auto')}</div></td>
-      <td>${k.running ? '<span class="nt-on">消费中</span>' : '<span class="lv-medium">未启动</span>'}</td>
+      <td>${renderQueueStatus(k)}</td>
       <td class="muted">${k.source === 'config' ? '配置文件' : `${esc(k.user || '')} · ${esc(fmtShort(k.created))}`}</td>
       <td class="num">${isAdmin() && k.source !== 'config' ? `<button type="button" class="btn danger" data-q-del="kafka" data-q-name="${esc(k.name)}">删除</button>` : ''}</td>
     </tr>`);
@@ -88,7 +101,7 @@ async function loadQueuesUI() {
       <td><span class="chip">Redis</span>${rd.tls ? ' <span class="chip">TLS</span>' : ''}${rd.has_password ? ' <span class="chip">已配密码</span>' : ''}</td>
       <td class="mono">${esc(rd.addr)} (DB ${rd.db || 0})</td>
       <td class="mono">${esc((rd.keys || []).join(', '))}<div class="muted">${rd.mode === 'stream' ? `消费组 ${esc(rd.group || 'netsa')} · ` : ''}类型 ${esc(rd.type || 'auto')}</div></td>
-      <td>${rd.running ? '<span class="nt-on">消费中</span>' : '<span class="lv-medium">未启动</span>'}</td>
+      <td>${renderQueueStatus(rd)}</td>
       <td class="muted">${rd.source === 'config' ? '配置文件' : `${esc(rd.user || '')} · ${esc(fmtShort(rd.created))}`}</td>
       <td class="num">${isAdmin() && rd.source !== 'config' ? `<button type="button" class="btn danger" data-q-del="redis" data-q-name="${esc(rd.name)}">删除</button>` : ''}</td>
     </tr>`);

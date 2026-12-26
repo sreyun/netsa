@@ -125,4 +125,87 @@ func TestQueuesAndAISessionAuditAPI(t *testing.T) {
 	if exp.Code != 200 || !strings.Contains(exp.Body.String(), "qwen-max") || !strings.Contains(exp.Body.String(), "提示词注入") {
 		t.Fatalf("AI 会话审计导出异常: %d %s", exp.Code, exp.Body.String())
 	}
+
+	// 5. Prometheus 指标校验：包含 Webhook 采集计数与 AI 推理审计指标且格式规范
+	met := do(h, http.MethodGet, "/metrics", "", admin)
+	if met.Code != 200 {
+		t.Fatalf("GET /metrics 失败: %d", met.Code)
+	}
+	mb := met.Body.String()
+	checkExposition(t, mb)
+	for _, want := range []string{
+		"netsa_webhook_requests_total",
+		"netsa_webhook_events_accepted_total",
+		"netsa_ai_inference_calls_total 1",
+		`netsa_ai_inference_tokens_total{type="prompt"} 500`,
+		"netsa_ai_inference_risk_calls_total 1",
+	} {
+		if !strings.Contains(mb, want) {
+			t.Fatalf("Prometheus 输出缺少 %q", want)
+		}
+	}
+}
+
+func TestQueueAPISecurityHardening(t *testing.T) {
+	s, _ := testServer(t, "admin", "secret")
+	s.Ingest = ingest.NewManager(32)
+	s.QueuesUI = srcui.NewQueueStore(filepath.Join(t.TempDir(), "queues-ui.json"),
+		func(kc config.KafkaSourceConfig) (func(), error) { return func() {}, nil },
+		func(rc config.RedisSourceConfig) (func(), error) { return func() {}, nil },
+		config.QueuesConfig{},
+	)
+	h := s.Handler()
+	admin := login(t, h, "admin", "secret")
+
+	// 1. 禁止通过 HTTP API 指定 password_env / access_key_secret_env（防环境变量凭据外带）
+	rec := do(h, http.MethodPost, "/api/queues/test", mustJSON(map[string]any{
+		"kind": "redis",
+		"redis": map[string]any{
+			"addr":         "127.0.0.1:6379",
+			"keys":         []string{"k"},
+			"password_env": "NETSA_ADMIN_PASSWORD",
+		},
+	}), admin)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "环境变量") {
+		t.Fatalf("应拒绝 Redis password_env，得到 %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = do(h, http.MethodPost, "/api/queues/kafka", mustJSON(map[string]any{
+		"name":                  "exfil-test",
+		"provider":              "aliyun_sls",
+		"project":               "p",
+		"endpoint":              "cn-hangzhou.log.aliyuncs.com",
+		"topics":                []string{"t"},
+		"access_key_id":         "LTAI1234",
+		"access_key_secret_env": "POSTGRES_PASSWORD",
+	}), admin)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "环境变量") {
+		t.Fatalf("应拒绝 Kafka access_key_secret_env，得到 %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. 禁止通过 HTTP API 指定本地 tls_ca 路径（防本地任意文件探测）
+	rec = do(h, http.MethodPost, "/api/queues/redis", mustJSON(map[string]any{
+		"name":   "ca-probe",
+		"addr":   "127.0.0.1:6379",
+		"keys":   []string{"k"},
+		"tls":    true,
+		"tls_ca": "/etc/passwd",
+	}), admin)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "tls_ca") {
+		t.Fatalf("应拒绝 HTTP 传入 tls_ca，得到 %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. 拦截云元数据 SSRF 探测（169.254.169.254 与阿里云 100.100.100.200）
+	for _, metaAddr := range []string{"169.254.169.254:80", "100.100.100.200:80"} {
+		rec = do(h, http.MethodPost, "/api/queues/test", mustJSON(map[string]any{
+			"kind": "redis",
+			"redis": map[string]any{
+				"addr": metaAddr,
+				"keys": []string{"k"},
+			},
+		}), admin)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":false`) || !strings.Contains(rec.Body.String(), "云元数据") {
+			t.Fatalf("云元数据 SSRF %s 应被拦截，得到 %d %s", metaAddr, rec.Code, rec.Body.String())
+		}
+	}
 }

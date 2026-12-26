@@ -164,6 +164,11 @@ func TestKafka(ctx context.Context, kc config.KafkaSourceConfig) (string, error)
 }
 
 func buildKafkaOpts(res config.ResolvedKafka, fromBeginning bool) ([]kgo.Opt, error) {
+	for _, b := range res.Brokers {
+		if err := CheckQueueEndpoint(b); err != nil {
+			return nil, err
+		}
+	}
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(res.Brokers...),
 		kgo.ConsumeTopics(res.Topics...),
@@ -177,14 +182,17 @@ func buildKafkaOpts(res config.ResolvedKafka, fromBeginning bool) ([]kgo.Opt, er
 	} else {
 		opts = append(opts, kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()))
 	}
+	var tc *tls.Config
 	if res.TLS {
-		tc, err := buildQueueTLS(res.TLSCA, res.TLSInsecure)
+		var err error
+		tc, err = buildQueueTLS(res.TLSCA, res.TLSInsecure)
 		if err != nil {
 			return nil, err
 		}
-		d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: tc}
-		opts = append(opts, kgo.Dialer(d.DialContext))
 	}
+	opts = append(opts, kgo.Dialer(func(ctx context.Context, network, host string) (net.Conn, error) {
+		return SafeQueueDialContext(ctx, network, host, tc)
+	}))
 	switch res.SASLMechanism {
 	case "", "none":
 	case "plain":

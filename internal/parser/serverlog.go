@@ -23,11 +23,17 @@ func (ServerAudit) Skip(line string) bool {
 }
 
 var (
-	reCronCmd     = regexp.MustCompile(`(?i)(?:CRON|CROND)\[\d+\]:\s*\(([^)]+)\)\s*CMD\s*\((.+)\)\s*$`)
-	reCrontabEdit = regexp.MustCompile(`(?i)crontab\[\d+\]:\s*\(([^)]+)\)\s*(REPLACE|EDIT|BEGIN EDIT)\s*\(([^)]+)\)`)
-	reSysdStop    = regexp.MustCompile(`(?i)systemd(?:\[\d+\])?:\s*(?:Stopped|Stopping|Deactivated successfully.*)\s+.*?(firewalld|ufw|iptables|nftables|auditd|wazuh-agent|falco|ossec|crowdsec|fail2ban|aegis|barad_agent|hostguard)`)
-	reSysdTmp     = regexp.MustCompile(`(?i)systemd(?:\[\d+\])?:.*?(?:Started|Starting|ExecStart).*?(/tmp/|/dev/shm/|/var/tmp/)`)
-	rePromisc     = regexp.MustCompile(`(?i)(?:device\s+(\S+)\s+entered promiscuous mode|type=ANOM_PROMISCUOUS)`)
+	reCronCmd      = regexp.MustCompile(`(?i)(?:CRON|CROND)\[\d+\]:\s*\(([^)]+)\)\s*CMD\s*\((.+)\)\s*$`)
+	reCrontabEdit  = regexp.MustCompile(`(?i)crontab\[\d+\]:\s*\(([^)]+)\)\s*(REPLACE|EDIT|BEGIN EDIT)\s*\(([^)]+)\)`)
+	reSysdStop     = regexp.MustCompile(`(?i)systemd(?:\[\d+\])?:\s*(?:Stopped|Stopping|Deactivated successfully.*)\s+.*?(firewalld|ufw|iptables|nftables|auditd|wazuh-agent|falco|ossec|crowdsec|fail2ban|aegis|barad_agent|hostguard)`)
+	reSysdTmp      = regexp.MustCompile(`(?i)systemd(?:\[\d+\])?:.*?(?:Started|Starting|ExecStart).*?(/tmp/|/dev/shm/|/var/tmp/)`)
+	rePromisc      = regexp.MustCompile(`(?i)(?:device\s+(\S+)\s+entered promiscuous mode|type=ANOM_PROMISCUOUS)`)
+	reLDPreload    = regexp.MustCompile(`(?i)(/etc/ld\.so\.preload|\bLD_PRELOAD\s*=\s*\S+)`)
+	reSSHKeyBackdr = regexp.MustCompile(`(?i)(>>|>|tee\s+-a?|echo\s+.+ssh-(?:rsa|ed25519|ecdsa)).{0,160}authorized_keys`)
+	reKernelMod    = regexp.MustCompile(`(?i)(kernel:.*(?:module verification failed|tainting kernel|loading out-of-tree module)|(?:insmod|modprobe)\s+(?:/tmp/|/dev/shm/|/var/tmp/|\./)\S+\.ko)`)
+	reFirewallFlsh = regexp.MustCompile(`(?i)\b(iptables\s+(?:-F|--flush|-X)|nft\s+flush\s+ruleset|ufw\s+disable)\b`)
+	reLogTamper    = regexp.MustCompile(`(?i)(\bhistory\s+-c\b|rm\s+-[rf]+\s+/var/log(?:/\S*)?|truncate\s+-s\s*0\s+/var/log/\S+|shred\s+.*(?:/var/log/|bash_history)|\bunset\s+HISTFILE\b)`)
+	reDockerEscape = regexp.MustCompile(`(?i)(docker\s+run\b.*--privileged.*(?:-v|--volume)\s+/:/|(?:-v|--volume)\s+/var/run/docker\.sock:/var/run/docker\.sock)`)
 )
 
 func (ServerAudit) Parse(line string) (*model.Event, bool) {
@@ -130,6 +136,108 @@ func (ServerAudit) Parse(line string) (*model.Event, bool) {
 			ev.ThreatSeverity = strconv.Itoa(p.Level)
 			return ev, true
 		}
+
+	case strings.Contains(line, "ld.so.preload") || strings.Contains(line, "LD_PRELOAD"):
+		if m := reLDPreload.FindStringSubmatch(line); m != nil {
+			p := &model.ProcInfo{
+				Op:          "alert",
+				Rule:        "server-ld-preload",
+				Level:       13,
+				Target:      m[1],
+				CommandLine: Printable(line, 220),
+				Mitre:       []string{"T1574.006"},
+			}
+			ev := procEvent("server_audit", "", "", p)
+			ev.Threat = "服务器疑似 LD_PRELOAD 动态库劫持持久化"
+			ev.ThreatCategory = "persistence rootkit"
+			ev.ThreatSeverity = strconv.Itoa(p.Level)
+			return ev, true
+		}
+
+	case strings.Contains(line, "authorized_keys"):
+		if reSSHKeyBackdr.MatchString(line) {
+			p := &model.ProcInfo{
+				Op:          "alert",
+				Rule:        "server-ssh-key-implant",
+				Level:       11,
+				Target:      "authorized_keys",
+				CommandLine: Printable(line, 220),
+				Mitre:       []string{"T1098.004"},
+			}
+			ev := procEvent("server_audit", "", "", p)
+			ev.Threat = "服务器疑似植入 SSH 公钥后门（authorized_keys）"
+			ev.ThreatCategory = "persistence ssh"
+			ev.ThreatSeverity = strconv.Itoa(p.Level)
+			return ev, true
+		}
+
+	case strings.Contains(line, "kernel:") || strings.Contains(line, "insmod") || strings.Contains(line, "modprobe"):
+		if reKernelMod.MatchString(line) {
+			p := &model.ProcInfo{
+				Op:          "alert",
+				Rule:        "server-kernel-module",
+				Level:       11,
+				Target:      "kernel",
+				CommandLine: Printable(line, 220),
+				Mitre:       []string{"T1547.006"},
+			}
+			ev := procEvent("server_audit", "", "", p)
+			ev.Threat = "服务器异常内核模块加载 / 签名校验失败（疑似 Rootkit）"
+			ev.ThreatCategory = "persistence rootkit"
+			ev.ThreatSeverity = strconv.Itoa(p.Level)
+			return ev, true
+		}
+
+	case strings.Contains(line, "iptables") || strings.Contains(line, "nft ") || strings.Contains(line, "ufw "):
+		if m := reFirewallFlsh.FindStringSubmatch(line); m != nil {
+			p := &model.ProcInfo{
+				Op:          "alert",
+				Rule:        "server-firewall-flush",
+				Level:       12,
+				Target:      m[1],
+				CommandLine: Printable(line, 220),
+				Mitre:       []string{"T1562.004"},
+			}
+			ev := procEvent("server_audit", "", "", p)
+			ev.Threat = "服务器防火墙规则被清空或禁用（" + m[1] + "）"
+			ev.ThreatCategory = "defense evasion"
+			ev.ThreatSeverity = strconv.Itoa(p.Level)
+			return ev, true
+		}
+
+	case strings.Contains(line, "history") || strings.Contains(line, "/var/log") || strings.Contains(line, "HISTFILE"):
+		if reLogTamper.MatchString(line) {
+			p := &model.ProcInfo{
+				Op:          "alert",
+				Rule:        "server-log-tamper",
+				Level:       12,
+				Target:      "audit-log",
+				CommandLine: Printable(line, 220),
+				Mitre:       []string{"T1070.002"},
+			}
+			ev := procEvent("server_audit", "", "", p)
+			ev.Threat = "服务器疑似清理系统日志或操作历史（反取证行为）"
+			ev.ThreatCategory = "defense evasion"
+			ev.ThreatSeverity = strconv.Itoa(p.Level)
+			return ev, true
+		}
+
+	case strings.Contains(line, "docker"):
+		if reDockerEscape.MatchString(line) {
+			p := &model.ProcInfo{
+				Op:          "alert",
+				Rule:        "server-container-escape",
+				Level:       12,
+				Target:      "docker",
+				CommandLine: Printable(line, 220),
+				Mitre:       []string{"T1611"},
+			}
+			ev := procEvent("server_audit", "", "", p)
+			ev.Threat = "服务器检测到高危特权容器挂载宿主机根目录或 docker.sock（疑似容器逃逸）"
+			ev.ThreatCategory = "privilege escalation"
+			ev.ThreatSeverity = strconv.Itoa(p.Level)
+			return ev, true
+		}
 	}
 	return nil, false
 }
@@ -140,6 +248,7 @@ func isSuspiciousCronCmd(cmd string) bool {
 		"curl ", "wget ", "/dev/tcp/", "nc -e", "ncat ", "bash -i", "sh -i",
 		"base64 -d", "base64 --decode", "python -c", "python3 -c", "perl -e", "php -r",
 		"xmrig", "minerd", "kdevtmpfsi", "kinsing", "/tmp/.", "/dev/shm/", "chmod +x /tmp",
+		"authorized_keys", "ld.so.preload", "iptables -f", "history -c",
 	} {
 		if strings.Contains(c, k) {
 			return true

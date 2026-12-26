@@ -4,6 +4,24 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.24.1
+
+面向生产环境开展全模块安全专家深度审计与全面加固：
+
+- **平台自身安全加固（P0）**：
+  - **封堵队列 HTTP API 凭据外带与本地文件探测**：`POST /api/queues/kafka`、`POST /api/queues/redis` 与 `POST /api/queues/test` 严格拒绝 HTTP 入参中的 `password_env`、`access_key_secret_env` 与 `tls_ca`（环境变量密钥与本地 CA 路径仅允许在服务端配置文件中声明），防止通过测试连接将服务端环境变量外带至外部主机或探测本地文件。
+  - **队列拨号 SSRF 与 DNS Rebinding 防护**：新增 `SafeQueueDialContext` 拨号前解析校验，严格拦截 AWS/GCP/Azure/腾讯云/华为云实例元数据（`169.254.0.0/16`、`fd00:ec2::254`）、阿里云 ECS 元数据（`100.100.100.200`）、IPv6 链路本地、未指定及组播地址，并直接连接已校验 IP 防 DNS 重绑定。
+  - **Redis RESP2 客户端防 DoS 加固**：单行响应头部限制 64 KB、嵌套数组深度限制 8 层，防止异常/恶意服务端耗尽内存或栈溢出。
+  - **HTTP Webhook 限流与观测**：为 `POST /api/ingest/webhook` 增加按客户端与来源令牌桶限流（超限返回 `429`）与原子统计指标。
+- **Prometheus 监控修复与队列/AI 实时可观测性**：
+  - 修复 `netsa_source_up` 未将 Kafka / 云日志 / Redis 的 `consuming` 状态计为在线的缺陷，并修复 `promEscape` 反斜杠转义。
+  - `/metrics` 新增 Webhook 采集指标（`netsa_webhook_*`）与 AI 推理审计指标（`netsa_ai_inference_*`）；`/api/queues`、前端 `#queuePanel` 与 `/api/setup` 上线检查实时展示各队列通道的消费状态、吞吐行数与错误信息。
+- **检测与主动防护抗绕过强化（P1）**：
+  - **OpenResty 虚拟补丁（`netsa_shield.lua`）抗路径绕过**：新增 `%00` 空字节剔除、反斜杠 `\` 统一折叠以及 `/./`、`/seg/../` 栈式路径归一化，彻底封堵精确路径虚拟补丁的目录跳转绕过（已加入 OpenResty 集成测试验证）。
+  - **AI 推理安全检测抗绕过升级**：提示词注入检测新增零宽隐形字符清除、全角 ASCII 归一与 Base64 隐蔽指令解码；扩展 Anthropic `sk-ant-`、Google `AIza`、HuggingFace `hf_`、GitLab `glpat-`、JWT、企业群机器人 Webhook 密钥与数据库连接串检测并全量掩码脱敏；支持向外部模型批量外发手机号 PII 检测。
+  - **Linux 服务器日志深度检测扩充**：`ServerAudit` 新增 `LD_PRELOAD` 动态库劫持（`T1574.006`）、SSH `authorized_keys` 公钥后门（`T1098.004`）、内核模块异常加载/Rootkit（`T1547.006`）、防火墙规则清空（`T1562.004`）、系统日志与历史清理（`T1070.002`）以及 Docker 特权宿主机挂载逃逸（`T1611`）。
+  - **网站目录文件监控（FIM）增强**：补充 PHP `php://input` 与回调后门、JSP `ScriptEngine` / 内存马、Node.js/Python 动态执行后门及隐藏点文件名脚本特征。
+
 ## 1.24.0
 
 全面升级 **高吞吐队列与多云日志平台接入**、**AI 推理会话审计与 OWASP LLM 防护**、**服务器系统日志深度审计** 与 **控制台精简重构与视觉统一**：

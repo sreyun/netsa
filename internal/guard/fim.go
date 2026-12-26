@@ -52,6 +52,9 @@ var webshellMarkers = []struct {
 	{"冰蝎 / 哥斯拉类加密 Shell", regexp.MustCompile(`(?i)(e45e329feb5d925b|3c6e0b8a9c15224a|class\s+u\s+extends\s+classloader|defineclass\s*\(.{0,80}base64)`)},
 	{"ASP.NET 执行系统命令", regexp.MustCompile(`(?i)process\s*\.\s*start\s*\(.{0,80}request\s*[\[.(]|eval\s*\(\s*request\s*[\[.(]`)},
 	{"文件管理 / 上传后门", regexp.MustCompile(`(?i)move_uploaded_file\s*\(\s*\$_files.{0,200}\$_(get|post|request)\[|file_put_contents\s*\(\s*\$_(get|post|request)\[`)},
+	{"PHP 输入流 / 回调执行后门", regexp.MustCompile(`(?i)(?:eval|assert)\s*\(\s*@?file_get_contents\s*\(\s*['"]php://input['"]|preg_replace\s*\(\s*['"][^'"]{1,24}/e['"]|(?:array_map|array_filter|usort|uasort)\s*\(\s*['"](?:assert|system|exec|shell_exec|passthru)['"]`)},
+	{"JSP ScriptEngine / 内存马特征", regexp.MustCompile(`(?i)(?:javax\.script\.ScriptEngineManager|ScriptEngineManager\s*\(\s*\).{0,160}eval\s*\(|getDeclaredMethod\s*\(\s*["']defineClass["'])`)},
+	{"Node.js / Python 动态执行后门", regexp.MustCompile(`(?i)(?:require\s*\(\s*['"]child_process['"]\s*\)\s*\.\s*exec(?:Sync)?|__import__\s*\(\s*['"]os['"]\s*\)\s*\.\s*(?:popen|system))`)},
 }
 
 const fimMaxRead = 256 << 10
@@ -208,7 +211,11 @@ func (f *FIM) Scan(now time.Time) []FileEvent {
 			if seen {
 				change = "modified"
 			}
-			events = append(events, FileEvent{Time: now, Path: path, Change: change, Size: sig.Size, SHA256: hash, Markers: Markers(head)})
+			markers := Markers(head)
+			if change == "created" && strings.HasPrefix(filepath.Base(path), ".") {
+				markers = append(markers, "隐藏点文件名脚本")
+			}
+			events = append(events, FileEvent{Time: now, Path: path, Change: change, Size: sig.Size, SHA256: hash, Markers: markers})
 			return nil
 		})
 	}

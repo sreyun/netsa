@@ -296,19 +296,18 @@ type respClient struct {
 }
 
 func dialRedis(ctx context.Context, cfg config.RedisSourceConfig) (*respClient, error) {
-	nd := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
-	var conn net.Conn
-	var err error
-	if cfg.TLS {
-		tc, err2 := buildQueueTLS(cfg.TLSCA, cfg.TLSInsecure)
-		if err2 != nil {
-			return nil, err2
-		}
-		td := &tls.Dialer{NetDialer: nd, Config: tc}
-		conn, err = td.DialContext(ctx, "tcp", cfg.Addr)
-	} else {
-		conn, err = nd.DialContext(ctx, "tcp", cfg.Addr)
+	if err := CheckQueueEndpoint(cfg.Addr); err != nil {
+		return nil, err
 	}
+	var tc *tls.Config
+	if cfg.TLS {
+		var err error
+		tc, err = buildQueueTLS(cfg.TLSCA, cfg.TLSInsecure)
+		if err != nil {
+			return nil, err
+		}
+	}
+	conn, err := SafeQueueDialContext(ctx, "tcp", cfg.Addr, tc)
 	if err != nil {
 		return nil, fmt.Errorf("连接 Redis %s 失败: %w", cfg.Addr, err)
 	}
@@ -375,17 +374,39 @@ func (c *respClient) cmdTimeout(ctx context.Context, timeout time.Duration, args
 	return v, nil
 }
 
-const maxRESPBulk = 16 << 20 // 单条消息上限 16 MB，防止异常响应耗尽内存
+const (
+	maxRESPBulk  = 16 << 20 // 单条消息上限 16 MB，防止异常响应耗尽内存
+	maxRESPLine  = 64 << 10 // 单行 RESP 头部上限 64 KB，防止恶意服务端无换行流触发 OOM
+	maxRESPDepth = 8        // 嵌套数组深度上限，防止恶意响应导致栈溢出
+)
 
 func (c *respClient) readLine() (string, error) {
-	line, err := c.r.ReadString('\n')
-	if err != nil {
-		return "", err
+	var buf []byte
+	for {
+		frag, err := c.r.ReadSlice('\n')
+		buf = append(buf, frag...)
+		if len(buf) > maxRESPLine {
+			return "", fmt.Errorf("RESP 响应行超过 %d 字节上限", maxRESPLine)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		s := string(buf)
+		return strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r"), nil
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), nil
 }
 
 func (c *respClient) readVal() (respVal, error) {
+	return c.readValDepth(0)
+}
+
+func (c *respClient) readValDepth(depth int) (respVal, error) {
+	if depth > maxRESPDepth {
+		return respVal{}, fmt.Errorf("RESP 嵌套层级超过上限（%d）", maxRESPDepth)
+	}
 	line, err := c.readLine()
 	if err != nil {
 		return respVal{}, err
@@ -429,7 +450,7 @@ func (c *respClient) readVal() (respVal, error) {
 		}
 		arr := make([]respVal, n)
 		for i := 0; i < n; i++ {
-			v, err := c.readVal()
+			v, err := c.readValDepth(depth + 1)
 			if err != nil {
 				return respVal{}, err
 			}

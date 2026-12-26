@@ -413,8 +413,10 @@ func joinMessages(arr []any) string {
 }
 
 var (
-	reMaskSecret = regexp.MustCompile(`(?i)\b(sk-[a-z0-9_-]{8,}|LTAI[a-z0-9]{8,}|AKIA[0-9A-Z]{12,}|AKID[a-z0-9]{16,}|ghp_[a-z0-9]{16,}|xox[baprs]-[a-z0-9-]{10,})\b`)
-	reMaskPriv   = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
+	reMaskSecret  = regexp.MustCompile(`(?i)\b(sk-ant-[a-z0-9_-]{8,}|sk-[a-z0-9_-]{8,}|LTAI[a-z0-9]{8,}|AKIA[0-9A-Z]{12,}|AKID[a-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|hf_[a-zA-Z0-9]{16,}|glpat-[a-zA-Z0-9_-]{16,}|gh[pousr]_[a-z0-9]{16,}|xox[baprs]-[a-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,})\b`)
+	reMaskDSN     = regexp.MustCompile(`(?i)((?:mysql|postgres|postgresql|mongodb(?:\+srv)?|redis|amqp)://[^:\s]+:)[^@\s]{3,}(@[^\s/]+)`)
+	reMaskWebhook = regexp.MustCompile(`(?i)((?:access_token=|webhook/send\?key=|bot/v2/hook/))[a-z0-9-]{12,}`)
+	reMaskPriv    = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
 )
 
 // RedactAndClipPrompt 对 AI 推理 Prompt 摘要执行凭证脱敏并截断，防止将泄露的真实密钥明文展示在界面或审计日志中。
@@ -424,6 +426,8 @@ func RedactAndClipPrompt(s string, maxLen int) string {
 		return ""
 	}
 	s = reMaskPriv.ReplaceAllString(s, "[REDACTED_PRIVATE_KEY]")
+	s = reMaskDSN.ReplaceAllString(s, "${1}****${2}")
+	s = reMaskWebhook.ReplaceAllString(s, "${1}****")
 	s = reMaskSecret.ReplaceAllStringFunc(s, func(tok string) string {
 		if len(tok) <= 8 {
 			return "***"

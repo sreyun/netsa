@@ -55,6 +55,34 @@ func TestCloudLogUnwrapAndServerAudit(t *testing.T) {
 	if !autoJ.Known(benignCron) {
 		t.Fatal("常规无害 CRON 应被识别为已知格式跳过")
 	}
+
+	// 6. 深度服务器入侵规则校验（LD_PRELOAD、SSH 公钥后门、内核模块校验失败、防火墙清空、日志销毁、容器逃逸）
+	cases := []struct {
+		line string
+		rule string
+	}{
+		{`bash: echo "/tmp/evil.so" >> /etc/ld.so.preload`, "server-ld-preload"},
+		{`sh: echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA evil" >> /root/.ssh/authorized_keys`, "server-ssh-key-implant"},
+		{`kernel: [12345.6] evilmod: module verification failed: signature and/or required key missing - tainting kernel`, "server-kernel-module"},
+		{`sudo: root : COMMAND=/usr/sbin/iptables -F`, "server-firewall-flush"},
+		{`bash: truncate -s 0 /var/log/auth.log && history -c`, "server-log-tamper"},
+		{`bash: docker run --privileged -v /:/host alpine chroot /host`, "server-container-escape"},
+	}
+	for _, tc := range cases {
+		evS, ok := (ServerAudit{}).Parse(tc.line)
+		if !ok || evS.Proc == nil || evS.Proc.Rule != tc.rule {
+			t.Errorf("ServerAudit 应命中 %s，实际 ok=%v ev=%+v", tc.rule, ok, evS)
+		}
+	}
+
+	// 7. AI Prompt 多类凭据脱敏校验（数据库 DSN 口令、JWT、钉钉 Webhook 令牌）
+	rawPrompt := "db=postgres://admin:TopSecret99@10.0.0.8/prod hook=https://oapi.dingtalk.com/robot/send?access_token=abcdef1234567890abcdef jwt=eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYWRtaW4ifQ.signature123456789"
+	redacted := RedactAndClipPrompt(rawPrompt, 400)
+	for _, secret := range []string{"TopSecret99", "abcdef1234567890abcdef", "signature123456789"} {
+		if strings.Contains(redacted, secret) {
+			t.Fatalf("RedactAndClipPrompt 不得保留明文敏感片段 %q: %q", secret, redacted)
+		}
+	}
 }
 
 func TestAIAuditParsers(t *testing.T) {

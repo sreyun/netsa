@@ -97,18 +97,35 @@ function _M.init(path)
     end
 end
 
--- 归一化：解码两次、转小写；路径另外合并重复的 / 并去掉每一段的 ;参数（与 netsa 一致）
+-- 归一化：解码两次、剔除空字节、转小写；路径另外统一反斜杠、合并重复 /、去掉每段 ;参数 并解析 ./ 与 ../（防虚拟补丁路径绕过）
 local function norm(s)
     if not s or s == "" then return "" end
     s = ngx.unescape_uri(ngx.unescape_uri(s))
+    if s:find("\0", 1, true) then
+        s = s:gsub("%z", "")
+    end
     return str_lower(s)
 end
 
 local function norm_path(p)
     p = norm(p)
+    if p:find("\\", 1, true) then
+        p = p:gsub("\\", "/")
+    end
     p = ngx.re.gsub(p, "/+", "/", "jo") or p
     if p:find(";", 1, true) then
         p = ngx.re.gsub(p, ";[^/]*", "", "jo") or p
+    end
+    if p:find("/.", 1, true) then
+        local segs = {}
+        for seg in p:gmatch("[^/]+") do
+            if seg == ".." then
+                if #segs > 0 then segs[#segs] = nil end
+            elseif seg ~= "." then
+                segs[#segs + 1] = seg
+            end
+        end
+        p = "/" .. table.concat(segs, "/")
     end
     if #p > 1 and p:sub(-1) == "/" then
         p = p:sub(1, -2)

@@ -410,3 +410,31 @@ func (m *Manager) QuerySessions(q SessionQuery) ([]AISession, int) {
 	}
 	return out, total
 }
+
+// SessionMetrics 返回内存中 AI 推理会话审计的轻量级指标汇总（供 Prometheus /metrics 低开销采集）。
+func (m *Manager) SessionMetrics() SessionTotals {
+	if m == nil {
+		return SessionTotals{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var t SessionTotals
+	models := map[string]struct{}{}
+	for _, s := range m.sessions {
+		t.Calls++
+		t.PromptTokens += s.PromptTokens
+		t.CompletionTokens += s.CompletionTokens
+		t.TotalTokens += s.TotalTokens
+		if len(s.RiskFlags) > 0 || (s.RiskLevel != "" && s.RiskLevel != "none") {
+			t.RiskCalls++
+		}
+		if s.Action == model.ActionDeny {
+			t.BlockedCalls++
+		}
+		if s.Model != "" {
+			models[s.Provider+"|"+s.Model] = struct{}{}
+		}
+	}
+	t.Models = len(models)
+	return t
+}
