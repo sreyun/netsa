@@ -351,3 +351,15 @@ docker run --rm -v "$PWD":/src -w /src golang:1.27-alpine sh -c 'apk add --no-ca
 - 第三方依赖遵循各自许可，完整列表见 `go.mod` 与 `go.sum`；部分检测规则改编自 [OWASP Core Rule Set](https://coreruleset.org)（Apache-2.0），国产 OA、中间件漏洞接口签名提取自 [nuclei-templates](https://github.com/projectdiscovery/nuclei-templates)（MIT），见 [NOTICE](NOTICE)。
 
 规则与情报订阅、部署交付、等保测评支撑等商业服务由维护方另行提供，不影响开源版依据 Apache-2.0 的使用权利。
+
+<!-- SREYUN_WECHAT_QR:START -->
+---
+
+## 关注思锐云公众号
+
+扫码关注 **思锐云 SREYUN** 微信公众号，获取版本发布通知、私有化部署实践与商业支持咨询：
+
+<p align="center">
+  <img src="https://www.sreyun.com/static/site/img/wechat-qr.jpg" alt="思锐云微信公众号" width="160" />
+</p>
+<!-- SREYUN_WECHAT_QR:END -->
