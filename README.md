@@ -33,16 +33,16 @@
 
 </div>
 
-<!--  -->
-## 在线演示与最新版本（v1.24.1）
+
+## 在线演示与最新版本（v1.25.0）
 
 - **在线体验**：https://netsa.demo.sreyun.com （只读演示账号：`demo` / 密码：`Netsa@demo2026`（内置 6 小时入侵剧本与每 2 秒实时攻击日志模拟器））
 - **产品官网**：https://www.sreyun.com/product/netsa.html · **全部产品演示中心**：https://index.demo.sreyun.com
 - **近期迭代亮点**：
 - `v1.24.1` 安全专家全模块深度加固：全平台 SSRF 纵深防护、队列凭据外带防护、虚拟补丁抗绕过与八大工作台整合改版
 - `v1.24.0` 新增 Kafka/Redis 与多云日志队列接入、AI 推理会话审计与服务器日志审计，重构安全大屏与菜单体系
-- `v1.23.0` 打通全链路处置消减联动与 IDS/IPS 防护闭环，日志自动识别格式扩充至 65+ 种
-<!--  -->
+- `v1.23.0` 打通全链路处置消减联动与 IDS/IPS 防护闭环，日志自动识别格式扩充至 75+ 种
+
 
 ## 快速开始
 
@@ -126,23 +126,19 @@ go build -o bin/netsa ./cmd/netsa
 
 更多问题见[部署指南](docs/deployment.md)与[安全运营](docs/operations.md)。
 
-## 界面预览
+## 界面预览（v1.25.0 八大工作区实拍）
 
 | 安全评估与处置建议 | 攻击面分析 |
 |---|---|
 | ![安全评估](docs/images/assess.png) | ![攻击面分析](docs/images/surface.png) |
-| **事件处置与处置时限** | **告警事件：研判结果与证据** |
-| ![事件处置](docs/images/incidents.png) | ![告警事件](docs/images/alerts.png) |
-| **攻击活动：同源攻击者归并** | **资产攻击链路** |
-| ![攻击活动](docs/images/campaigns.png) | ![资产攻击链路](docs/images/chains.png) |
-| **联动防护：封禁审批、自动封禁、执行代理与虚拟补丁** | **自学习与自我纠错** |
-| ![联动防护](docs/images/protect.png) | ![自学习](docs/images/learn.png) |
-| **全屏攻击地图：外部攻击与内部对外连接** | **全局搜索（Ctrl + K）** |
-| ![全屏攻击地图](docs/images/map.png) | ![全局搜索](docs/images/search.png) |
-| **数据源与数据质量** | **手机浏览** |
-| ![数据源](docs/images/sources.png) | <img src="docs/images/mobile.png" alt="手机浏览" width="260"> |
+| **事件处置与处置时限（SLA）** | **告警分析：研判结果与证据** |
+| ![事件处置](docs/images/incidents.png) | ![告警分析](docs/images/alerts.png) |
+| **攻击源画像：同源攻击者归并** | **资产攻击链路（八阶段杀伤链）** |
+| ![攻击源画像](docs/images/campaigns.png) | ![资产攻击链路](docs/images/chains.png) |
+| **检测调优、误报抑制与蜜罐诱饵** | **数据接入、多云队列与数据质量** |
+| ![检测调优](docs/images/learn.png) | ![数据接入](docs/images/sources.png) |
 
-截图来自内置模拟器生成的演示数据，其中的 IP 与站点均为模拟，可用上面的演示环境自行体验。截图由开发验证流水线在每次改动后自动截取（`test/e2e/shots/`）。
+以上全部截图均为最新八大工作区版本内置模拟器的实时界面实拍（零真实数据），可直接访问 [在线演示](https://netsa.demo.sreyun.com) 体验。
 
 ## 界面与交互
 
@@ -352,18 +348,18 @@ docker run --rm -v "$PWD":/src -w /src golang:1.27-alpine sh -c 'apk add --no-ca
 
 规则与情报订阅、部署交付、等保测评支撑等商业服务由维护方另行提供，不影响开源版依据 Apache-2.0 的使用权利。
 
-<!--  -->
+
 ## 版本对比与 Pro 月度订阅（微信 / 支付宝自助开通）
 
 | 能力 | 开源社区版（免费） | Pro 订阅版（¥69.9/月 · ¥699/年） | 企业版 / 规则订阅 |
 | :--- | :--- | :--- | :--- |
-| 日志源接入数量 | 最多 **3 个** | **不限**（65+ 格式与 Kafka/Redis 队列） | 不限 + 持续规则情报 |
+| 日志源接入数量 | 最多 **3 个** | **不限**（75+ 格式与 Kafka/Redis 队列） | 不限 + 持续规则情报 |
 | 态势大屏、攻击链与人工处置 | 完整支持 | 完整支持 | 完整支持 |
 | AI 智能威胁研判与批量分析 | 不包含 | **全量解锁** | 全量解锁 |
 | IDS/IPS 自动封禁联动与企业级 OIDC/SSO | 不包含 | **全量解锁** | 全量解锁 + 合规交付 |
 
 > **10 秒开通**：前往 [思锐云软件商店（支持微信 / 支付宝）](https://store.sreyun.com/products/netsa#plans) 购买激活码后，直接在已部署实例打开 **`/upgrade`** 页面一键在线激活（或离线粘贴 License），到期不丢数据、平滑回退社区版。
-<!--  -->
+
 
 <!-- SREYUN_WECHAT_QR:START -->
 ---
