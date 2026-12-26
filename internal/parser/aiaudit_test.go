@@ -136,4 +136,11 @@ func TestAIAuditParsers(t *testing.T) {
 	if !ok || evWeb.Kind != model.KindWeb || evWeb.AI == nil || evWeb.AI.Model != "deepseek-r1" || evWeb.AI.Provider != "deepseek" {
 		t.Fatalf("Nginx Web LLM Body 富化失败: ok=%v ev=%+v ai=%+v", ok, evWeb, evWeb.AI)
 	}
+
+	// 7. 带 UTF-8 BOM 的 Windows 导出日志文件首行也能被 Auto.Parse 正常识别
+	autoAny, _ := NewAuto("auto", "")
+	evBOM, ok := autoAny.Parse("\uFEFF" + bailian)
+	if !ok || evBOM.Kind != model.KindAI || evBOM.AI == nil || evBOM.AI.Model != "qwen-max" {
+		t.Fatalf("UTF-8 BOM 首行解析失败: ok=%v ev=%+v", ok, evBOM)
+	}
 }

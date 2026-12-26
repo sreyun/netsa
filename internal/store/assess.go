@@ -25,6 +25,12 @@ type Visibility struct {
 	Assets        int     // 资产台账中的资产数
 	Require2FA    bool    // 强制双因素认证
 	Decoys        int     // 已登记的诱饵数
+	// AI 推理审计高风险会话与 IPS 主动防护态势（用于生成可落地的加固建议）
+	AISecretLeaks      int64
+	AIPiiLeaks         int64
+	AIPromptInjections int64
+	AIModelTampers     int64
+	IPSEnforcing       bool
 }
 
 // Metric 是评估维度中的一项指标。
@@ -570,7 +576,7 @@ func (d *assessData) threat() *Dimension {
 		}}
 	dim.Summary = fmt.Sprintf("近 60 分钟威胁指数 %.0f，%d 个高危以上攻击源仍在活动", d.threatIndex, d.activeHigh)
 	if d.activeHigh > 0 {
-		dim.Advice = append(dim.Advice, "在“数据源 → 导出”中导出高危及以上攻击源的封禁列表，下发到防火墙 / WAF")
+		dim.Advice = append(dim.Advice, "在“响应防护 → IDS / IPS 防护”中启用自动封禁或导出高危及以上攻击源封禁列表下发到防火墙 / WAF")
 	}
 	dim.Advice = append(dim.Advice, "订阅威胁情报黑名单（intel.blocklists），提前拦截已知恶意来源")
 	return dim
@@ -715,9 +721,51 @@ func (d *assessData) actions(v Visibility, dims []*Dimension) []*Action {
 	if d.activeHigh > 0 {
 		add(&Action{Priority: "P1", Dimension: "threat", Title: fmt.Sprintf("封禁仍在活动的高危攻击源（%d 个）", d.activeHigh),
 			Reason: "近 60 分钟内仍有高危及以上攻击源在发起攻击",
-			Steps: []string{"在“数据源 → 导出”中选择“高危及以上”，导出 nginx / iptables / ipset / firewalld / Windows 防火墙封禁列表并下发",
+			Steps: []string{"在“响应防护 → IDS / IPS 防护”中启用联动封禁，或导出 nginx / iptables / ipset / firewalld / Windows 防火墙封禁列表并下发",
 				"同一网段出现多个攻击源时可按网段封禁（见 IP 详情中的同源关联分析）", "封禁后持续观察是否更换地址继续攻击"},
 			Drill: &Drill{Tab: "attackers", Params: map[string]string{"level": "high", "sort": "last"}, Label: "查看高危攻击源"}})
+	}
+	// AI 推理调用高风险事件（OWASP LLM 安全治理）
+	if v.AISecretLeaks > 0 || v.AIPiiLeaks > 0 {
+		add(&Action{Priority: "P1", Dimension: "exposure",
+			Title:  fmt.Sprintf("处置 AI 推理敏感凭证 / 隐私外泄（密钥 %d 次、PII %d 次）", v.AISecretLeaks, v.AIPiiLeaks),
+			Reason: "检测到业务或员工在向大模型发送提示词时夹带 API 密钥、私钥、数据库连接串或身份证/手机号等敏感数据",
+			Steps: []string{
+				"立即排查“AI 使用与审计”中的高风险推理会话，核实调用者身份并轮换可能已外泄的 API Key / 私钥 / 账号口令",
+				"在 AI 网关（Higress / APISIX / One-API）启用出站 Prompt 脱敏与敏感词阻断，敏感业务迁移至内网私有大模型",
+				"在 AI 服务目录中将违规外部大模型标记为「禁止」，并对异常高频调用方限权",
+			},
+			Drill: &Drill{Tab: "aiuse", Label: "查看 AI 推理审计"}})
+	}
+	if v.AIModelTampers > 0 {
+		add(&Action{Priority: "P1", Dimension: "perimeter",
+			Title:  fmt.Sprintf("封堵公网暴露的大模型管理接口（发现 %d 次篡改/拉取尝试）", v.AIModelTampers),
+			Reason: "检测到外部对 Ollama / vLLM 等模型管理接口（/api/pull、/api/delete、/api/create 等）发起操作",
+			Steps: []string{
+				"立即将 Ollama (11434) / vLLM (8000) 等推理端口限制为仅内网回环或白名单访问，禁止裸露公网",
+				"前置认证网关（API Key / mTLS），并在“IDS / IPS 防护”中对外部来源启用联动封禁",
+			},
+			Drill: &Drill{Tab: "aiuse", Label: "核查 AI 推理审计"}})
+	} else if v.AIPromptInjections > 0 {
+		add(&Action{Priority: "P2", Dimension: "web",
+			Title:  fmt.Sprintf("加固大模型提示词注入防护（发现 %d 次注入/越狱尝试）", v.AIPromptInjections),
+			Reason: "推理会话中检测到系统指令覆盖、角色越狱或 Base64 隐蔽提示词注入载荷",
+			Steps: []string{
+				"在应用层隔离系统提示词与用户输入，禁用大模型直接执行高危工具/数据库写操作（最小权限原则）",
+				"审查相关调用源 IP 与用户账号，对持续恶意探测的来源启用限流或联动封禁",
+			},
+			Drill: &Drill{Tab: "aiuse", Label: "查看 AI 推理审计"}})
+	}
+	// IPS 主动防御启用提示（存在活跃高危威胁或疑似失陷但防护仍全观察/关闭时）
+	if !v.IPSEnforcing && (d.activeHigh >= 3 || len(d.comp) > 0) {
+		add(&Action{Priority: "P2", Dimension: "web",
+			Title:  "启用 IPS 联动封禁与 Web 虚拟补丁主动阻断",
+			Reason: "当前存在活跃高危攻击源或疑似失陷迹象，但平台仍处于纯 IDS 监测模式，尚未开启自动阻断或虚拟补丁拦截",
+			Steps: []string{
+				"在“响应防护 → IDS / IPS 防护”中开启联动封禁，先以「观察模式」验证 24 小时无误封后切换为「执行模式」",
+				"针对高危漏洞签名一键将推荐规则切换为「拦截」，配合 OpenResty 虚拟补丁或 Suricata drop 规则阻断利用链路",
+			},
+			Drill: &Drill{Tab: "protect", Label: "配置 IDS / IPS 防护"}})
 	}
 	// 暴力破解
 	if d.brute > 0 {

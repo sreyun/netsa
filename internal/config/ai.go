@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"netsa/internal/safe"
 )
 
 // AIConfig 是可选的外部大模型（默认关闭）。使用 OpenAI 兼容的 /chat/completions 接口，
@@ -76,6 +78,9 @@ func CheckAIEndpoint(raw string) error {
 	if u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("模型地址不能包含查询参数，只填写到接口前缀（如 /v1），平台会自动拼接 /chat/completions")
 	}
+	if err := safe.CheckHost(u.Hostname()); err != nil {
+		return fmt.Errorf("模型地址不安全：%w", err)
+	}
 	if u.Scheme == "http" && !privateHost(u.Hostname()) {
 		return fmt.Errorf("模型地址指向公网时必须使用 https（日志与告警内容不能明文传输）")
 	}
@@ -85,7 +90,7 @@ func CheckAIEndpoint(raw string) error {
 // privateHost 判断模型服务是否位于内网（回环、私有地址、单标签主机名或 .local / .internal / .lan 域名）。
 func privateHost(h string) bool {
 	if ip := net.ParseIP(h); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+		return ip.IsLoopback() || ip.IsPrivate()
 	}
 	h = strings.ToLower(h)
 	return h == "localhost" || !strings.Contains(h, ".") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".lan")

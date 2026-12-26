@@ -36,8 +36,68 @@ function alertReviewTag(a) {
 }
 const CONF = { high: '高', medium: '中', low: '低' };
 const SRC = { custom: '自定义网段', ip2region: 'ip2region 离线库', maxmind: 'MaxMind GeoLite2', 'ip-api': 'ip-api 在线库', private: '内网地址', rdns: '反向 DNS', gazetteer: '区划地名库（离线城市定位）' };
-const TEXT = '#a9b8db';
-const GRID_LINE = 'rgba(80,110,170,.18)';
+let TEXT = '#a9b8db';
+let GRID_LINE = 'rgba(80,110,170,.18)';
+const THEME_KEY = 'netsa.theme';
+const isLightTheme = () => document.documentElement.dataset.theme === 'light';
+function chartPalette() {
+  if (isLightTheme()) {
+    return {
+      text: '#475569', grid: 'rgba(15,23,42,.08)',
+      tooltipBg: 'rgba(255,255,255,.97)', tooltipBorder: 'rgba(15,23,42,.12)', tooltipText: '#0f172a',
+      pieBorder: '#ffffff', gaugeTrack: 'rgba(15,23,42,.1)', gaugeSplit: '#cbd5e1', gaugeDetail: '#0f172a', gaugePtr: '#0d9488',
+      mapArea: '#e4edf9', mapBorder: '#b7cae4', mapHover: '#c7dcf8', mapLabel: 'rgba(30,41,59,.62)',
+      ptLabel: '#0f172a', ptBorder: '#ffffff', inRange: ['#d6e6fb', '#7bb1f5', '#f5b041', '#e8532f'],
+    };
+  }
+  return {
+    text: '#a9b8db', grid: 'rgba(80,110,170,.18)',
+    tooltipBg: 'rgba(8,16,34,.95)', tooltipBorder: 'rgba(120,160,230,.3)', tooltipText: '#d6e2ff',
+    pieBorder: '#0b1428', gaugeTrack: 'rgba(60,90,150,.3)', gaugeSplit: '#2b4a80', gaugeDetail: '#fff', gaugePtr: '#8fe9ff',
+    mapArea: '#10244a', mapBorder: '#2b4a80', mapHover: '#25508f', mapLabel: 'rgba(170,195,240,.55)',
+    ptLabel: '#e6f0ff', ptBorder: '#06101f', inRange: ['#173566', '#1f5fae', '#c89a1c', '#e8532f'],
+  };
+}
+let baseTooltip = { backgroundColor: 'rgba(8,16,34,.95)', borderColor: 'rgba(120,160,230,.3)', textStyle: { color: '#d6e2ff', fontSize: 12 } };
+function syncChartThemeVars() {
+  const p = chartPalette();
+  TEXT = p.text;
+  GRID_LINE = p.grid;
+  baseTooltip = { backgroundColor: p.tooltipBg, borderColor: p.tooltipBorder, textStyle: { color: p.tooltipText, fontSize: 12 } };
+}
+function applyTheme(mode, redraw = true) {
+  const light = mode === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  syncChartThemeVars();
+  const btn = $('#themeToggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', light ? 'true' : 'false');
+    btn.title = light ? '切换为深海暗色指挥舱主题' : '切换为清爽浅色日间主题';
+  }
+  try { localStorage.setItem(THEME_KEY, light ? 'light' : 'dark'); } catch (_) {}
+  if (redraw && typeof loaders === 'object') {
+    if (currentTab === 'overview') {
+      if (lastOverview) loadOverview().catch(console.error);
+      loadTrend().catch(console.error);
+      if (mapCtl?.rendered) {
+        if (charts.cMap) {
+          chartObserver.unobserve(charts.cMap.getDom());
+          try { charts.cMap.dispose(); } catch (_) {}
+          delete charts.cMap;
+        }
+        requestAnimationFrame(() => renderMap(true).catch(console.error));
+      }
+    } else {
+      loaders[currentTab]?.();
+    }
+  }
+}
+try {
+  const savedTheme = localStorage.getItem(THEME_KEY);
+  if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme, false);
+  else syncChartThemeVars();
+} catch (_) { syncChartThemeVars(); }
+$('#themeToggle')?.addEventListener('click', () => applyTheme(isLightTheme() ? 'dark' : 'light', true));
 
 const api = async (path, method = 'GET', body) => {
   const opt = { method, headers: { Accept: 'application/json' } };
@@ -191,10 +251,12 @@ const chartSetup = {};
 const isVisible = (el) => !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
 // 图表容器尺寸变化（面板被拉伸、窗口缩放、切换标签页）时自动重绘，保证图表始终填满面板
 const chartObserver = new ResizeObserver((entries) => {
-  for (const e of entries) {
-    const c = echarts.getInstanceByDom(e.target);
-    if (c && e.contentRect.width > 0 && e.contentRect.height > 0) c.resize();
-  }
+  requestAnimationFrame(() => {
+    for (const e of entries) {
+      const c = echarts.getInstanceByDom(e.target);
+      if (c && isVisible(e.target) && e.contentRect.width > 0 && e.contentRect.height > 0) c.resize();
+    }
+  });
 });
 // 隐藏标签页中的容器宽高为 0：此时 resize 会把画布缩成 0 高度，地图飞线拖尾绘制 0 尺寸画布时抛出异常，
 // 实例会卡在 ECharts 内部处理流程中，之后所有 setOption / resize 都被拒绝，表现为切回后地图空白。
@@ -228,7 +290,7 @@ function chart(id) {
   }
   return c;
 }
-const baseTooltip = { backgroundColor: 'rgba(8,16,34,.95)', borderColor: 'rgba(120,160,230,.3)', textStyle: { color: '#d6e2ff', fontSize: 12 } };
+// baseTooltip 由 syncChartThemeVars() 按深色 / 浅色主题动态维护
 
 // 可下钻图表的提示信息末尾附加操作说明
 const hintLine = (t) => (t ? `<br/><span style="color:var(--muted)">${esc(t)}</span>` : '');
@@ -252,29 +314,31 @@ function barChart(id, items, color, horizontal = true, hint = '') {
 }
 
 function gauge(id, value, title) {
+  const p = chartPalette();
   chart(id).setOption({
     series: [{
       type: 'gauge', startAngle: 210, endAngle: -30, min: 0, max: 100, radius: '92%', center: ['50%', '58%'],
-      progress: { show: true, width: 12, itemStyle: { color: value >= 80 ? LV_COLOR.critical : value >= 60 ? LV_COLOR.high : value >= 35 ? LV_COLOR.medium : value >= 10 ? LV_COLOR.low : '#52c41a' } },
-      axisLine: { lineStyle: { width: 12, color: [[1, 'rgba(60,90,150,.3)']] } },
-      axisTick: { show: false }, splitLine: { length: 8, lineStyle: { color: '#2b4a80', width: 2 } },
-      axisLabel: { color: TEXT, fontSize: 10, distance: 16 }, pointer: { width: 4, itemStyle: { color: '#8fe9ff' } },
-      anchor: { show: true, size: 8, itemStyle: { color: '#8fe9ff' } },
+      progress: { show: true, width: 12, roundCap: true, itemStyle: { color: value >= 80 ? LV_COLOR.critical : value >= 60 ? LV_COLOR.high : value >= 35 ? LV_COLOR.medium : value >= 10 ? LV_COLOR.low : '#52c41a' } },
+      axisLine: { roundCap: true, lineStyle: { width: 12, color: [[1, p.gaugeTrack]] } },
+      axisTick: { show: false }, splitLine: { length: 8, lineStyle: { color: p.gaugeSplit, width: 2 } },
+      axisLabel: { color: TEXT, fontSize: 10, distance: 16 }, pointer: { width: 4, itemStyle: { color: p.gaugePtr } },
+      anchor: { show: true, size: 8, itemStyle: { color: p.gaugePtr } },
       title: { color: TEXT, fontSize: 12, offsetCenter: [0, '72%'] },
-      detail: { valueAnimation: true, fontSize: 28, fontWeight: 700, color: '#fff', offsetCenter: [0, '38%'], formatter: '{value}' },
+      detail: { valueAnimation: true, fontSize: 28, fontWeight: 700, color: p.gaugeDetail, offsetCenter: [0, '38%'], formatter: '{value}' },
       data: [{ value, name: title }],
     }],
   }, true);
 }
 
 function pie(id, items, rose = false, hint = '') {
+  const p = chartPalette();
   chart(id).setOption({
     tooltip: { ...baseTooltip, trigger: 'item', formatter: (x) => `${esc(x.name)}<br/>${num(x.value)} (${x.percent}%)${hintLine(hint)}` },
     legend: { type: 'scroll', orient: 'vertical', right: 0, top: 'middle', textStyle: { color: TEXT, fontSize: 11 }, itemWidth: 10, itemHeight: 10, pageTextStyle: { color: TEXT } },
     color: ['#3a8bff', '#36cfc9', '#ff7a45', '#ffc53d', '#ff4d4f', '#9254de', '#73d13d', '#f759ab', '#40a9ff', '#ffa940', '#5cdbd3', '#adc6ff'],
     series: [{
       type: 'pie', radius: rose ? ['15%', '78%'] : ['45%', '72%'], center: ['34%', '50%'], roseType: rose ? 'radius' : false,
-      itemStyle: { borderColor: '#0b1428', borderWidth: 2 }, label: { show: false }, data: items,
+      itemStyle: { borderColor: p.pieBorder, borderWidth: 2 }, label: { show: false }, data: items,
     }],
   }, true);
 }
@@ -334,38 +398,36 @@ function secNav(tab) {
   }));
 }
 
-// ---------------- 导航与合并工作区子标签 ----------------
-// 左侧导航精简为 11 项（4 大场景分组），相关页面合并为带顶部上下文子标签的工作区；
-// 同时完全兼容全部 #tab=<id> 锚点路由与角色权限控制。
+// ---------------- 导航与统一工作区子标签 ----------------
+// 工作区元数据：统一为 8 大核心工作区（安全驾驶舱 / 风险与资产 / 事件处置 / 日志与溯源 / 主动防护 IPS / AI 安全治理 / 接入与策略 / 系统管理），
+// 保持所有历史 #tab=<id> 锚点与角色权限完全兼容。
 const TAB_META = {
-  overview:  { group: '态势感知', title: '态势总览', desc: '实时态势研判、攻击来源地图、核心指标与实时告警流' },
-  assess:    { group: '态势感知', title: '安全评估', desc: '七维安全评分、失陷研判、处置建议与 ATT&CK 矩阵', parent: 'assess' },
-  surface:   { group: '态势感知', title: '攻击面分析', desc: '对外暴露服务、入口与风险发现（支持处置消减）', parent: 'assess' },
-  alerts:    { group: '威胁溯源', title: '告警事件', desc: '实时告警、疑似攻击成功核查消减与归档告警检索', parent: 'alerts' },
-  rawlog:    { group: '威胁溯源', title: '原始日志检索', desc: '原始日志回溯、前后文排查与取证导出', parent: 'alerts', role: 'analyst' },
-  attackers: { group: '威胁溯源', title: '攻击源画像', desc: '攻击来源画像、地理定位与同源关联分析', parent: 'attackers' },
-  campaigns: { group: '威胁溯源', title: '攻击活动', desc: '同源攻击者归并的攻击活动与批量处置', parent: 'attackers' },
-  chains:    { group: '威胁溯源', title: '资产攻击链路', desc: '以资产为中心串起侦察、利用、突破、控制与横向移动', parent: 'attackers' },
-  incidents: { group: '响应防护', title: '事件处置', desc: '待处置安全事件：指派、研判、封禁、取证与关闭' },
-  protect:   { group: '响应防护', title: 'IDS / IPS 防护', desc: 'IPS 主动封禁、自动处置策略、Web 虚拟补丁与 Suricata 规则', role: 'analyst' },
-  tuning:    { group: '响应防护', title: '检测调优', desc: '误报抑制、授权扫描登记与蜜罐诱饵', parent: 'tuning' },
-  whitelist: { group: '响应防护', title: '全局白名单', desc: '信任的 IP、网段与地址范围，不做攻击检测、永不封禁', parent: 'tuning' },
-  learn:     { group: '响应防护', title: '自学习与模型', desc: '规则质量、自动校准、行为基线、合规自检与外部 AI 研判', parent: 'tuning', role: 'analyst' },
-  aiuse:     { group: '治理与配置', title: 'AI 使用与推理审计', desc: 'AI 服务使用治理、大模型推理会话审计与提示词/外泄检测', role: 'analyst' },
-  assets:    { group: '治理与配置', title: '资产与漏洞', desc: '资产台账管理与未修复漏洞关联', parent: 'assets' },
-  reports:   { group: '治理与配置', title: '报表与等保合规', desc: '安全周报月报与等保 2.0 合规自动检查', parent: 'assets' },
-  sources:   { group: '治理与配置', title: '数据接入', desc: '文件数据源、Kafka/Redis 队列、阿里/腾讯/华为云日志、Syslog 与 Webhook' },
-  system:    { group: '治理与配置', title: '系统与规则', desc: '账号权限、API 令牌、自定义规则运营、外部对接与操作审计', parent: 'system', role: 'admin' },
-  notify:    { group: '治理与配置', title: '告警推送', desc: '钉钉 / 企业微信 / 飞书机器人与日报、周报邮件设置', parent: 'system' },
-  setup:     { group: '治理与配置', title: '上线检查', desc: '账号安全、数据接入、告警推送与数据保存交付核查', parent: 'system', role: 'admin' },
+  overview:  { group: '安全态势', title: '安全驾驶舱', desc: '全域态势研判、攻击地图与实时告警' },
+  assess:    { group: '安全态势', title: '安全评估', desc: '7 维安全评分、失陷研判与处置优先级', parent: 'assess' },
+  surface:   { group: '安全态势', title: '攻击面分析', desc: '公网暴露服务、高危接口与风险消减', parent: 'assess' },
+  assets:    { group: '安全态势', title: '资产与漏洞', desc: '资产台账、部门归属与漏洞关联', parent: 'assess' },
+  reports:   { group: '安全态势', title: '报表与合规', desc: '安全周月报与等保 2.0 自动检查', parent: 'assess' },
+  incidents: { group: '威胁运营', title: '事件处置', desc: '聚合事件、SLA 倒计时、取证与消减闭环' },
+  alerts:    { group: '威胁运营', title: '告警分析', desc: '实时与归档告警、证据复核与一键消减', parent: 'alerts' },
+  rawlog:    { group: '威胁运营', title: '原始日志', desc: '180 天留存日志检索与哈希链防篡改校验', parent: 'alerts', role: 'analyst' },
+  attackers: { group: '威胁运营', title: '攻击源画像', desc: '多源定位、威胁评分与同源关联画像', parent: 'alerts' },
+  campaigns: { group: '威胁运营', title: '攻击活动', desc: '跨 IP 同源团伙自动归并', parent: 'alerts' },
+  chains:    { group: '威胁运营', title: '攻击链路', desc: '单资产全周期入侵时间线还原', parent: 'alerts' },
+  protect:   { group: '威胁运营', title: '主动防护 IPS', desc: '联动封禁、虚拟补丁与 Suricata 规则中心', role: 'analyst' },
+  aiuse:     { group: '威胁运营', title: 'AI 安全治理', desc: '影子 AI 治理与大模型推理会话审计', role: 'analyst' },
+  sources:   { group: '配置与管理', title: '数据接入', desc: '文件、多云队列（Kafka / Redis）、Syslog 与 Webhook', parent: 'sources' },
+  tuning:    { group: '配置与管理', title: '检测调优', desc: '误报抑制、授权扫描与主动诱饵', parent: 'sources' },
+  whitelist: { group: '配置与管理', title: '全局白名单', desc: '长期信任来源，免检测、永不封禁', parent: 'sources' },
+  learn:     { group: '配置与管理', title: '自学习与模型', desc: '规则降噪校准、行为基线与外部 AI 研判', parent: 'sources', role: 'analyst' },
+  system:    { group: '配置与管理', title: '系统与审计', desc: '账号令牌、规则运营、备份与审计链', parent: 'system', role: 'admin' },
+  notify:    { group: '配置与管理', title: '告警推送', desc: '钉钉 / 企微 / 飞书机器人与日报设置', parent: 'system' },
+  setup:     { group: '配置与管理', title: '上线检查', desc: '生产交付安全基线实时核查', parent: 'system', role: 'admin' },
 };
 const WORKSPACE_TABS = {
-  assess:    ['assess', 'surface'],
-  alerts:    ['alerts', 'rawlog'],
-  attackers: ['attackers', 'campaigns', 'chains'],
-  tuning:    ['tuning', 'whitelist', 'learn'],
-  assets:    ['assets', 'reports'],
-  system:    ['system', 'notify', 'setup'],
+  assess:  ['assess', 'surface', 'assets', 'reports'],
+  alerts:  ['alerts', 'rawlog', 'attackers', 'campaigns', 'chains'],
+  sources: ['sources', 'tuning', 'whitelist', 'learn'],
+  system:  ['system', 'notify', 'setup'],
 };
 function canViewTab(t) {
   const role = TAB_META[t]?.role;
@@ -392,7 +454,7 @@ function renderNav(tab) {
   $('#phGroup').textContent = m.group;
   $('#phTitle').textContent = m.title;
   $('#phDesc').textContent = m.desc;
-  document.title = m.title + ' · 网络安全态势感知平台';
+  document.title = m.title + ' · NETSA 安全运营平台';
 
   const bar = $('#subTabs');
   if (bar) {
@@ -430,7 +492,15 @@ $$('#tabs [data-tab]').forEach((b) => {
 });
 $('#navToggle').addEventListener('click', () => setNavOpen(!document.body.classList.contains('nav-open')));
 $('#sideMask').addEventListener('click', () => setNavOpen(false));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNavOpen(false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (document.body.classList.contains('nav-open')) setNavOpen(false);
+    $$('.tip-fold[open]').forEach((d) => { d.open = false; });
+  }
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.tip-fold')) $$('.tip-fold[open]').forEach((d) => { d.open = false; });
+});
 try { if (localStorage.getItem('netsa.nav') === 'mini') { document.body.classList.add('nav-mini'); $('#sideCollapse').title = '展开导航'; } } catch (_) { /* 隐私模式 */ }
 matchMedia('(min-width: 1101px)').addEventListener('change', (e) => { if (e.matches) setNavOpen(false); });
 $('#sideCollapse').addEventListener('click', () => {
@@ -559,25 +629,42 @@ async function loadOverview() {
     ? `虚拟补丁 ${num(lastIPS.shield_block)}/${num(lastIPS.shield_total)} · 代理 ${num(lastIPS.agents_online)}/${num(lastIPS.agents_total)}`
     : '点击配置联动封禁与虚拟补丁';
 
+  const pctOf = (part, whole) => (whole > 0 ? Math.max(0, Math.min(100, (part * 100) / whole)) : 0);
+  const atkSum = Math.max(1, (sc.critical || 0) + (sc.high || 0) + (sc.medium || 0) + (sc.low || 0));
+  const sevBar = `<div class="kpi-bar" aria-hidden="true">${
+    [['critical', sc.critical || 0], ['high', sc.high || 0], ['medium', sc.medium || 0], ['low', sc.low || 0]]
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => `<i style="width:${pctOf(n, atkSum).toFixed(1)}%;background:${LV_COLOR[k]}"></i>`).join('')
+  }</div>`;
+  const singleBar = (pct, col) => `<div class="kpi-bar" aria-hidden="true"><i style="width:${Math.max(pct > 0 ? 4 : 0, Math.min(100, pct)).toFixed(1)}%;background:${col}"></i></div>`;
+  const srcBar = singleBar(pctOf(highSrc, Math.max(1, o.attackers)), '#ffc53d');
+  const blkBar = singleBar(o.block_rate || 0, o.block_rate >= 80 ? '#52c41a' : o.block_rate >= 40 ? '#36cfc9' : LV_COLOR.medium);
+  const succBar = t.success === 0
+    ? singleBar(100, '#52c41a')
+    : `<div class="kpi-bar" aria-hidden="true"><i style="width:${pctOf(t.success, Math.max(1, rawSucc)).toFixed(1)}%;background:${LV_COLOR.critical}"></i>${dis > 0 ? `<i style="width:${pctOf(dis, Math.max(1, rawSucc)).toFixed(1)}%;background:#52c41a"></i>` : ''}</div>`;
+  const surfBar = singleBar(o.surface_score || 0, o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a');
+  const ipsPct = lastIPS ? (lastIPS.shield_total > 0 ? pctOf(lastIPS.shield_block, lastIPS.shield_total) : (lastIPS.mode === 'ips' ? 100 : 28)) : 28;
+  const ipsBar = singleBar(ipsPct, ipsColor);
+
   const kpis = [
-    ['攻击事件', numBig(t.attacks), `总事件 ${numShort(t.events)}`, '', `严重 ${numShort(sc.critical || 0)} · 高危 ${numShort(sc.high || 0)} · 中危 ${numShort(sc.medium || 0)}`, LV_COLOR.high,
-      `累计攻击 ${num(t.attacks)} 次（总事件 ${num(t.events)}：Web ${num(t.web)} · 防火墙 ${num(t.firewall)}）；严重 ${num(sc.critical || 0)} · 高危 ${num(sc.high || 0)} · 中危 ${num(sc.medium || 0)}`, 'alerts:'],
+    ['攻击事件', numBig(t.attacks), `总事件 ${numShort(t.events)}`, '', `严重 ${numShort(sc.critical || 0)} · 高危 ${numShort(sc.high || 0)}`, LV_COLOR.high,
+      `累计攻击 ${num(t.attacks)} 次（总事件 ${num(t.events)}：Web ${num(t.web)} · 防火墙 ${num(t.firewall)}）；严重 ${num(sc.critical || 0)} · 高危 ${num(sc.high || 0)} · 中危 ${num(sc.medium || 0)}`, 'alerts:', sevBar],
     ['攻击源 IP', num(o.attackers), `高危+ ${numShort(highSrc)}`, highSrc > 0 ? 'warn' : '', `活跃高危 ${numShort(o.active_high || 0)} · ${num(o.country_count)} 国家/地区`, '#ffc53d',
-      `攻击源 ${num(o.attackers)} 个（独立来源 ${num(o.unique_ips)} 个）；高危以上 ${num(highSrc)} 个（严重 ${num(lc.critical || 0)} · 高危 ${num(lc.high || 0)}）；覆盖 ${num(o.country_count)} 个国家/地区、${num(o.city_count)} 个城市`, 'attackers:'],
+      `攻击源 ${num(o.attackers)} 个（独立来源 ${num(o.unique_ips)} 个）；高危以上 ${num(highSrc)} 个（严重 ${num(lc.critical || 0)} · 高危 ${num(lc.high || 0)}）；覆盖 ${num(o.country_count)} 个国家/地区、${num(o.city_count)} 个城市`, 'attackers:', srcBar],
     ['攻击拦截率', `${o.block_rate}%`, `已拦截 ${numShort(t.blocked)}`, o.block_rate >= 70 ? 'good' : '', `Web ${numShort(t.web)} · 防火墙 ${numShort(t.firewall)}`,
-      o.block_rate >= 80 ? '#52c41a' : o.block_rate >= 40 ? 'var(--hl)' : LV_COLOR.medium, `已拦截 ${num(t.blocked)} 次，点击查看已拦截的告警`, 'alerts:blocked'],
+      o.block_rate >= 80 ? '#52c41a' : o.block_rate >= 40 ? 'var(--hl)' : LV_COLOR.medium, `已拦截 ${num(t.blocked)} 次，点击查看已拦截的告警`, 'alerts:blocked', blkBar],
     ['疑似成功攻击', num(t.success), succTag[0], succTag[1], succSub, t.success > 0 ? LV_COLOR.critical : '#52c41a',
-      dis > 0 ? `待核查 ${num(t.success)} 次 · 已消减/处置 ${num(dis)} 次（累计检出 ${num(rawSucc)} 次）` : '需优先核查是否失陷，点击明细支持一键消减', 'alerts:success'],
+      dis > 0 ? `待核查 ${num(t.success)} 次 · 已消减/处置 ${num(dis)} 次（累计检出 ${num(rawSucc)} 次）` : '需优先核查是否失陷，点击明细支持一键消减', 'alerts:success', succBar],
     ['攻击面风险', `${o.surface_score}`, o.compromised > 0 ? `失陷 ${num(o.compromised)}` : '风险指数', o.compromised > 0 || o.surface_score >= 60 ? 'risk' : o.surface_score >= 30 ? 'warn' : 'good', surfSub,
       o.surface_score >= 60 ? LV_COLOR.critical : o.surface_score >= 30 ? LV_COLOR.high : o.surface_score > 0 ? LV_COLOR.medium : '#52c41a',
-      `攻击面风险指数 ${o.surface_score}；待处置风险发现 ${num(o.findings)} 项（已消减 ${num(fDis)} 项）；疑似失陷资产 ${num(o.compromised)} 个`, 'surface:'],
+      `攻击面风险指数 ${o.surface_score}；待处置风险发现 ${num(o.findings)} 项（已消减 ${num(fDis)} 项）；疑似失陷资产 ${num(o.compromised)} 个`, 'surface:', surfBar],
     ['IDS / IPS 防护', ipsTitle, ipsTag[0], ipsTag[1], ipsSub, ipsColor,
-      lastIPS ? `模式 ${ipsTitle} · 生效封禁 ${num(lastIPS.block_active)} · 封禁拦截 ${num(lastIPS.block_hits)} 次 · 虚拟补丁拦截 ${num(lastIPS.shield_block)} / ${num(lastIPS.shield_total)}` : '点击进入 IDS / IPS 联动防护中心', 'protect:'],
+      lastIPS ? `模式 ${ipsTitle} · 生效封禁 ${num(lastIPS.block_active)} · 封禁拦截 ${num(lastIPS.block_hits)} 次 · 虚拟补丁拦截 ${num(lastIPS.shield_block)} / ${num(lastIPS.shield_total)}` : '点击进入 IDS / IPS 联动防护中心', 'protect:', ipsBar],
   ];
-  $('#kpis').innerHTML = kpis.map(([l, v, tag, tagCls, s, c, tip, go]) =>
+  $('#kpis').innerHTML = kpis.map(([l, v, tag, tagCls, s, c, tip, go, bar]) =>
     `<div class="kpi${go ? ' clickable' : ''}" style="--kc:${c}"${go ? ` data-go="${go}"` : ''} title="${esc(tip || s)}">`
     + `<div class="kpi-head"><span class="label">${esc(l)}</span>${tag ? `<span class="kpi-tag ${tagCls}">${esc(tag)}</span>` : ''}</div>`
-    + `<div class="value" style="color:${c}">${v}</div><div class="sub">${esc(s)}</div></div>`).join('');
+    + `<div class="value" style="color:${c}">${v}</div>${bar || ''}<div class="sub">${esc(s)}</div></div>`).join('');
   const tb = $('#threatBadge');
   tb.innerHTML = `威胁等级 <b>${esc(LV[o.threat_level] === '信息' ? '安全' : LV[o.threat_level])}</b> · ${o.threat_index}`;
   const tc = LV_COLOR[o.threat_level] || '#52c41a';
@@ -714,7 +801,7 @@ async function loadTrend() {
     },
     // 图例单独占一行，坐标轴名称放在其下方，避免与右侧轴名“攻击”重叠
     legend: { top: 0, right: 0, textStyle: { color: TEXT, fontSize: 11 }, itemWidth: 12, itemHeight: 8, itemGap: 14 },
-    grid: { left: 8, right: 8, top: 44, bottom: 4, containLabel: true },
+    grid: { left: 8, right: 24, top: 44, bottom: 4, containLabel: true },
     xAxis: { type: 'category', data: x, axisLabel: { color: TEXT, fontSize: 10 }, axisLine: { lineStyle: { color: GRID_LINE } } },
     yAxis: [
       { type: 'value', name: '流量', nameGap: 10, nameTextStyle: { color: TEXT, fontSize: 10 }, axisLabel: { color: TEXT, fontSize: 10 }, splitLine: { lineStyle: { color: GRID_LINE } } },
@@ -883,22 +970,23 @@ async function renderMap(reset) {
     linePts = [...pts.filter(hot), ...pts.filter((p) => !hot(p))].slice(0, n.in);
     lineOuts = outs.slice(0, n.out);
   }
-  const size = (a) => 7 + 18 * Math.sqrt(a / maxA);
-  const labelN = (mapCtl.view === 'world' ? 16 : 30) * (mapIsFull() ? 2 : 1); // 全屏时标注更多地点
+  const mp = chartPalette();
+  const size = (a) => 7 + 15 * Math.sqrt(a / maxA);
+  const labelN = (mapCtl.view === 'world' ? 7 : 22) * (mapIsFull() ? 2 : 1); // 避免密集区标签重叠，全屏时适当放宽
   const pointItem = (p, i) => ({
     name: placeShort(p), value: [p.lon, p.lat, p.attacks], p,
     symbol: pointSymbol(p), symbolSize: size(p.attacks),
     itemStyle: { color: LV_COLOR[p.level] },
     label: {
       show: i < labelN, formatter: placeShort(p) + (p.attackers > 1 ? ` ×${p.attackers}` : ''),
-      position: 'right', distance: 6, color: '#e6f0ff', fontSize: 11, textBorderColor: '#06101f', textBorderWidth: 2,
+      position: 'right', distance: 6, color: mp.ptLabel, fontSize: 11, textBorderColor: mp.ptBorder, textBorderWidth: 2,
     },
   });
   const geo = {
     map: name, roam: true, scaleLimit: { min: 0.8, max: 40 },
-    label: { show: mapCtl.view !== 'world', color: 'rgba(170,195,240,.55)', fontSize: 10 },
-    itemStyle: { areaColor: '#10244a', borderColor: '#2b4a80', borderWidth: 0.7 },
-    emphasis: { label: { show: true, color: '#fff' }, itemStyle: { areaColor: '#25508f' } },
+    label: { show: mapCtl.view !== 'world', color: mp.mapLabel, fontSize: 10 },
+    itemStyle: { areaColor: mp.mapArea, borderColor: mp.mapBorder, borderWidth: 0.7 },
+    emphasis: { label: { show: true, color: mp.ptLabel }, itemStyle: { areaColor: mp.mapHover } },
     select: { disabled: true },
   };
   if (reset && mapCtl.view === 'world') Object.assign(geo, { center: [30, 22], zoom: 1.2 });
@@ -911,7 +999,7 @@ async function renderMap(reset) {
     visualMap: {
       type: 'continuous', seriesIndex: 0, min: 0, max: maxV, show: regions.length > 0, right: 10, bottom: 10,
       itemWidth: 10, itemHeight: 90, text: ['攻击多', '少'], textStyle: { color: TEXT, fontSize: 10 }, calculable: false,
-      inRange: { color: ['#173566', '#1f5fae', '#c89a1c', '#e8532f'] },
+      inRange: { color: mp.inRange },
     },
     geo,
     series: [
@@ -953,6 +1041,7 @@ async function renderMap(reset) {
       },
       {
         type: 'scatter', coordinateSystem: 'geo', zlevel: 2,
+        labelLayout: { hideOverlap: true },
         data: pts.slice(MAP_ANIMATED).map((p, i) => pointItem(p, i + MAP_ANIMATED)),
         tooltip: { formatter: (x) => pointTip(x.data.p) },
       },
@@ -961,8 +1050,15 @@ async function renderMap(reset) {
         data: mapCtl.flashes.map((f) => ({ value: [f.lon, f.lat], symbolSize: 8, itemStyle: { color: LV_COLOR[f.severity] } })),
       },
       {
-        type: 'scatter', coordinateSystem: 'geo', zlevel: 4, symbol: 'pin', symbolSize: 30, itemStyle: { color: '#36cfc9' },
-        label: { show: true, formatter: home.name, position: 'top', color: '#8fe9ff', fontSize: 12 },
+        type: 'scatter', coordinateSystem: 'geo', zlevel: 4, symbol: 'pin', symbolSize: 28, itemStyle: { color: '#36cfc9' },
+        labelLayout: { hideOverlap: true },
+        label: {
+          show: true, formatter: home.name, position: 'top', distance: 10, fontSize: 11, fontWeight: 600,
+          color: isLightTheme() ? '#0f766e' : '#8fe9ff',
+          backgroundColor: isLightTheme() ? 'rgba(255,255,255,.88)' : 'rgba(7,14,30,.78)',
+          borderColor: isLightTheme() ? 'rgba(13,148,136,.35)' : 'rgba(54,207,201,.38)',
+          borderWidth: 1, borderRadius: 4, padding: [2, 6],
+        },
         data: homeVisible ? [{ name: home.name, value: homeXY }] : [],
         tooltip: { formatter: () => `受保护资产：${esc(home.name)}` },
       },
@@ -1166,7 +1262,7 @@ const feedGroups = new WeakMap(); // li → { n, ips }
 const feedKey = (a) => (a.severity === 'low' ? `low|${a.name}` : '');
 function feedItem(a, g) {
   const n = g ? g.n : 1, srcs = g ? g.ips.size : 1;
-  return `<li ${a.src_ip ? `data-ip="${esc(a.src_ip)}"` : ''} data-key="${esc(feedKey(a))}" title="${esc(a.name)}：${esc(a.target)}"><span class="lv">${badge(a.severity)}</span>`
+  return `<li data-sev="${esc(a.severity || 'info')}" ${a.src_ip ? `data-ip="${esc(a.src_ip)}"` : ''} data-key="${esc(feedKey(a))}" title="${esc(a.name)}：${esc(a.target)}"><span class="lv">${badge(a.severity)}</span>`
     + `<span class="title">${esc(a.name)}${n > 1 ? `<em class="cnt">×${num(n)}</em>` : ''}</span><span class="time">${esc(fmtShort(a.time).slice(6))}</span>`
     + `<div class="row2"><span class="ip">${esc(a.src_ip)}</span> ${esc(a.location || '')} → ${esc(a.target)}${srcs > 1 ? `<span class="srcs"> · ${num(srcs)} 个来源</span>` : ''}</div></li>`;
 }
@@ -2026,7 +2122,24 @@ const SRC_STATUS = { tailing: '实时跟踪', reading: '读取中', done: '已�
 async function loadSources() {
   const r = await api('/api/sources');
   const rt = r.runtime || {};
-  $('#procCount').textContent = `已处理 ${num(r.processed)} 条事件 · 运行 ${rt.uptime || '-'} · 内存 ${rt.heap_mb ?? '-'} MB · 待溯源 ${r.geo_pending ?? 0}`;
+  const srcs = r.sources || [];
+  let sumParsed = 0, sumFailed = 0, upCnt = 0, silentCnt = 0;
+  for (const s of srcs) {
+    sumParsed += s.parsed || 0;
+    sumFailed += s.failed || 0;
+    if (!s.silent && (s.status === 'watching' || s.status === 'listening' || s.status === 'consuming' || s.status === 'done')) upCnt++;
+    if (s.silent) silentCnt++;
+  }
+  const parseRate = sumParsed + sumFailed > 0 ? ((sumParsed * 100) / (sumParsed + sumFailed)).toFixed(1) + '%' : '100%';
+  const skEl = $('#srcKpis');
+  if (skEl) {
+    skEl.innerHTML = `
+      <div class="kpi" style="--kc:var(--accent)"><div class="kpi-head"><span class="label">日志数据源</span><span class="kpi-tag ${silentCnt ? 'warn' : 'good'}">${silentCnt ? `断流 ${silentCnt}` : '运行正常'}</span></div><div class="value" style="color:var(--hl)">${num(upCnt)}<small>/ ${num(srcs.length)}</small></div><div class="sub">运行 ${esc(rt.uptime || '-')} · 内存 ${rt.heap_mb ?? '-'} MB</div></div>
+      <div class="kpi" style="--kc:#3a8bff"><div class="kpi-head"><span class="label">累计解析事件</span><span class="kpi-tag good">成功率 ${parseRate}</span></div><div class="value">${numBig(r.processed)}</div><div class="sub">成功 ${numShort(sumParsed)} · 失败 ${numShort(sumFailed)}</div></div>
+      <div class="kpi" style="--kc:#52c41a" id="srcKpiQueue"><div class="kpi-head"><span class="label">队列与云日志通道</span><span class="kpi-tag">Kafka / Redis</span></div><div class="value">—</div><div class="sub">加载队列状态中…</div></div>
+      <div class="kpi" style="--kc:#b37feb" id="srcKpiWh"><div class="kpi-head"><span class="label">Webhook 批量推送</span><span class="kpi-tag">HTTP GZIP</span></div><div class="value">—</div><div class="sub">支持 SLS / CLS / LTS / AI 网关</div></div>`;
+  }
+  $('#procCount').textContent = `${num(srcs.length)} 个数据源 · 已处理 ${num(r.processed)} 条`;
   $('#srcTable').innerHTML = `<thead><tr><th>名称</th><th>路径/地址</th><th>配置类型</th><th>自动识别格式</th><th>状态</th><th class="num">行数</th><th class="num">解析成功</th><th class="num">失败</th><th>最近事件时间</th><th>最近失败样例</th></tr></thead><tbody>${
     (r.sources || []).map((s) => `<tr><td>${esc(s.name)}</td><td class="mono">${esc(s.path)}</td><td>${esc(s.type)}</td><td><span class="chip">${esc(s.detected || '-')}</span></td>
       <td>${s.silent ? `<b class="lv-critical" title="超过 ${esc(s.silence)} 没有新日志，已推送断流告警">● 断流</b> <span class="muted">最后活动 ${esc(fmtShort(s.last_active))}</span><br>` : ''}${esc(SRC_STATUS[s.status] || s.status)}${s.last_error ? `<div class="lv-high" style="font-size:12px">${esc(s.last_error)}</div>` : ''}${s.time_offset
@@ -2443,7 +2556,7 @@ function renderScoreTrend(h) {
       ...baseTooltip, trigger: 'axis',
       formatter: (ps) => { const p = h[ps[0].dataIndex]; return `${esc(fmtTime(p.t))}<br/>安全评分 <b>${p.score}</b>（${esc(p.grade)}）<br/>P0 事项 ${p.p0} · 疑似失陷 ${p.compromised}`; },
     },
-    grid: { left: 8, right: 16, top: 16, bottom: 4, containLabel: true },
+    grid: { left: 8, right: 48, top: 16, bottom: 4, containLabel: true },
     xAxis: { type: 'category', data: labels, boundaryGap: false, axisLabel: { color: TEXT, fontSize: 10 }, axisLine: { lineStyle: { color: GRID_LINE } } },
     yAxis: { type: 'value', min: 0, max: 100, interval: 20, axisLabel: { color: TEXT, fontSize: 10 }, splitLine: { lineStyle: { color: GRID_LINE } } },
     visualMap: { show: false, dimension: 1, pieces: [{ lt: 40, color: '#ff4d4f' }, { gte: 40, lt: 60, color: '#ff7a45' }, { gte: 60, lt: 80, color: '#ffc53d' }, { gte: 80, color: '#52c41a' }] },

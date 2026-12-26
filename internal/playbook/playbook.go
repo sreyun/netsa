@@ -23,6 +23,7 @@ import (
 
 	"netsa/internal/config"
 	"netsa/internal/model"
+	"netsa/internal/safe"
 	"netsa/internal/store"
 )
 
@@ -87,7 +88,7 @@ func New(books []config.PlaybookConfig, tickets []config.TicketConfig, host Host
 	if len(books) == 0 {
 		return nil, nil
 	}
-	e := &Engine{tickets: map[string]*ticket{}, host: host, block: block, client: &http.Client{Timeout: 15 * time.Second}, queue: make(chan uint64, queueSize), pending: map[uint64]bool{}}
+	e := &Engine{tickets: map[string]*ticket{}, host: host, block: block, client: safe.HTTPClient(15 * time.Second), queue: make(chan uint64, queueSize), pending: map[uint64]bool{}}
 	for _, t := range tickets {
 		tk := &ticket{cfg: t}
 		if t.TokenEnv != "" {

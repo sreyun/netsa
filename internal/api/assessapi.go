@@ -50,6 +50,30 @@ func (s *Server) visibility(r *http.Request) store.Visibility {
 			v.Robots++
 		}
 	}
+	if s.AIUse != nil {
+		sm := s.AIUse.SessionMetrics()
+		v.AISecretLeaks = sm.SecretLeaks
+		v.AIPiiLeaks = sm.PIILeaks
+		v.AIPromptInjections = sm.PromptInjections
+		v.AIModelTampers = sm.ModelTampers
+	}
+	if s.Block != nil && s.Block.Enabled() {
+		if st, _ := s.Block.Auto(); st.Mode == "enforce" {
+			v.IPSEnforcing = true
+		}
+	}
+	if !v.IPSEnforcing && s.Shield != nil {
+		if s.Shield.Default() == "block" {
+			v.IPSEnforcing = true
+		} else if eng := s.engine(); eng != nil {
+			for _, p := range eng.VirtualPatches() {
+				if m, _ := s.Shield.ModeOf(p.ID); m == "block" {
+					v.IPSEnforcing = true
+					break
+				}
+			}
+		}
+	}
 	return v
 }
 

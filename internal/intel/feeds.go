@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"netsa/internal/config"
+	"netsa/internal/safe"
 )
 
 const (
@@ -450,7 +451,7 @@ func (db *DB) StartFeeds(ctx context.Context, cfgs []config.IntelFeedConfig, cac
 	}
 	db.feeds.mu.Unlock()
 	for _, c := range cfgs {
-		f := &fetcher{cfg: c, client: &http.Client{Timeout: feedTimeout}, allow: db.allow}
+		f := &fetcher{cfg: c, client: safe.HTTPClient(feedTimeout), allow: db.allow}
 		if c.TokenEnv != "" {
 			f.token = os.Getenv(c.TokenEnv)
 		}

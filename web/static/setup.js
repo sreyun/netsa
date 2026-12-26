@@ -69,8 +69,23 @@ async function loadQueuesUI() {
   if ($('#qAddRedis')) $('#qAddRedis').hidden = !editable;
   const kafka = r.kafka || [], redis = r.redis || [];
   const whs = r.webhook?.stats || {};
-  const whText = whs.accepted ? ` · Webhook 已入队 ${num(whs.accepted)} 条` : '';
-  $('#queueSummary').textContent = `已配置 ${num(kafka.length)} 条 Kafka/云日志通道 · ${num(redis.length)} 条 Redis 队列${whText}（支持阿里云 SLS、腾讯云 CLS、华为云 LTS 与 GZIP Webhook）`;
+  const qTotal = kafka.length + redis.length;
+  const qActive = [...kafka, ...redis].filter((x) => x.status === 'consuming' || x.running).length;
+  const qErr = [...kafka, ...redis].filter((x) => x.status === 'error' || x.error).length;
+  const qCard = $('#srcKpiQueue');
+  if (qCard) {
+    qCard.innerHTML = `<div class="kpi-head"><span class="label">队列与云日志通道</span><span class="kpi-tag ${qErr ? 'risk' : qActive ? 'good' : ''}">${qErr ? `异常 ${qErr}` : qActive ? `消费中 ${qActive}` : '未配置'}</span></div>`
+      + `<div class="value" style="color:${qErr ? 'var(--critical)' : qActive ? 'var(--ok)' : 'var(--muted)'}">${num(qTotal)}</div>`
+      + `<div class="sub">Kafka/云日志 ${num(kafka.length)} · Redis ${num(redis.length)}</div>`;
+  }
+  const whCard = $('#srcKpiWh');
+  if (whCard) {
+    whCard.innerHTML = `<div class="kpi-head"><span class="label">Webhook 批量推送</span><span class="kpi-tag ${whs.rate_limited ? 'warn' : whs.accepted ? 'good' : ''}">${whs.rate_limited ? `限流 ${numShort(whs.rate_limited)}` : 'HTTP GZIP'}</span></div>`
+      + `<div class="value" style="color:var(--purple)">${numBig(whs.accepted || 0)}</div>`
+      + `<div class="sub">请求 ${numShort(whs.requests || 0)} · 失败 ${numShort(whs.failed || 0)}</div>`;
+  }
+  const whText = whs.accepted ? ` · Webhook ${num(whs.accepted)} 条` : '';
+  $('#queueSummary').textContent = `Kafka / 云日志 ${num(kafka.length)} · Redis ${num(redis.length)}${whText}`;
   const renderQueueStatus = (q) => {
     const st = q.status || (q.running ? 'consuming' : 'stopped');
     const badge = st === 'consuming' ? '<span class="nt-on">消费中</span>'

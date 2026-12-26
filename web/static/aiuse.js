@@ -33,15 +33,17 @@ async function loadAIUse() {
   const rep = r.report;
   const t = rep.totals;
   const cv = rep.coverage || {};
-  const notes = [];
-  // 首次使用：还没有任何记录时说明要接入什么日志，而不是只显示一排 0
-  if (!cv.records) notes.push('<b>还没有 AI 使用记录。</b>需要接入内网 DNS 服务器的查询日志（数据源类型 <code>dns</code>）或流量探针的 TLS 握手日志（Zeek ssl.log，类型 <code>zeek</code>），接入后几分钟内即可看到；终端访问 AI 服务时才会产生记录。');
-  if (!cv.sni) notes.push('尚未接入 TLS 握手日志（如 Zeek ssl.log）：目前只按 DNS 查询统计，没有上传 / 下载量；不经过内网 DNS 的访问（DoH、浏览器内置解析）也看不到。');
-  else if (!cv.bytes) notes.push('已接入 TLS 握手日志，但还没有会话日志（Zeek conn.log、防火墙会话日志）的字节数能归到 AI 服务，上传量暂不可用。');
-  if (!r.assets) notes.push('在“资产漏洞”中按部门登记办公网段（如 10.1.10.0/24 → 研发部）或终端后，终端会显示使用者并按部门汇总。');
-  if (cv.dropped) notes.push(`记录数达到上限（${num(cv.max_records)} 条），${num(cv.dropped)} 条没有记录，可调大 ai_usage.max_records。`);
-  notes.push(`统计按域名识别，看不到对话内容；按天保留 ${num(cv.retention_days)} 天${cv.since ? `，最早记录 ${esc(cv.since)}` : ''}。目录中共 ${num(cv.services)} 个服务。`);
-  $('#auNote').innerHTML = notes.map((n) => `<div>${n}</div>`).join('');
+  const warns = [];
+  if (!cv.records) warns.push('尚未收到 DNS / TLS / 推理日志：接入内网 DNS、Zeek ssl.log 或大模型网关日志后自动展示。');
+  if (!cv.sni) warns.push('未接入 TLS 握手日志（如 Zeek ssl.log），上传/下载量暂不可用。');
+  else if (!cv.bytes) warns.push('未接入会话字节日志（Zeek conn.log / 防火墙会话），上传量暂不可用。');
+  if (!r.assets) warns.push('在「风险与资产 → 资产与漏洞」登记办公网段后可自动归属部门与责任人。');
+  if (cv.dropped) warns.push(`记录达到上限（${num(cv.max_records)} 条），${num(cv.dropped)} 条未计入，可调大 ai_usage.max_records。`);
+  const covLabel = [cv.records ? 'DNS' : '', cv.sni ? 'TLS' : '', cv.bytes ? '会话流量' : '', (rep.session_totals?.calls || 0) ? 'LLM 推理审计' : ''].filter(Boolean).join(' + ') || '待接入日志';
+  $('#auNote').innerHTML = `<span class="au-pill">数据源覆盖：<b>${esc(covLabel)}</b></span>`
+    + `<span class="au-pill">内置服务目录 <b>${num(cv.services)}</b></span>`
+    + `<span class="au-pill">留存 <b>${num(cv.retention_days)}</b> 天${cv.since ? ` · 始于 ${esc(cv.since)}` : ''}</span>`
+    + (warns.length ? `<details class="tip-fold au-diag"><summary>补齐建议 (${warns.length})</summary><div class="nt-help">${warns.map((w) => `<div>• ${esc(w)}</div>`).join('')}</div></details>` : '');
   const bytesTip = cv.bytes ? '' : ' title="需要 TLS 握手日志与会话日志"';
   const st = rep.session_totals || {};
   $('#auKpis').innerHTML = `
@@ -119,17 +121,17 @@ function renderAUTables() {
     (rep.candidates || []).map((c) => `<tr><td class="mono">${esc(c.domain)}${c.sample !== c.domain ? `<div class="muted">${esc(c.sample)}</div>` : ''}</td><td class="muted">${esc(c.reason)}</td>
       <td class="num">${num(c.clients)}</td><td class="num">${num(c.hits)}</td><td class="muted nowrap">${auSince(c.last)}</td>
       <td class="nowrap">${admin ? `<button type="button" class="btn" data-au-add="${esc(c.domain)}">登记</button> ` : ''}<button type="button" class="btn" data-au-ignore="${esc(c.domain)}">忽略</button></td></tr>`).join('')
-      || empty(6, '暂无：DNS 查询或 TLS 握手中出现 openai、gpt、claude、llm 等特征词或 .ai 域名、又不在目录中时列在这里')}</tbody>`;
+      || empty(6, '暂无未登记的疑似 AI 域名')}</tbody>`;
 
   $('#auEpTable').innerHTML = `<thead><tr><th>站点</th><th>接口</th><th>位置</th><th class="num">来源</th><th class="num">请求</th><th>最近</th></tr></thead><tbody>${
     (rep.endpoints || []).map((e) => `<tr><td class="mono">${esc(e.host)}${e.service ? `<div class="muted">${esc(auSvcName(e.service))}</div>` : ''}</td>
       <td>${esc(au.labels.endpoint[e.kind] || e.kind)}<div class="mono muted">${esc(e.path)}</div></td>
       <td class="nowrap">${e.internal ? '<span class="chip">内网服务</span>' : '<span class="chip">外部服务</span>'}${e.external ? `<div class="lv-medium" title="来自外网的来源数">外网来源 ${num(e.external)}</div>` : ''}</td>
       <td class="num">${num(e.clients)}</td><td class="num">${num(e.hits)}</td><td class="muted nowrap">${auSince(e.last)}</td></tr>`).join('')
-      || empty(6, '暂无：Web 或流量日志中出现 /v1/chat/completions、/v1/messages、Ollama（11434 端口）等大模型接口时列在这里')}</tbody>`;
+      || empty(6, '暂未发现大模型接口端点')}</tbody>`;
 
   const models = (rep.models || []).filter((m) => !kw || `${m.model} ${m.provider}`.toLowerCase().includes(kw));
-  if ($('#auModelCount')) $('#auModelCount').textContent = models.length ? `共 ${num(models.length)} 个大模型` : '接入百炼 / 混元 / ModelArts / One-API / LiteLLM / vLLM / Ollama / Nginx 推理日志后自动统计';
+  if ($('#auModelCount')) $('#auModelCount').textContent = models.length ? `共 ${num(models.length)} 个大模型` : '接入大模型网关或云日志后自动统计';
   if ($('#auModelTable')) {
     $('#auModelTable').innerHTML = `<thead><tr><th>模型</th><th>平台 / 供应商</th><th class="num">调用次数</th><th class="num">用户/终端</th><th class="num">输入 Token</th><th class="num">输出 Token</th><th class="num">总 Token</th><th class="num">平均耗时</th><th class="num">风险 / 拦截</th><th>最近调用</th></tr></thead><tbody>${
       models.map((m) => `<tr>

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"netsa/internal/config"
+	"netsa/internal/safe"
 )
 
 // Settings 是外部模型的运行配置。可在 Web 管理页面（自学习 → 外部模型）修改，立即生效，
@@ -133,7 +134,22 @@ type Client struct {
 // New 以配置文件的 ai 段创建客户端（总是返回非空客户端，未启用时调用会返回 ErrDisabled）。
 // 密钥从 cfg.KeyEnv() 指定的环境变量读取（getenv 便于测试注入，可为 nil）。
 func New(cfg config.AIConfig, getenv func(string) string) *Client {
-	c := &Client{keyEnv: cfg.KeyEnv(), http: &http.Client{}, backoff: 1500 * time.Millisecond, now: time.Now, profiles: map[string]*Profile{}}
+	hc := safe.HTTPClient(0)
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("模型接口重定向次数过多")
+		}
+		if err := safe.CheckHost(req.URL.Hostname()); err != nil {
+			return err
+		}
+		// 跨主机重定向时剥离敏感认证头，防止恶意跳转窃取模型 API Key
+		if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			req.Header.Del("Authorization")
+			req.Header.Del("x-api-key")
+		}
+		return nil
+	}
+	c := &Client{keyEnv: cfg.KeyEnv(), http: hc, backoff: 1500 * time.Millisecond, now: time.Now, profiles: map[string]*Profile{}}
 	if getenv != nil {
 		c.envKey = strings.TrimSpace(getenv(c.keyEnv))
 	}

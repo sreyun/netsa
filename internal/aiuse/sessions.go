@@ -81,6 +81,10 @@ type SessionTotals struct {
 	RiskCalls        int64 `json:"risk_calls"`
 	BlockedCalls     int64 `json:"blocked_calls"`
 	AvgLatencyMS     int64 `json:"avg_latency_ms"`
+	SecretLeaks      int64 `json:"secret_leaks,omitempty"`
+	PIILeaks         int64 `json:"pii_leaks,omitempty"`
+	PromptInjections int64 `json:"prompt_injections,omitempty"`
+	ModelTampers     int64 `json:"model_tampers,omitempty"`
 }
 
 // SessionQuery 是 AI 推理会话审计查询条件。
@@ -427,6 +431,18 @@ func (m *Manager) SessionMetrics() SessionTotals {
 		t.TotalTokens += s.TotalTokens
 		if len(s.RiskFlags) > 0 || (s.RiskLevel != "" && s.RiskLevel != "none") {
 			t.RiskCalls++
+		}
+		for _, f := range s.RiskFlags {
+			switch f {
+			case "secret_leak":
+				t.SecretLeaks++
+			case "pii_leak":
+				t.PIILeaks++
+			case "prompt_injection":
+				t.PromptInjections++
+			case "model_tamper":
+				t.ModelTampers++
+			}
 		}
 		if s.Action == model.ActionDeny {
 			t.BlockedCalls++

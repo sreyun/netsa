@@ -155,7 +155,7 @@ func (n *Notifier) SetOptions(baseURL string, dedup time.Duration) {
 func New(cfg config.AlertConfig, path string) (*Notifier, error) {
 	n := &Notifier{
 		workers: map[string]*worker{}, path: path,
-		client: &http.Client{Timeout: sendTO}, seen: newSeenSet(),
+		client: safe.HTTPClient(sendTO), seen: newSeenSet(),
 	}
 	n.SetOptions(cfg.BaseURL, cfg.DedupWindow)
 	for i, h := range cfg.Webhooks {

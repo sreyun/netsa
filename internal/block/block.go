@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"netsa/internal/config"
+	"netsa/internal/safe"
 )
 
 // 状态。
@@ -119,7 +120,7 @@ type Manager struct {
 // New 创建封禁管理器并加载记录。总是返回管理器：是否启用可以在页面上随时切换，未启用时各方法返回
 // ErrDisabled 或空结果，记录保留。
 func New(opt Options) (*Manager, error) {
-	m := &Manager{opt: opt, items: map[uint64]*Item{}, freq: map[string][]time.Time{}, client: &http.Client{Timeout: 10 * time.Second}, events: make(chan event, 1000), nowFunc: time.Now}
+	m := &Manager{opt: opt, items: map[uint64]*Item{}, freq: map[string][]time.Time{}, client: safe.HTTPClient(10 * time.Second), events: make(chan event, 1000), nowFunc: time.Now}
 	if err := m.loadSettings(); err != nil {
 		return nil, err
 	}

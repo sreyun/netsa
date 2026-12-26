@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>网络安全态势感知平台</title>
+<title>NETSA · 网络安全态势感知平台</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.1 13.6 12 15 6.9-1.4 12-7.5 12-15V7z' fill='%2336cfc9'/%3E%3C/svg%3E">
 </head>
@@ -12,31 +12,28 @@
 <aside class="sidebar" id="sidebar" aria-label="导航">
   <div class="brand">
     <svg viewBox="0 0 32 32" class="logo" aria-hidden="true"><path d="M16 2 4 7v8c0 7.5 5.1 13.6 12 15 6.9-1.4 12-7.5 12-15V7z"/><path d="M11 16l3.5 3.5L21 13" class="tick"/></svg>
-    <div class="brand-text"><div class="title">态势感知平台</div><div class="subtitle">流量分析 · 攻击溯源 · 攻击面</div></div>
+    <div class="brand-text">
+      <div class="title">NETSA <i class="brand-tag">XDR · IPS</i></div>
+      <div class="subtitle">智能安全运营与主动防御</div>
+    </div>
   </div>
     <nav class="tabs" id="tabs" aria-label="主菜单">
-      <div class="nav-group" data-group="situation" data-label="态势感知">
-        <div class="nav-gt">态势感知</div>
-        <button data-tab="overview" data-label="态势总览" class="active"><svg class="ni" aria-hidden="true"><use href="#i-overview"/></svg><b>态势总览</b><span class="nd">实时态势研判、攻击地图、核心指标与告警流</span></button>
-        <button data-tab="assess" data-subtabs="assess,surface" data-label="评估与攻击面"><svg class="ni" aria-hidden="true"><use href="#i-assess"/></svg><b>评估与攻击面</b><span class="nd">安全评分、失陷研判、ATT&amp;CK 矩阵与攻击面风险发现</span></button>
+      <div class="nav-group" data-group="situation" data-label="安全态势">
+        <div class="nav-gt">安全态势</div>
+        <button data-tab="overview" data-label="安全驾驶舱" class="active"><svg class="ni" aria-hidden="true"><use href="#i-overview"/></svg><b>安全驾驶舱</b><span class="nd">全域态势研判、攻击地图、核心指标与实时告警</span></button>
+        <button data-tab="assess" data-subtabs="assess,surface,assets,reports" data-label="风险与资产"><svg class="ni" aria-hidden="true"><use href="#i-assess"/></svg><b>风险与资产</b><span class="nd">安全评估、攻击面、资产漏洞与等保合规报表</span></button>
       </div>
-      <div class="nav-group" data-group="threat" data-label="威胁溯源">
-        <div class="nav-gt">威胁溯源</div>
-        <button data-tab="alerts" data-subtabs="alerts,rawlog" data-label="告警与日志"><svg class="ni" aria-hidden="true"><use href="#i-alerts"/></svg><b>告警与日志</b><span class="nd">实时告警、归档告警与原始日志回溯取证</span></button>
-        <button data-tab="attackers" data-subtabs="attackers,campaigns,chains" data-label="攻击溯源"><svg class="ni" aria-hidden="true"><use href="#i-attackers"/></svg><b>攻击溯源</b><span class="nd">攻击源画像、同源攻击活动与资产攻击链路</span></button>
+      <div class="nav-group" data-group="threat" data-label="威胁运营">
+        <div class="nav-gt">威胁运营</div>
+        <button data-tab="incidents" data-label="事件处置"><svg class="ni" aria-hidden="true"><use href="#i-incidents"/></svg><b>事件处置<span class="tab-badge" id="incBadge" hidden></span></b><span class="nd">待处置安全事件：研判、取证、封禁与关闭</span></button>
+        <button data-tab="alerts" data-subtabs="alerts,rawlog,attackers,campaigns,chains" data-label="日志与溯源"><svg class="ni" aria-hidden="true"><use href="#i-alerts"/></svg><b>日志与溯源</b><span class="nd">告警、原始日志、攻击源画像、团伙活动与攻击链路</span></button>
+        <button data-tab="protect" data-label="主动防护 IPS" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>主动防护 IPS</b><span class="nd">联动封禁、自动策略、Web 虚拟补丁与 Suricata</span></button>
+        <button data-tab="aiuse" data-label="AI 安全治理" class="need-analyst" id="tabAIUse"><svg class="ni" aria-hidden="true"><use href="#i-aiuse"/></svg><b>AI 安全治理</b><span class="nd">全网 AI 使用治理与大模型推理会话安全审计</span></button>
       </div>
-      <div class="nav-group" data-group="response" data-label="响应防护">
-        <div class="nav-gt">响应防护</div>
-        <button data-tab="incidents" data-label="事件处置"><svg class="ni" aria-hidden="true"><use href="#i-incidents"/></svg><b>事件处置<span class="tab-badge" id="incBadge" hidden></span></b><span class="nd">待处置安全事件：指派、研判、封禁与关闭</span></button>
-        <button data-tab="protect" data-label="IDS / IPS 防护" class="need-analyst"><svg class="ni" aria-hidden="true"><use href="#i-protect"/></svg><b>IDS / IPS 防护</b><span class="nd">IPS 主动封禁、自动策略、虚拟补丁与 Suricata 规则</span></button>
-        <button data-tab="tuning" data-subtabs="tuning,whitelist,learn" data-label="检测与自学习"><svg class="ni" aria-hidden="true"><use href="#i-tuning"/></svg><b>检测与自学习</b><span class="nd">误报抑制、诱饵、全局白名单、规则校准与 AI 研判</span></button>
-      </div>
-      <div class="nav-group" data-group="gov" data-label="治理与配置">
-        <div class="nav-gt">治理与配置</div>
-        <button data-tab="aiuse" data-label="AI 使用与审计" class="need-analyst" id="tabAIUse"><svg class="ni" aria-hidden="true"><use href="#i-aiuse"/></svg><b>AI 使用与审计</b><span class="nd">AI 服务使用治理、大模型推理会话审计与提示词/外泄检测</span></button>
-        <button data-tab="assets" data-subtabs="assets,reports" data-label="资产与合规"><svg class="ni" aria-hidden="true"><use href="#i-assets"/></svg><b>资产与合规</b><span class="nd">资产台账、漏洞关联、安全周报月报与等保 2.0 合规检查</span></button>
-        <button data-tab="sources" data-label="数据接入"><svg class="ni" aria-hidden="true"><use href="#i-sources"/></svg><b>数据接入</b><span class="nd">文件、Kafka/Redis 队列、阿里/腾讯/华为云日志、Syslog 与 Webhook</span></button>
-        <button data-tab="system" data-subtabs="system,notify,setup" data-label="平台管理" id="tabSystem" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>平台管理 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号令牌、规则运营、告警推送、上线检查与操作审计</span></button>
+      <div class="nav-group" data-group="gov" data-label="配置与管理">
+        <div class="nav-gt">配置与管理</div>
+        <button data-tab="sources" data-subtabs="sources,tuning,whitelist,learn" data-label="接入与策略"><svg class="ni" aria-hidden="true"><use href="#i-sources"/></svg><b>接入与策略</b><span class="nd">数据接入、多云队列、检测调优、白名单与自学习</span></button>
+        <button data-tab="system" data-subtabs="system,notify,setup" data-label="系统管理" id="tabSystem" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>系统管理 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号令牌、规则运营、告警推送、审计链与上线检查</span></button>
       </div>
     </nav>
   <button type="button" class="side-collapse" id="sideCollapse" title="收起导航" aria-label="收起导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -54,6 +51,10 @@
     <span class="threat" id="threatBadge">威胁等级 --</span>
     <span class="live" id="liveDot" title="实时推送连接状态">● 实时</span>
     <span class="clock" id="clock"></span>
+    <button type="button" class="icon-btn theme-btn" id="themeToggle" title="切换深色 / 浅色主题" aria-label="切换主题" aria-pressed="false">
+      <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
     <button class="icon-btn" id="fullscreen" title="大屏模式（全屏，隐藏导航）" aria-label="大屏模式"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
     <div class="user-menu" id="userMenu" hidden>
       <button class="user-btn" id="userBtn" aria-haspopup="true" aria-expanded="false"><span class="user-ico">●</span><span id="userName"></span><span class="user-role" id="userRole"></span> ▾</button>
@@ -316,12 +317,9 @@
 
   <!-- 检测调优：误报抑制、授权扫描、诱饵 -->
   <section id="tab-tuning" class="tab">
-    <div class="panel"><h3>误报抑制规则 <small id="supCount"></small></h3>
-      <div class="nt-help">命中抑制规则的攻击不产生告警、不计入攻击统计与威胁评分，只累计抑制次数；可在告警列表或事件详情中对误报的告警点击“标记误报”生成规则。</div>
+    <div class="panel"><h3>误报抑制规则 <small id="supCount"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">命中抑制规则的攻击不告警、不计入威胁评分，可在告警或事件中点击「标记误报」快速生成。</div></details></h3>
       <div class="table-wrap"><table class="table" id="supTable"></table></div></div>
-    <div class="panel"><h3>授权扫描登记 <small id="asnCount"></small></h3>
-      <div class="nt-help">渗透测试、漏洞扫描、等保测评开始前登记扫描源与起止时间：期间这些来源的流量只记录、不告警，不计入攻击统计、威胁评分与自学习，到期自动恢复检测。
-        期间命中的攻击类型与目标按登记汇总，测试结束后可以核对。永久信任的内部扫描器请加入<a href="#tab=whitelist">平台配置 → 白名单</a>。</div>
+    <div class="panel"><h3>授权扫描登记 <small id="asnCount"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">渗透测试或漏扫前登记扫描源与时段：期间只记录不告警，到期自动恢复。长期信任源请加入 <a href="#tab=whitelist">全局白名单</a>。</div></details></h3>
       <form class="asn-form need-analyst" id="asnForm" autocomplete="off" novalidate>
         <input id="asnIP" placeholder="扫描源地址或网段，如 198.51.100.20 或 198.51.100.0/24" aria-label="扫描源地址或网段">
         <label>开始 <input type="datetime-local" id="asnStart" title="留空表示立即开始"></label>
@@ -331,19 +329,16 @@
         <span class="form-msg" id="asnMsg"></span>
       </form>
       <div class="table-wrap"><table class="table" id="asnTable"></table></div></div>
-    <div class="panel"><h3>诱饵 <small id="dcyCount"></small></h3>
-      <div class="nt-help">诱饵不承载任何业务，正常用户不会碰到：诱饵路径（站点上不被引用的文件，如 /backup_2026.zip，以 * 结尾为前缀）、诱饵线索（写在诱饵文件内容中的接口密钥、内部域名）、
-        诱饵账号（不分配给任何人的账号）、蜜罐地址（地址、网段或 地址:端口）。命中即高置信攻击者，自动确认来源；使用同一线索或账号的地址互相关联为同一攻击者。
-        配置文件中的诱饵（deception）在此只读展示。</div>
+    <div class="panel"><h3>主动诱饵与蜜罐 <small id="dcyCount"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">诱饵路径（如 /backup_2026.zip）、线索、账号或蜜罐地址不承载业务，命中即高置信攻击者并自动同源关联。</div></details></h3>
       <form class="asn-form need-analyst" id="dcyForm" autocomplete="off" novalidate>
         <select id="dcyKind" aria-label="诱饵类型"><option value="path">诱饵路径</option><option value="token">诱饵线索</option><option value="account">诱饵账号</option><option value="host">蜜罐地址</option></select>
         <input id="dcyValue" placeholder="如 /backup_2026.zip" aria-label="诱饵">
-        <input id="dcyNote" placeholder="说明：放在哪里、内容是什么" aria-label="说明">
+        <input id="dcyNote" placeholder="说明：部署位置或标识" aria-label="说明">
         <button type="submit" class="btn">登记</button>
         <span class="form-msg" id="dcyMsg"></span>
       </form>
       <div class="table-wrap"><table class="table" id="dcyTable"></table></div>
-      <h4>命中过诱饵的来源</h4>
+      <h4>诱饵命中来源</h4>
       <div class="table-wrap"><table class="table" id="dcyAttackers"></table></div></div>
   </section>
 
@@ -374,23 +369,23 @@
       <button type="button" class="btn" id="auExport" title="按终端与服务导出当前范围的统计（记入操作审计）">导出 CSV</button>
       <button type="button" class="btn" id="auCatalog">服务目录</button>
     </div>
-    <div class="nt-help" id="auNote"></div>
+    <div class="au-status-bar" id="auNote"></div>
     <div class="kpis au-kpis" id="auKpis"></div>
     <div class="grid-2">
-      <div class="panel"><h3>每日使用 <small>终端数与上传量</small></h3><div class="chart" id="cAuTrend" style="min-height:220px"></div></div>
-      <div class="panel"><h3>按类别 <small>使用该类服务的终端数</small></h3><div class="chart" id="cAuCat" style="min-height:220px"></div></div>
+      <div class="panel"><h3>每日趋势 <small>终端与上传量</small></h3><div class="chart" id="cAuTrend" style="min-height:220px"></div></div>
+      <div class="panel"><h3>服务类别分布</h3><div class="chart" id="cAuCat" style="min-height:220px"></div></div>
     </div>
-    <div class="panel"><h3>AI 服务 <small id="auSvcCount"></small></h3><div class="table-wrap"><table class="table" id="auSvcTable"></table></div></div>
+    <div class="panel"><h3>AI 服务清单 <small id="auSvcCount"></small></h3><div class="table-wrap"><table class="table" id="auSvcTable"></table></div></div>
     <div class="grid-2">
-      <div class="panel"><h3>终端 <small id="auSubjCount"></small></h3><div class="scroll"><table class="table" id="auSubjTable"></table></div></div>
-      <div class="panel"><h3>部门 <small>按资产台账中登记的办公网段与终端汇总</small></h3><div class="scroll"><table class="table" id="auDeptTable"></table></div></div>
+      <div class="panel"><h3>使用终端 <small id="auSubjCount"></small></h3><div class="scroll"><table class="table" id="auSubjTable"></table></div></div>
+      <div class="panel"><h3>部门汇总 <small>按资产台账归属</small></h3><div class="scroll"><table class="table" id="auDeptTable"></table></div></div>
     </div>
     <div class="grid-2">
-      <div class="panel"><h3>疑似 AI 服务 <small>不在目录中、域名具有 AI 特征（API 中转站、新工具），确认后登记到目录</small></h3><div class="scroll"><table class="table" id="auCandTable"></table></div></div>
-      <div class="panel"><h3>AI 接口发现 <small>Web 日志中出现大模型接口路径的站点：内网自建的模型服务、对外提供的模型接口</small></h3><div class="scroll"><table class="table" id="auEpTable"></table></div></div>
+      <div class="panel"><h3>疑似影子 AI 服务 <small>未登记的 AI 特征域名</small></h3><div class="scroll"><table class="table" id="auCandTable"></table></div></div>
+      <div class="panel"><h3>大模型接口发现 <small>内外部推理端点</small></h3><div class="scroll"><table class="table" id="auEpTable"></table></div></div>
     </div>
     <div class="panel" id="auModelPanel">
-      <h3>AI 推理模型分布 <small id="auModelCount">来自阿里云百炼、腾讯云混元、华为云 ModelArts/盘古、One-API、LiteLLM、vLLM、Ollama 及 Web 推理体审计</small></h3>
+      <h3>AI 推理模型分布 <small id="auModelCount"></small></h3>
       <div class="table-wrap"><table class="table" id="auModelTable"></table></div>
     </div>
     <div class="panel" id="auSessPanel">
@@ -444,29 +439,29 @@
   <!-- 自学习 -->
   <section id="tab-learn" class="tab">
     <div class="kpis ln-kpis" id="lnKpis"></div>
-    <div class="panel"><h3>规则质量 <small id="rqSummary">近 7 天各规则的告警量、来源与目标的集中度和研判结论，找出噪声最大的规则</small></h3>
-      <div class="toolbar"><label class="inline"><input type="checkbox" id="rqOnly" checked> 只看有建议的规则</label></div>
+    <div class="panel"><h3>规则质量分析 <small id="rqSummary"></small></h3>
+      <div class="toolbar"><label class="inline"><input type="checkbox" id="rqOnly" checked> 仅看有降噪建议</label></div>
       <div class="table-wrap"><table class="table" id="rqTable"></table></div></div>
     <div class="grid-2">
-      <div class="panel"><h3>待确认的建议 <small>反复被研判为误报的模式；采纳后创建误报抑制，需人工确认</small></h3><div id="lnSugs" class="scroll"></div></div>
-      <div class="panel"><h3>平台安全异常 <small>学习账号的常用登录网段与时段，发现异常登录、批量导出与高危变更</small></h3><div id="lnAnoms" class="scroll"></div></div>
+      <div class="panel"><h3>待确认抑制建议 <small>高频误报模式</small></h3><div id="lnSugs" class="scroll"></div></div>
+      <div class="panel"><h3>平台安全异常 <small>异常登录与高危操作</small></h3><div id="lnAnoms" class="scroll"></div></div>
     </div>
-    <div class="panel"><h3>从日志与 AI 自动学到的攻击行为 <small>不需要人工结论，只会让检测更敏感、不降低任何告警的等级：有证据的成功利用或模型高置信判为攻击的来源自动确认，有效期内复现时低危 / 中危命中升一级；同一带外回连标识关联为同一攻击活动；只出现在已确认攻击源的请求形态生成观察规则</small></h3>
+    <div class="panel"><h3>自动识别的攻击特征 <small>高置信升级与同源观察</small></h3>
       <div id="lnAttack"></div></div>
-    <div class="panel"><h3>从正常流量学到的参数取值与站点产品 <small>按站点、接口、参数统计正常访客的取值形态，识别站点使用的产品、开发语言与前端框架。注入命中落在平时就填写普通文字的参数里、且语法分析判定不构成注入时降为低危；平时只出现数字的参数出现注入符号时提示；站点从未出现过的产品的漏洞探测、请求也没有成功时降为低危。只降到低危，仍然生成告警</small></h3>
+    <div class="panel"><h3>正常业务基线与站点画像 <small>参数形态与产品识别</small></h3>
       <div id="lnProfile"></div></div>
-    <div class="panel"><h3>规则准确率与自动校准 <small>只从分析员的处置结论学习：已处置 = 确认攻击，误报 = 误报；准确率持续偏低的规则自动下调一级，可锁定恢复</small><button type="button" class="more need-admin" id="lnPolicyEdit">策略 ›</button></h3>
+    <div class="panel"><h3>规则准确率校准 <small>基于处置结论自动降噪</small><button type="button" class="more need-admin" id="lnPolicyEdit">策略 ›</button></h3>
       <div class="ln-policy" id="lnPolicy"></div>
       <div class="scroll"><table class="table" id="lnRules"></table></div></div>
-    <div class="panel"><h3>威胁情报源准确率 <small>情报不在多而在准：命中某个情报源的事件被分析员确认或判为误报时计入；准确率持续偏低的情报源，只由它产生的情报命中自动下调一级（有准确的情报源同时标记时不下调），可锁定恢复</small></h3>
+    <div class="panel"><h3>威胁情报源准确率 <small>低准确情报自动降权</small></h3>
       <div class="scroll"><table class="table" id="lnFeeds"></table></div></div>
-    <div class="panel"><h3>精细校准（规则 + 目标） <small id="lnCtxIntro">规则整体准确率正常、只在个别目标上反复误报时，只下调该目标上的命中一级，其他目标不受影响</small></h3>
+    <div class="panel"><h3>精细校准（规则 + 目标） <small id="lnCtxIntro">单目标定向降噪</small></h3>
       <div class="scroll"><table class="table" id="lnCtx"></table></div></div>
     <div class="grid-2">
-      <div class="panel"><h3>外部模型 <small>支持 OpenAI 与 Anthropic 接口，结论仅供参考；自学习用分析员结论评估其可信度</small><button type="button" class="more need-admin" id="lnAIEdit">配置模型 ›</button></h3><div id="lnAI"></div></div>
-      <div class="panel"><h3>合规自检 <small>每小时自动执行等保合规检查，测评项下降时告警；每天校验审计链</small></h3><div id="lnComp"></div></div>
+      <div class="panel"><h3>外部大模型研判 <small>OpenAI / Anthropic 兼容</small><button type="button" class="more need-admin" id="lnAIEdit">配置模型 ›</button></h3><div id="lnAI"></div></div>
+      <div class="panel"><h3>合规与审计自检 <small>每小时巡检 · 每日验链</small></h3><div id="lnComp"></div></div>
     </div>
-    <div class="panel"><h3>进化日志 <small>每一次自动校准、撤销与人工确认都记入审计链</small></h3><div class="scroll"><table class="table" id="lnLog"></table></div></div>
+    <div class="panel"><h3>自学习进化日志 <small>全程记入审计链</small></h3><div class="scroll"><table class="table" id="lnLog"></table></div></div>
   </section>
 
   <!-- 原始日志检索 -->
@@ -499,12 +494,11 @@
   <!-- 告警推送 -->
   <section id="tab-notify" class="tab">
     <div class="toolbar">
-      <span class="muted" id="ntIntro">告警事件实时推送到钉钉、企业微信、飞书群机器人，每个机器人可分别选择推送的告警等级。</span>
+      <span class="muted" id="ntIntro">钉钉 / 企业微信 / 飞书群机器人推送与日报、周报邮件</span>
       <span class="spacer"></span>
       <button class="btn primary" id="ntAdd">＋ 添加机器人</button>
     </div>
-    <div class="panel" id="opsPanel" hidden><h3>推送与报告设置 <small id="opsInfo"></small></h3>
-      <div class="nt-help">保存后立即生效，不需要重启；优先于配置文件的 alert / report 段。发信口令保存在状态目录（文件权限 0600），不会回显到页面。</div>
+    <div class="panel" id="opsPanel" hidden><h3>推送与报告设置 <small id="opsInfo"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">保存后立即生效，优先于配置文件；发信口令以 0600 权限保存在状态目录，绝不回显。</div></details></h3>
       <form id="opsForm" class="blk-set">
         <label>平台访问地址（告警消息附带“查看溯源详情”链接）<input name="base_url" placeholder="https://soc.example.com"></label>
         <label>推送去重窗口（同一来源、规则与研判结果只推送一次）<input name="dedup_window" placeholder="10m"></label>
@@ -534,12 +528,11 @@
 
   <!-- 白名单 -->
   <section id="tab-whitelist" class="tab">
-    <div class="panel"><h3>全局白名单 <small id="wlCount"></small></h3>
-      <ul class="nt-help wl-help">
-        <li><b>用途</b>：自有监控、内部漏洞扫描器、合作方接口等长期信任的来源。名单内的来源只统计流量，不告警、不计入威胁评分与自学习，也不能被封禁；添加后立即生效，已有告警保留。</li>
-        <li><b>照常检测</b>：攻击名单内服务器的流量、内网主机的 DNS 查询与失陷迹象。临时的渗透测试请用“事件响应 → 检测调优 → 授权扫描登记”（到期自动恢复检测）。</li>
-        <li><b>写法</b>：<code>203.0.113.10</code>、<code>10.0.0.0/8</code>、<code>2001:db8::/32</code>、<code>192.168.1.10-50</code>、<code>172.16.*.*</code>；配置文件 <code>detect.whitelist</code> 中的条目只读。</li>
-      </ul>
+    <div class="panel"><h3>全局白名单 <small id="wlCount"></small><details class="tip-fold"><summary>格式与范围</summary><ul class="nt-help wl-help">
+        <li><b>用途</b>：自有监控、内部漏扫、合作方等长期信任来源，仅统计流量、不告警、永不封禁（立即生效）。</li>
+        <li><b>照常检测</b>：攻击名单内服务器的流量与主机失陷迹象；临时渗透测试请用 <a href="#tab=tuning">检测调优 → 授权扫描</a>。</li>
+        <li><b>写法</b>：单 IP、CIDR、范围（<code>192.168.1.10-50</code>）或通配（<code>172.16.*.*</code>）。</li>
+      </ul></details></h3>
       <form class="asn-form need-admin" id="wlForm" autocomplete="off" novalidate>
         <input id="wlValue" placeholder="IP、网段或地址范围，如 203.0.113.10、10.0.0.0/8、2001:db8::/32、192.168.1.10-50" aria-label="IP、网段或地址范围">
         <input id="wlNote" placeholder="说明：来源用途，如 内部漏洞扫描器、合作方监控" aria-label="说明">
@@ -556,26 +549,20 @@
 
   <!-- 系统管理（管理员） -->
   <section id="tab-system" class="tab">
-    <div class="toolbar">
-      <span class="muted">管理登录账号与权限：管理员可修改配置与账号；运营分析员可处置事件、标记误报、检索原始日志；只读账号仅能查看态势与告警（适合值班大屏）。</span>
-      <span class="spacer"></span>
-      <button class="btn primary" id="userAdd">＋ 添加账号</button>
-    </div>
-    <div class="panel"><h3>登录账号 <small id="userCount"></small></h3><div class="table-wrap"><table class="table" id="userTable"></table></div></div>
-    <div class="panel"><h3>API 令牌 <small id="tokCount">供 SOAR、工单系统、Prometheus 等以 Authorization: Bearer 调用接口</small>
+    <div class="panel"><h3>登录账号 <small id="userCount"></small><button class="btn primary" id="userAdd" style="margin-left:auto">＋ 添加账号</button></h3><div class="table-wrap"><table class="table" id="userTable"></table></div></div>
+    <div class="panel"><h3>API 令牌 <small id="tokCount">Bearer 认证集成</small>
       <button type="button" class="btn primary" id="tokAdd" style="margin-left:auto">＋ 创建令牌</button></h3>
       <div class="table-wrap"><table class="table" id="tokTable"></table></div></div>
-    <div class="panel"><h3>规则运营 <small id="ruleCount"></small>
+    <div class="panel"><h3>规则运营 <small id="ruleCount"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">保存后立即生效，匹配解码并转小写后的文本，不支持回溯与环视正则。</div></details>
       <button type="button" class="btn" id="ruleSigma" style="margin-left:auto">导入 Sigma</button>
       <button type="button" class="btn" id="rulePack">安装规则包</button>
       <button type="button" class="btn primary" id="ruleAdd">＋ 添加规则</button></h3>
-      <div class="nt-help">保存后立即生效，不需要重启。匹配的是解码、转小写后的文本，表达式不支持回溯和环视。</div>
       <div class="table-wrap"><table class="table" id="ruleTable"></table></div>
       <div class="table-wrap"><table class="table" id="packTable"></table></div></div>
-    <div class="panel"><h3>对接状态 <small>配置说明见 docs/integrations.md</small>
-      <a class="btn" id="backupDl" href="/api/admin/backup" style="margin-left:auto" title="下载状态备份。其中有密码哈希和模型密钥，请妥善保管">下载备份</a></h3>
+    <div class="panel"><h3>外部对接与备份 <small>SIEM / 剧本 / 备份</small>
+      <a class="btn" id="backupDl" href="/api/admin/backup" style="margin-left:auto" title="下载状态备份（含密码哈希与密钥，请妥善保管）">下载备份</a></h3>
       <div class="table-wrap"><table class="table" id="intTable"></table></div></div>
-    <div class="panel"><h3>操作审计 <small id="auditInfo">登录（含失败与锁定）、配置变更、事件处置、数据检索与导出；记录以哈希链防篡改</small></h3>
+    <div class="panel"><h3>操作审计链 <small id="auditInfo">哈希链防篡改</small></h3>
       <div class="toolbar">
         <input id="auSearch" placeholder="搜索账号 / IP / 操作 / 详情">
         <select id="auAction"><option value="">全部操作</option><option value="login">只看登录</option><option value="处置">事件处置</option><option value="导出">数据导出</option><option value="检索">日志检索</option><option value="账号">账号管理</option><option value="令牌">API 令牌</option></select>
@@ -591,28 +578,22 @@
   <!-- 联动防护（IDS / IPS 中心） -->
   <section id="tab-protect" class="tab">
     <div class="kpis ips-kpis" id="ipsKpis"></div>
-    <div class="panel" id="blkSetPanel" hidden><h3>IPS 联动封禁设置 <small id="blkSetInfo"></small></h3>
-      <div class="nt-help">联动防护把检测结果变成主动阻断（IPS）：审批或自动封禁攻击来源，名单由执行代理同步到服务器的 nftables / nginx，或由防火墙拉取
-        <code>/api/block/edl</code>。内网地址、白名单与下方保护名单中的地址永不封禁。设置保存后立即生效，不需要重启；停用后名单立即清空，记录保留。</div>
+    <div class="panel" id="blkSetPanel" hidden><h3>IPS 联动封禁设置 <small id="blkSetInfo"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">审批或自动封禁的名单由 <code>netsa guard</code> 同步到 nftables / nginx，或由防火墙拉取 <code>/api/block/edl</code>；内网、白名单与保护名单永不封禁，保存立即生效。</div></details></h3>
       <form id="blkSetForm" class="blk-set">
         <label class="blk-chk"><input type="checkbox" name="enabled"> 启用联动封禁</label>
         <label>人工封禁默认时长（小时）<input type="number" name="default_ttl_hours" min="1" step="1"></label>
         <label>封禁时长上限（小时）<input type="number" name="max_ttl_hours" min="1" step="1"></label>
-        <label class="blk-chk"><input type="checkbox" name="allow_self_approve"> 允许申请人批准自己的申请（只有一位管理员时）</label>
-        <label class="wide">保护名单：永不封禁的地址或网段，每行一个（业务出口、合作方、监控）<textarea name="protect" rows="3" class="mono" placeholder="203.0.113.0/24"></textarea></label>
-        <div class="wide"><button class="btn" type="submit">保存</button> <span id="blkSetMsg" class="form-msg"></span></div>
+        <label class="blk-chk"><input type="checkbox" name="allow_self_approve"> 允许自审自批</label>
+        <label class="wide">保护名单（每行一个 IP 或网段，永不封禁）<textarea name="protect" rows="2" class="mono" placeholder="203.0.113.0/24"></textarea></label>
+        <div class="wide"><button class="btn primary" type="submit">保存设置</button> <span id="blkSetMsg" class="form-msg"></span></div>
       </form></div>
-    <div class="panel" id="blockPanel" hidden><h3>封禁名单与自动 IPS 处置 <small id="blockInfo"></small>
+    <div class="panel" id="blockPanel" hidden><h3>封禁名单与自动 IPS 策略 <small id="blockInfo"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">建议先以「观察」模式验证自动封禁策略无误封，再切换为「执行」；观察记录支持一键转为正式封禁。</div></details>
       <button type="button" class="btn primary need-analyst" id="blkAddBtn" style="margin-left:auto">＋ 手动封禁 IP</button></h3>
-      <div class="nt-help">分析员提交申请、管理员审批后生效，到期自动解除；高置信度攻击与高频攻击可配置自动 IPS 封禁（建议先用“观察”模式验证，观察记录支持管理员一键转为正式封禁）。
-        名单由执行代理 <code>netsa guard</code> 同步到服务器的 nftables / nginx，或由防火墙拉取 <code>/api/block/edl</code>。内网地址、保护名单与白名单永不封禁。</div>
       <div class="blk-auto" id="blkAuto"></div>
       <div class="table-wrap"><table class="table" id="blockTable"></table></div>
-      <h3 style="margin-top:14px">执行代理 <small id="gdInfo">运行在被保护服务器上的 netsa guard，每 30 秒同步一次名单</small></h3>
+      <h3 style="margin-top:14px">执行代理 <small id="gdInfo">netsa guard · 30s 同步</small></h3>
       <div class="table-wrap"><table class="table" id="gdTable"></table></div></div>
-    <div class="panel" id="shPanel" hidden><h3>Web 虚拟补丁（OpenResty / WAF） <small id="shInfo"></small></h3>
-      <div class="nt-help">在 OpenResty / nginx 中拦截已知漏洞接口与高危攻击特征（执行代理 <code>-backend shield</code> 下发，Lua 模块每 5 秒加载新版本，不需要重载）。
-        观察模式只在 Web 服务器的错误日志中记录命中、请求照常到达业务；参考右侧近 7 天的告警与误报，支持逐条切换或按策略批量切换拦截。</div>
+    <div class="panel" id="shPanel" hidden><h3>Web 虚拟补丁（OpenResty / WAF） <small id="shInfo"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">由 <code>netsa guard -backend shield</code> 下发，Lua 每 5 秒热加载无需重载 nginx；支持参考近 7 天命中与误报一键切换拦截。</div></details></h3>
       <div class="toolbar"><span>默认模式</span><span class="seg" id="shDefault"><button type="button" data-m="observe">观察</button><button type="button" data-m="block">拦截</button></span>
         <select id="shFilter"><option value="">全部规则</option><option value="hit">近 7 天有告警</option><option value="block">拦截</option><option value="observe">观察</option><option value="off">已停用</option><option value="custom">单独设置过</option></select>
         <input id="shSearch" placeholder="搜索名称、编号、产品" aria-label="搜索虚拟补丁"><span class="spacer"></span><span class="form-msg" id="shMsg"></span></div>
@@ -623,11 +604,10 @@
         <button type="button" class="btn sm" id="shBatchObs" title="将默认模式设为观察并清除全部单条覆写，一键回退纯观察模式">全部切回观察</button>
       </div>
       <div class="table-wrap"><table class="table" id="shTable"></table></div><div class="pager" id="shPager"></div></div>
-    <div class="panel" id="ipsExportPanel" hidden><h3>Suricata IDS / IPS 与 OpenResty 规则导出 <small id="suriSummary"></small></h3>
-      <div class="nt-help">一键导出当前生效的封禁名单与虚拟补丁为标准 Suricata 规则（SID 9100000+ 段，兼容 Suricata IDS 旁路检测与 IPS 串联阻断），或直接下载 OpenResty 虚拟补丁包。</div>
+    <div class="panel" id="ipsExportPanel" hidden><h3>Suricata 与 OpenResty 规则中心 <small id="suriSummary"></small></h3>
       <div class="toolbar">
         <span>规则模式</span>
-        <span class="seg" id="suriMode"><button type="button" data-m="auto" class="active">按虚拟补丁配置</button><button type="button" data-m="ids">纯 IDS 告警 (alert)</button><button type="button" data-m="ips">全量 IPS 拦截 (drop)</button></span>
+        <span class="seg" id="suriMode"><button type="button" data-m="auto" class="active">按虚拟补丁配置</button><button type="button" data-m="ids">纯 IDS (alert)</button><button type="button" data-m="ips">全量 IPS (drop)</button></span>
         <span class="spacer"></span>
         <button type="button" class="btn" id="suriRefresh">刷新预览</button>
         <a class="btn primary" id="suriDl" href="/api/ips/suricata?mode=auto&download=1">下载 Suricata .rules</a>
@@ -635,7 +615,7 @@
         <a class="btn" id="shBundleLua" href="/api/ips/shield-bundle?file=lua&download=1">下载 netsa_shield.lua</a>
       </div>
       <pre class="mono ips-preview" id="suriPreview">加载中…</pre>
-      <details class="dq-fmt"><summary>Suricata / OpenResty 自动同步部署命令（netsa guard）</summary>
+      <details class="dq-fmt"><summary>自动同步部署命令（netsa guard）</summary>
         <pre class="mono"># 1. Linux 主机防火墙（nftables）+ OpenResty 虚拟补丁联动
 netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -backend nft,shield -shield-dir /etc/nginx/netsa
 
@@ -646,43 +626,42 @@ netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -bac
   </section>
 
   <section id="tab-setup" class="tab">
-    <div class="toolbar"><span class="muted">交付、上线前逐项确认。结果根据当前配置与运行状态实时计算，处理后刷新即可看到变化。</span><span class="spacer"></span><button type="button" class="btn" id="setupRefresh">刷新</button></div>
-    <div class="panel"><h3>上线检查 <small id="setupSummary"></small></h3><div id="setupBody"></div></div>
+    <div class="panel"><h3>上线交付检查 <small id="setupSummary"></small><button type="button" class="btn sm" id="setupRefresh" style="margin-left:auto">刷新</button></h3><div id="setupBody"></div></div>
   </section>
 
   <section id="tab-sources" class="tab">
-    <div class="panel"><h3>日志数据源 <small id="procCount"></small></h3>
-      <div class="toolbar"><span class="muted" id="srcUIHint">配置文件中的数据源在配置文件中修改；在页面添加的数据源立即生效，不需要重启</span><span class="spacer"></span>
-        <button type="button" class="btn primary need-admin" id="srcAdd" hidden>＋ 添加数据源</button></div>
+    <div class="kpis src-kpis" id="srcKpis"></div>
+    <div class="panel"><h3>日志数据源 <small id="procCount"></small>
+      <span class="muted" id="srcUIHint" hidden></span>
+      <button type="button" class="btn primary need-admin" id="srcAdd" hidden style="margin-left:auto">＋ 添加文件源</button></h3>
       <div class="table-wrap"><table class="table" id="srcTable"></table></div>
-      <div id="srcUIBox" hidden><h3 style="margin-top:14px">页面添加的数据源 <small>保存在状态目录，删除后立即停止读取</small></h3>
+      <div id="srcUIBox" hidden><h3 style="margin-top:14px">页面添加的数据源 <small>热生效</small></h3>
         <div class="table-wrap"><table class="table" id="srcUITable"></table></div></div>
     </div>
     <div class="panel" id="queuePanel">
-      <h3>高吞吐队列与云日志平台接入 <small id="queueSummary">支持 Kafka、阿里云 SLS、腾讯云 CLS、华为云 LTS / DMS、Redis（List / Stream / PubSub）与 HTTP Webhook</small></h3>
-      <div class="toolbar">
-        <span class="muted">集中式日志平台与 AI 推理审计日志推荐通过 Kafka / 云日志协议、Redis 队列或 Webhook 推送实时接入</span>
-        <span class="spacer"></span>
-        <button type="button" class="btn primary need-admin" id="qAddKafka" hidden>＋ 接入 Kafka / 云日志</button>
-        <button type="button" class="btn need-admin" id="qAddRedis" hidden>＋ 接入 Redis 队列</button>
-      </div>
+      <h3>多云日志与队列总线 <small id="queueSummary">Kafka · 阿里 SLS · 腾讯 CLS · 华为 LTS · Redis · Webhook</small>
+        <span class="q-acts">
+          <button type="button" class="btn primary need-admin" id="qAddKafka" hidden>＋ 接入 Kafka / 云日志</button>
+          <button type="button" class="btn need-admin" id="qAddRedis" hidden>＋ 接入 Redis 队列</button>
+        </span>
+      </h3>
       <div class="table-wrap"><table class="table" id="queueTable"></table></div>
-      <details class="dq-fmt" style="margin-top:10px"><summary>HTTP Webhook 推送接入示例（支持 GZIP、阿里云 SLS / 腾讯云 CLS / 华为云 LTS 批量信封与 AI 网关日志）</summary>
+      <details class="dq-fmt" style="margin-top:10px"><summary>HTTP Webhook 推送示例（GZIP / SLS / CLS / LTS / AI 网关）</summary>
         <pre class="mono" id="whExample">curl -X POST "https://&lt;平台地址&gt;/api/ingest/webhook?source=aliyun-sls&amp;type=auto" \
   -H "Authorization: Bearer &lt;运营分析员API令牌&gt;" \
   -H "Content-Encoding: gzip" \
   -H "Content-Type: application/json" --data-binary @logs.json.gz</pre>
       </details>
     </div>
-    <div class="panel" id="dqPanel" hidden><h3>数据质量 <small>各数据源的解析情况，以及 Web 日志记录了哪些字段、补上后能多发现什么</small></h3>
+    <div class="panel" id="dqPanel" hidden><h3>数据质量诊断 <small>字段覆盖与解析率</small></h3>
       <div class="table-wrap"><table class="table" id="dqTable"></table></div>
-      <details class="dq-fmt"><summary>推荐的 nginx 日志格式（OpenResty、Tengine、1Panel、宝塔通用）</summary>
+      <details class="dq-fmt"><summary>推荐 nginx 日志格式（OpenResty / 1Panel / 宝塔通用）</summary>
         <pre class="mono" id="dqFormat">log_format netsa '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent '
                  '"$http_referer" "$http_user_agent" "$http_x_forwarded_for" $request_time $host '
                  'rl=$request_length us=$upstream_status urt=$upstream_response_time ssl=$ssl_protocol cipher=$ssl_cipher';
 access_log /var/log/nginx/access.log netsa;</pre>
-        <div class="muted">改完执行 nginx -s reload，新日志自动识别，不用改 netsa 的配置。多站点（1Panel、宝塔）在面板的网站设置里把日志格式改为 netsa，或在 nginx.conf 的 http 段定义后各站点引用。</div>
-        <button type="button" class="btn" id="dqCopy">复制</button></details>
+        <div class="muted">重载 nginx 后自动识别。</div>
+        <button type="button" class="btn sm" id="dqCopy">复制</button></details>
     </div>
     <div class="panel" id="sndPanel" hidden><h3>Syslog 发送端 <small id="sndSummary"></small></h3>
       <div class="toolbar">
@@ -696,13 +675,13 @@ access_log /var/log/nginx/access.log netsa;</pre>
       </div>
       <div class="snd-groups" id="sndGroups"></div>
       <div class="table-wrap"><table class="table" id="sndTable"></table></div>
-      <h3 style="margin-top:14px">登记规则 <small>按 IP 或网段登记名称、分组与断流阈值；“阻止”规则在任何模式下都拒绝该来源</small></h3>
+      <h3 style="margin-top:14px">发送端登记规则</h3>
       <div class="table-wrap"><table class="table" id="sndRules"></table></div>
     </div>
     <div class="panel" id="arcPanel" hidden><h3>告警归档（PostgreSQL） <small id="arcSummary"></small></h3><div id="arcBody"></div></div>
     <div class="grid-2">
-      <div class="panel"><h3>溯源与检测能力</h3><div id="caps"></div></div>
-      <div class="panel"><h3>导出</h3>
+      <div class="panel"><h3>引擎与溯源能力</h3><div id="caps"></div></div>
+      <div class="panel"><h3>封禁名单与报告导出</h3>
         <div class="exports">
           <label>封禁等级 <select id="blLevel"><option value="critical">严重</option><option value="high" selected>高危及以上</option><option value="medium">中危及以上</option><option value="low">低危及以上</option></select></label>
           <div class="btns">

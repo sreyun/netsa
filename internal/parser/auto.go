@@ -33,7 +33,7 @@ func AllParsers() []Parser {
 
 // Skippable 判断是否为空行或注释行（例如 W3C / Windows 防火墙日志头）。
 func Skippable(line string) bool {
-	t := strings.TrimSpace(line)
+	t := strings.TrimSpace(strings.TrimPrefix(line, "\uFEFF"))
 	return t == "" || t[0] == '#'
 }
 
@@ -177,7 +177,7 @@ func (a *Auto) zeekDirective(line string) {
 // Parse 解析一行日志。日志被容器运行时或采集器包装（Docker json-file、Filebeat 的 message 字段、CRI 前缀）时，
 // 取出原始日志再识别；识别出包装格式后先拆包装再解析，未包装的行照常解析。
 func (a *Auto) Parse(line string) (*model.Event, bool) {
-	line = strings.TrimRight(line, "\r\n")
+	line = strings.TrimRight(strings.TrimPrefix(line, "\uFEFF"), "\r\n")
 	if a.wrap.Load() != wrapNone || criPrefix(line) > 0 {
 		if ev, ok := a.parseWrapped(line); ok {
 			return ev, true

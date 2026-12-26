@@ -3,6 +3,8 @@ package ai
 import (
 	"slices"
 	"testing"
+
+	"netsa/internal/config"
 )
 
 // 日志内容中针对模型的指令：英文、中文、URL 编码的写法都能识别；正常的请求与普通攻击载荷不误判。
@@ -56,5 +58,32 @@ func TestMaskerCount(t *testing.T) {
 	off.Mask("10.0.0.5 password=abc")
 	if off.Count() != 0 {
 		t.Fatal("关闭脱敏时不计数")
+	}
+}
+
+// 云实例元数据 SSRF 端点必须被 CheckAIEndpoint 拒绝，同时保留内网私有地址与合法 HTTPS 云模型地址。
+func TestCheckAIEndpointSSRF(t *testing.T) {
+	for _, bad := range []string{
+		"http://169.254.169.254/latest/meta-data",
+		"http://169.254.170.2/v1",
+		"http://100.100.100.200/v1",
+		"http://[fd00:ec2::254]/v1",
+		"http://[fe80::1]/v1",
+		"http://metadata.google.internal/v1",
+		"https://metadata.aliyun.com/v1",
+	} {
+		if err := config.CheckAIEndpoint(bad); err == nil {
+			t.Errorf("预期拦截云元数据模型地址 %s，但实际放行", bad)
+		}
+	}
+	for _, good := range []string{
+		"https://api.deepseek.com/v1",
+		"http://127.0.0.1:11434/v1",
+		"http://10.0.0.20:8000/v1",
+		"http://192.168.1.10:8000/v1",
+	} {
+		if err := config.CheckAIEndpoint(good); err != nil {
+			t.Errorf("预期放行合法模型地址 %s，但返回错误: %v", good, err)
+		}
 	}
 }

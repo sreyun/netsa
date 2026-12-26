@@ -10,12 +10,19 @@
 
 - **平台自身安全加固（P0）**：
   - **封堵队列 HTTP API 凭据外带与本地文件探测**：`POST /api/queues/kafka`、`POST /api/queues/redis` 与 `POST /api/queues/test` 严格拒绝 HTTP 入参中的 `password_env`、`access_key_secret_env` 与 `tls_ca`（环境变量密钥与本地 CA 路径仅允许在服务端配置文件中声明），防止通过测试连接将服务端环境变量外带至外部主机或探测本地文件。
-  - **队列拨号 SSRF 与 DNS Rebinding 防护**：新增 `SafeQueueDialContext` 拨号前解析校验，严格拦截 AWS/GCP/Azure/腾讯云/华为云实例元数据（`169.254.0.0/16`、`fd00:ec2::254`）、阿里云 ECS 元数据（`100.100.100.200`）、IPv6 链路本地、未指定及组播地址，并直接连接已校验 IP 防 DNS 重绑定。
+  - **队列拨号 SSRF 与 DNS Rebinding 防护**：新增统一 `internal/safe` 云元数据 SSRF 防护层（`CheckHost` / `DialContext` / `HTTPClient`），覆盖 **Kafka / Redis 队列、外部大模型（`CheckAIEndpoint` 与跨主机重定向剥离密钥头）、告警推送机器人、联动封禁 Webhook、处置剧本工单及在线威胁情报拉取**，严格拦截 AWS/GCP/Azure/腾讯云/华为云实例元数据（`169.254.0.0/16`、`fd00:ec2::254`）、阿里云 ECS 元数据（`100.100.100.200`）、IPv6 链路本地、未指定/组播地址与元数据域名，并直接拨号已校验 IP 防 DNS 重绑定。
+  - **反向代理 HTTPS 安全头补齐**：经 HTTPS 反向代理（`X-Forwarded-Proto: https`）访问时同步输出 `Strict-Transport-Security`。
   - **Redis RESP2 客户端防 DoS 加固**：单行响应头部限制 64 KB、嵌套数组深度限制 8 层，防止异常/恶意服务端耗尽内存或栈溢出。
   - **HTTP Webhook 限流与观测**：为 `POST /api/ingest/webhook` 增加按客户端与来源令牌桶限流（超限返回 `429`）与原子统计指标。
-- **Prometheus 监控修复与队列/AI 实时可观测性**：
+- **Prometheus 监控修复、安全评估联动与队列/AI 实时可观测性**：
   - 修复 `netsa_source_up` 未将 Kafka / 云日志 / Redis 的 `consuming` 状态计为在线的缺陷，并修复 `promEscape` 反斜杠转义。
   - `/metrics` 新增 Webhook 采集指标（`netsa_webhook_*`）与 AI 推理审计指标（`netsa_ai_inference_*`）；`/api/queues`、前端 `#queuePanel` 与 `/api/setup` 上线检查实时展示各队列通道的消费状态、吞吐行数与错误信息。
+  - **安全评估联动 AI 推理风险与 IPS 态势**：`GET /api/assessment` 自动识别大模型密钥/PII 外泄、公网模型管理接口暴露、提示词注入与纯 IDS 未启用阻断状态，自动生成 P1 / P2 可下钻处置建议。
+- **企业级产品架构与控制台 UI/UX 全面升维**：
+  - **品牌识别与 3 分组 8 大工作区统一**：确立 `NETSA · XDR / IPS` 品牌标识；将原零散菜单进一步收口合并为 **安全态势（安全驾驶舱、风险与资产）、威胁运营（事件处置、日志与溯源、主动防护 IPS、AI 安全治理）、配置与管理（接入与策略、系统管理）**，实现“日志、异常与溯源大统一”及“数据接入、策略与配置大统一”，顶部升级为现代企业级分段子页签条。
+  - **去说明书化极简高信噪比界面**：全面收起各页面大段平铺 `.nt-help` 与冗长标题副文，改为按需展开的 `? 说明` 浮层；AI 安全治理顶部改为一行紧凑遥测状态条；数据接入新增 4 卡管道健康 KPI；修复 Windows UTF-8 BOM 日志首行解析兼容问题。
+  - **深海指挥舱 / 清爽浅色双主题切换**：顶栏新增一键主题切换按钮（记住选择），完整适配浅色高对比组件、表格、弹窗、抽屉与 ECharts 图表/攻击地图配色。
+  - **执行驾驶舱视觉层级精修**：总览 6 卡 KPI 新增微光景深、悬停浮起与语义分布/拦截进度条；态势研判条增加脉冲指示点；实时告警流新增左侧 3px 严重度色条；地图开启全系列标签防重叠（`hideOverlap`）、受保护资产胶囊标注与磨砂 HUD 浮层；修复 AI 推理审计表格模型名与英文 Prompt 摘要断词、弹窗吸顶页脚及图表边距裁剪问题。
 - **检测与主动防护抗绕过强化（P1）**：
   - **OpenResty 虚拟补丁（`netsa_shield.lua`）抗路径绕过**：新增 `%00` 空字节剔除、反斜杠 `\` 统一折叠以及 `/./`、`/seg/../` 栈式路径归一化，彻底封堵精确路径虚拟补丁的目录跳转绕过（已加入 OpenResty 集成测试验证）。
   - **AI 推理安全检测抗绕过升级**：提示词注入检测新增零宽隐形字符清除、全角 ASCII 归一与 Base64 隐蔽指令解码；扩展 Anthropic `sk-ant-`、Google `AIza`、HuggingFace `hf_`、GitLab `glpat-`、JWT、企业群机器人 Webhook 密钥与数据库连接串检测并全量掩码脱敏；支持向外部模型批量外发手机号 PII 检测。
