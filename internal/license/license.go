@@ -43,17 +43,18 @@ var (
 )
 
 type Claims struct {
-	Customer  string         `json:"customer"`
-	Product   string         `json:"product,omitempty"`
-	Serial    string         `json:"serial,omitempty"`
-	Edition   string         `json:"edition,omitempty"`
-	Plan      string         `json:"plan,omitempty"`
-	Alg       string         `json:"alg,omitempty"`
-	ExpiresAt string         `json:"expires_at,omitempty"`
-	Expires   string         `json:"expires,omitempty"`
-	GraceDays int            `json:"grace_days,omitempty"`
-	Perpetual bool           `json:"perpetual,omitempty"`
-	Limits    map[string]int `json:"limits,omitempty"`
+	ID        string          `json:"id,omitempty"`
+	Customer  string          `json:"customer"`
+	Product   string          `json:"product,omitempty"`
+	Serial    string          `json:"serial,omitempty"`
+	Edition   string          `json:"edition,omitempty"`
+	Plan      string          `json:"plan,omitempty"`
+	Alg       string          `json:"alg,omitempty"`
+	ExpiresAt json.RawMessage `json:"expires_at,omitempty"`
+	Expires   string          `json:"expires,omitempty"`
+	GraceDays int             `json:"grace_days,omitempty"`
+	Perpetual bool            `json:"perpetual,omitempty"`
+	Limits    map[string]int  `json:"limits,omitempty"`
 }
 
 type Status struct {
@@ -120,6 +121,22 @@ func parseTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+func parseTimeRaw(raw json.RawMessage, fallback string) (time.Time, bool) {
+	if len(raw) > 0 {
+		var unix int64
+		if json.Unmarshal(raw, &unix) == nil && unix > 0 {
+			return time.Unix(unix, 0).UTC(), true
+		}
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			if t, ok := parseTime(s); ok {
+				return t, true
+			}
+		}
+	}
+	return parseTime(fallback)
+}
+
 func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	buyBase := HubURL()
 	if buyBase == "" {
@@ -136,11 +153,15 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	if clean == "" {
 		return st
 	}
-	payloadStr, sigStr, ok := strings.Cut(clean, ".")
-	if !ok {
+	parts := strings.Split(clean, ".")
+	if len(parts) == 3 && strings.Contains(strings.ToUpper(parts[0]), "-LIC") {
+		parts = parts[1:]
+	}
+	if len(parts) != 2 {
 		st.State, st.Reason = "invalid", "License 格式无效"
 		return st
 	}
+	payloadStr, sigStr := parts[0], parts[1]
 	body, err1 := base64.RawURLEncoding.DecodeString(payloadStr)
 	sig, err2 := base64.RawURLEncoding.DecodeString(sigStr)
 	if err1 != nil || err2 != nil || len(sig) != ed25519.SignatureSize {
@@ -182,16 +203,15 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	} else if strings.HasPrefix(rawEd, "community") || strings.HasPrefix(rawEd, "free") {
 		edition, limits = "community", CommunityLimits
 	}
+	if c.Serial == "" {
+		c.Serial = c.ID
+	}
 	st.Serial = c.Serial
 	st.Customer = c.Customer
 	st.Perpetual = c.Perpetual
 
-	expRaw := c.ExpiresAt
-	if expRaw == "" {
-		expRaw = c.Expires
-	}
 	if !c.Perpetual {
-		if exp, ok := parseTime(expRaw); ok {
+		if exp, ok := parseTimeRaw(c.ExpiresAt, c.Expires); ok {
 			st.ExpiresAt = exp.Format(time.RFC3339)
 			grace := c.GraceDays
 			if grace <= 0 {

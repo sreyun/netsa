@@ -31,15 +31,15 @@ func TestNetsaLicenseHub(t *testing.T) {
 	}
 
 	tok := sign(t, priv, Claims{
+		ID:        "NETSA-2026-001",
 		Product:   "netsa",
 		Edition:   "pro",
 		Plan:      "pro-month",
 		Customer:  "SecOps Team",
-		Serial:    "NETSA-2026-001",
-		ExpiresAt: now.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+		ExpiresAt: json.RawMessage(`1783641600`),
 		GraceDays: 7,
 	})
-	st2 := Verify([]ed25519.PublicKey{pub}, tok, now)
+	st2 := Verify([]ed25519.PublicKey{pub}, "NETSA-LIC1."+tok, now)
 	if st2.State != "valid" || st2.Edition != "pro" || st2.Limits.MaxSources != 0 || !st2.Limits.AllowAI || !st2.Limits.AllowAutoBlock || !st2.Limits.AllowSSO {
 		t.Fatalf("unexpected pro status: %+v", st2)
 	}
@@ -47,7 +47,7 @@ func TestNetsaLicenseHub(t *testing.T) {
 	expired := sign(t, priv, Claims{
 		Product:   "netsa",
 		Edition:   "pro",
-		ExpiresAt: now.Add(-15 * 24 * time.Hour).Format(time.RFC3339),
+		ExpiresAt: json.RawMessage(`"` + now.Add(-15*24*time.Hour).Format(time.RFC3339) + `"`),
 		GraceDays: 7,
 	})
 	st3 := Verify([]ed25519.PublicKey{pub}, expired, now)
