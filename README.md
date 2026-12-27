@@ -36,8 +36,8 @@
 
 ## 在线演示与最新版本（v1.25.0）
 
-- **在线体验**：https://netsa.demo.sreyun.com （只读演示账号：`demo` / 密码：`Netsa@demo2026`（内置 6 小时入侵剧本与每 2 秒实时攻击日志模拟器））
-- **产品官网**：https://www.sreyun.com/product/netsa.html · **全部产品演示中心**：https://index.demo.sreyun.com
+- **在线体验**：https://netsa.demo.sreyun.com （只读演示账号：`demo` / 密码：`sreyun.com@2026`（内置 6 小时入侵剧本与每 2 秒实时攻击日志模拟器））
+- **思锐云官网**：https://www.sreyun.com · **全部产品演示中心**：https://index.demo.sreyun.com
 - **近期迭代亮点**：
 - `v1.24.1` 安全专家全模块深度加固：全平台 SSRF 纵深防护、队列凭据外带防护、虚拟补丁抗绕过与八大工作台整合改版
 - `v1.24.0` 新增 Kafka/Redis 与多云日志队列接入、AI 推理会话审计与服务器日志审计，重构安全大屏与菜单体系
