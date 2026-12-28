@@ -38,7 +38,7 @@ var routePolicy = map[string]string{
 	"GET /api/incidents/{id}": auth.RoleViewer, "GET /metrics": auth.RoleViewer, "GET /api/assets": auth.RoleViewer, "GET /api/assets/template": auth.RoleViewer,
 	"GET /api/assets/{id}": auth.RoleViewer, "GET /api/vulns": auth.RoleViewer, "GET /api/reports/periodic": auth.RoleViewer, "GET /api/rawlog/status": auth.RoleViewer,
 	"GET /api/syslog/senders": auth.RoleViewer, "GET /api/suppressions": auth.RoleViewer, "GET /api/authscans": auth.RoleViewer, "GET /api/whitelist": auth.RoleViewer, "GET /api/whitelist/check": auth.RoleViewer, "GET /api/deception": auth.RoleViewer, "GET /api/alert/robots": auth.RoleViewer, // 机器人地址中的令牌已隐藏
-	"GET /api/block/edl": auth.RoleViewer, // 防火墙用只读令牌拉取
+	"GET /upgrade": auth.RoleViewer, "GET /api/block/edl": auth.RoleViewer, // 防火墙用只读令牌拉取
 
 	// 运营分析员：处置事件、误报抑制、原始日志（可能有 Cookie、令牌、个人信息）、平台账号的学习记录
 	"POST /api/alerts/review": auth.RoleAnalyst, "POST /api/surface/findings/review": auth.RoleAnalyst, "POST /api/compromised/dispose": auth.RoleAnalyst, "GET /api/incidents/assignees": auth.RoleAnalyst, "GET /api/incidents/{id}/evidence": auth.RoleAnalyst, "POST /api/incidents/bulk": auth.RoleAnalyst, "POST /api/incidents/ai-batch": auth.RoleAnalyst,
@@ -52,7 +52,7 @@ var routePolicy = map[string]string{
 	"POST /api/aiuse/candidates/{domain}/{action}": auth.RoleAnalyst,
 
 	// 管理员：账号、审计、配置、会改变检测结果的操作、审批封禁、备份
-	"GET /api/admin/backup": auth.RoleAdmin, "GET /api/integrations": auth.RoleAdmin, "GET /api/ai/settings": auth.RoleAdmin, "PUT /api/ai/settings": auth.RoleAdmin,
+	"GET /api/admin/backup": auth.RoleAdmin, "GET /api/admin/license": auth.RoleAdmin, "PUT /api/admin/license": auth.RoleAdmin, "POST /api/admin/license/activate": auth.RoleAdmin, "DELETE /api/admin/license": auth.RoleAdmin, "GET /api/integrations": auth.RoleAdmin, "GET /api/ai/settings": auth.RoleAdmin, "PUT /api/ai/settings": auth.RoleAdmin,
 	"POST /api/ai/test": auth.RoleAdmin, "POST /api/ai/models": auth.RoleAdmin, "GET /api/audit": auth.RoleAdmin, "GET /api/audit/export": auth.RoleAdmin,
 	"POST /api/audit/verify": auth.RoleAdmin, "GET /api/auth/audit": auth.RoleAdmin, "GET /api/auth/users": auth.RoleAdmin, "POST /api/auth/users": auth.RoleAdmin,
 	"PUT /api/auth/users/{name}": auth.RoleAdmin, "DELETE /api/auth/users/{name}": auth.RoleAdmin, "GET /api/auth/tokens": auth.RoleAdmin, "POST /api/auth/tokens": auth.RoleAdmin,

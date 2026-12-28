@@ -311,7 +311,9 @@ func ActivateOnline(ctx context.Context, baseURL, email, password, totp, code, m
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		if res.StatusCode/100 != 2 {
 			var e struct {
-				Error struct{ Message string `json:"message"` } `json:"error"`
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
 			}
 			_ = json.Unmarshal(raw, &e)
 			if e.Error.Message != "" {
@@ -321,11 +323,15 @@ func ActivateOnline(ctx context.Context, baseURL, email, password, totp, code, m
 		}
 		return json.Unmarshal(raw, out)
 	}
-	var loginOut struct{ Token string `json:"token"` }
+	var loginOut struct {
+		Token string `json:"token"`
+	}
 	if err := call("/api/v1/client/login", "", map[string]string{"email": email, "password": password, "totp_code": totp, "label": "netsa"}, &loginOut); err != nil {
 		return "", err
 	}
-	var actOut struct{ File string `json:"file"` }
+	var actOut struct {
+		File string `json:"file"`
+	}
 	if err := call("/api/v1/client/activate", loginOut.Token, map[string]string{
 		"product": ProductCode, "activation_code": code, "machine_code": machineCode, "machine_name": "netsa",
 	}, &actOut); err != nil {
