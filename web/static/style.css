@@ -108,14 +108,16 @@ small { color: var(--muted); font-weight: normal; font-size: 12px; margin-left: 
 .tabs { flex: 1 1 auto; overflow: hidden auto; padding: 8px 8px 12px; scrollbar-width: thin; }
 .nav-group + .nav-group { margin-top: 10px; }
 .nav-gt { font-size: 11px; color: var(--placeholder); letter-spacing: 1px; padding: 6px 10px 4px; white-space: nowrap; }
-.tabs button {
+.tabs button, .tabs a.nav-link {
   display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; margin: 1px 0;
-  background: transparent; border: 0; border-radius: var(--r-md); color: var(--muted); cursor: pointer; font: inherit; font-size: 13px; text-align: left;
+  background: transparent; border: 0; border-radius: var(--r-md); color: var(--muted); cursor: pointer; font: inherit; font-size: 13px; text-align: left; text-decoration: none;
 }
-.tabs button b { font-weight: 500; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+.tabs button b, .tabs a.nav-link b { font-weight: 500; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
 .tabs button .nd { display: none; }
-.tabs button .ni { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
-.tabs button:hover { color: var(--text); background: var(--hover-bg); }
+.tabs button .ni, .tabs a.nav-link .ni { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.tabs a.nav-link .nav-ext { margin-left: auto; font-style: normal; font-size: 11px; opacity: .65; }
+.tabs button:hover, .tabs a.nav-link:hover { color: var(--text); background: var(--hover-bg); }
+.tabs a.nav-link:hover .ni { opacity: 1; color: var(--accent); }
 .tabs button.active { color: #fff; background: var(--sel-bg); box-shadow: inset 3px 0 0 var(--accent); }
 .tabs button.active .ni { opacity: 1; color: var(--accent); }
 .tabs .tab-badge { margin-left: auto; }
@@ -125,12 +127,12 @@ small { color: var(--muted); font-weight: normal; font-size: 12px; margin-left: 
 /* 收起为图标栏 */
 body.nav-mini .sidebar { width: var(--side-mini); }
 body.nav-mini .brand { padding: 0 15px; }
-body.nav-mini .brand-text, body.nav-mini .nav-gt, body.nav-mini .tabs button b { display: none; }
-body.nav-mini .tabs button { justify-content: center; padding: 0; }
+body.nav-mini .brand-text, body.nav-mini .nav-gt, body.nav-mini .tabs button b, body.nav-mini .tabs a.nav-link b { display: none; }
+body.nav-mini .tabs button, body.nav-mini .tabs a.nav-link { justify-content: center; padding: 0; }
 body.nav-mini .nav-group + .nav-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 body.nav-mini .side-collapse svg { transform: rotate(180deg); }
 body.nav-mini .tabs .tab-badge { position: absolute; margin: -16px 0 0 18px; }
-body.nav-mini .tabs button { position: relative; }
+body.nav-mini .tabs button, body.nav-mini .tabs a.nav-link { position: relative; }
 .side-mask { position: fixed; inset: 0; z-index: 39; background: rgba(2, 6, 16, .6); }
 .nav-toggle { display: none; }
 
@@ -1166,8 +1168,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 14
 @media (max-width: 1100px) {
   body, body.nav-mini { padding-left: 0; }
   .sidebar, body.nav-mini .sidebar { width: var(--side-w); transform: translateX(-100%); transition: transform .2s ease; box-shadow: var(--shadow-2); }
-  body.nav-mini .brand-text, body.nav-mini .nav-gt, body.nav-mini .tabs button b { display: revert; }
-  body.nav-mini .tabs button { justify-content: flex-start; padding: 0 10px; }
+  body.nav-mini .brand-text, body.nav-mini .nav-gt, body.nav-mini .tabs button b, body.nav-mini .tabs a.nav-link b { display: revert; }
+  body.nav-mini .tabs button, body.nav-mini .tabs a.nav-link { justify-content: flex-start; padding: 0 10px; }
   body.nav-open .sidebar { transform: none; }
   .side-collapse { display: none; }
   .nav-toggle { display: inline-flex; }
@@ -1725,7 +1727,7 @@ html[data-theme="light"] .threat { background: rgba(15, 23, 42, .035); }
 .panel h3 { font-size: 15px; margin-bottom: 12px; }
 .table th { padding: 8px 11px; font-size: 12px; font-weight: 600; }
 .table td { padding: 8px 11px; vertical-align: middle; }
-.tabs button:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
+.tabs button:focus-visible, .tabs a.nav-link:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .feed li { animation: fadein .25s ease-out; }
 @media (max-width: 1480px) {
   .kpis.au-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1781,8 +1783,8 @@ html[data-theme="light"] .sidebar {
   border-right: 1px solid rgba(15, 23, 42, .08);
 }
 html[data-theme="light"] .nav-gt { color: #94a3b8; font-weight: 600; letter-spacing: .8px; }
-html[data-theme="light"] .tabs button { color: #475569; border-radius: 8px; }
-html[data-theme="light"] .tabs button:hover { color: #0f172a; background: #f1f5f9; }
+html[data-theme="light"] .tabs button, html[data-theme="light"] .tabs a.nav-link { color: #475569; border-radius: 8px; }
+html[data-theme="light"] .tabs button:hover, html[data-theme="light"] .tabs a.nav-link:hover { color: #0f172a; background: #f1f5f9; }
 html[data-theme="light"] .tabs button.active {
   color: #0f766e; font-weight: 600;
   background: rgba(13, 148, 136, .09);
