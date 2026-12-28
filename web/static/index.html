@@ -78,8 +78,15 @@
   </div>
 </div>
 
+<div class="ws-bar" id="wsBar" hidden>
+  <nav class="subtabs" id="subTabs" aria-label="子视图切换"></nav>
+  <details class="toc-menu" id="secToc" hidden>
+    <summary><span class="toc-ico" aria-hidden="true">☰</span><span id="secTocLabel">本页目录</span><i class="toc-cnt" id="secTocCnt"></i><span class="toc-caret" aria-hidden="true">▾</span></summary>
+    <div class="toc-pop" id="secTocList" role="menu"></div>
+  </details>
+</div>
+
 <main>
-  <nav class="subtabs" id="subTabs" aria-label="子视图切换" hidden></nav>
   <!-- 态势总览 -->
   <section id="tab-overview" class="tab active">
     <div class="situation" id="situation" aria-live="polite"></div>
@@ -272,7 +279,8 @@
   <!-- 安全评估 -->
   <section id="tab-assess" class="tab">
     <div class="toolbar">
-      <span class="muted">从失陷风险、暴露面、Web 防护、凭证安全、边界防护、威胁活跃度、日志与检测覆盖七个维度评估当前防护状况，给出按优先级排序的处置建议。</span>
+      <span class="muted">7 维安全防护基线评估</span>
+      <details class="tip-fold"><summary>说明</summary><div class="nt-help">综合失陷风险、暴露面、Web 防护、凭证安全、边界防护、威胁活跃度与日志/AI 检测覆盖 7 个维度自动评分，并按 P0–P3 优先级输出整改清单。</div></details>
       <span class="spacer"></span>
       <span class="muted" id="asTime"></span>
       <button type="button" class="btn" id="asPrint" title="打印评估报告，或在打印对话框中选择“另存为 PDF”">打印 / 导出 PDF</button>
@@ -633,8 +641,12 @@ netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -bac
     <div class="kpis src-kpis" id="srcKpis"></div>
     <div class="panel"><h3>日志数据源 <small id="procCount"></small>
       <span class="muted" id="srcUIHint" hidden></span>
-      <button type="button" class="btn primary need-admin" id="srcAdd" hidden style="margin-left:auto">＋ 添加文件源</button></h3>
-      <div class="table-wrap"><table class="table" id="srcTable"></table></div>
+      <span class="src-head-ctl">
+        <span class="seg" id="srcFilterSeg"><button type="button" data-f="all" class="active">全部</button><button type="button" data-f="active">有流量</button><button type="button" data-f="issue">异常</button></span>
+        <input type="search" id="srcSearch" class="src-search" placeholder="筛选名称或路径…" aria-label="筛选数据源">
+        <button type="button" class="btn primary need-admin" id="srcAdd" hidden>＋ 添加文件源</button>
+      </span></h3>
+      <div class="table-wrap scroll src-scroll"><table class="table" id="srcTable"></table></div>
       <div id="srcUIBox" hidden><h3 style="margin-top:14px">页面添加的数据源 <small>热生效</small></h3>
         <div class="table-wrap"><table class="table" id="srcUITable"></table></div></div>
     </div>

@@ -849,11 +849,11 @@ async function loadAssets() {
   av.list = r.assets;
   const s = r.summary;
   $('#avKpis').innerHTML = `
-    <div class="kpi"><span class="label">资产</span><span class="value">${num(s.assets)}</span><span class="sub">核心 ${num(s.by_importance.core || 0)} · 重要 ${num(s.by_importance.important || 0)} · 一般 ${num(s.by_importance.normal || 0)}</span></div>
-    <div class="kpi"><span class="label">未修复漏洞</span><span class="value ${s.open_vulns ? 'lv-high' : ''}">${num(s.open_vulns)}</span><span class="sub">${sevCounts(s.open_by_severity) || '无'}</span></div>
-    <div class="kpi"><span class="label">核心资产高危漏洞</span><span class="value ${s.core_open_high ? 'lv-critical' : ''}">${num(s.core_open_high)}</span><span class="sub">需优先修复</span></div>
-    <div class="kpi"><span class="label">已修复 / 风险接受</span><span class="value">${num(s.fixed)} / ${num(s.accepted)}</span><span class="sub">共 ${num(s.vulns)} 个漏洞</span></div>
-    <div class="kpi"><span class="label">未填写负责人</span><span class="value ${s.no_owner ? 'lv-medium' : ''}">${num(s.no_owner)}</span><span class="sub">等保要求资产清单包含责任部门</span></div>`;
+    <div class="kpi" style="--kc:#3a8bff"><div class="kpi-head"><span class="label">已登记资产</span><span class="kpi-tag">核心 ${num(s.by_importance.core || 0)}</span></div><div class="value">${num(s.assets)}</div><div class="sub">重要 ${num(s.by_importance.important || 0)} · 一般 ${num(s.by_importance.normal || 0)}</div></div>
+    <div class="kpi" style="--kc:${s.open_vulns ? 'var(--high)' : '#52c41a'}"><div class="kpi-head"><span class="label">未修复漏洞</span><span class="kpi-tag ${s.open_vulns ? 'warn' : 'good'}">${s.open_vulns ? '待修复' : '清零'}</span></div><div class="value ${s.open_vulns ? 'lv-high' : ''}">${num(s.open_vulns)}</div><div class="sub">${sevCounts(s.open_by_severity) || '当前无未修复漏洞'}</div></div>
+    <div class="kpi" style="--kc:${s.core_open_high ? 'var(--critical)' : '#52c41a'}"><div class="kpi-head"><span class="label">核心资产高危漏洞</span><span class="kpi-tag ${s.core_open_high ? 'risk' : 'good'}">${s.core_open_high ? 'P0 优先' : '安全'}</span></div><div class="value ${s.core_open_high ? 'lv-critical' : ''}">${num(s.core_open_high)}</div><div class="sub">核心业务资产暴露面优先处置</div></div>
+    <div class="kpi" style="--kc:#52c41a"><div class="kpi-head"><span class="label">已修复 / 风险接受</span><span class="kpi-tag good">共 ${num(s.vulns)}</span></div><div class="value">${num(s.fixed)}<small>/ ${num(s.accepted)}</small></div><div class="sub">闭环管理历史漏洞记录</div></div>
+    <div class="kpi" style="--kc:${s.no_owner ? '#faad14' : '#52c41a'}"><div class="kpi-head"><span class="label">未填负责人</span><span class="kpi-tag ${s.no_owner ? 'warn' : 'good'}">等保要求</span></div><div class="value ${s.no_owner ? 'lv-medium' : ''}">${num(s.no_owner)}</div><div class="sub">资产台账需明确责任部门与接口人</div></div>`;
   const admin = isAdmin();
   $('#avTable').innerHTML = `<thead><tr><th>资产</th><th>IP / 网段</th><th>域名</th><th>重要性</th><th>等保</th><th>负责人 / 部门</th><th>环境 / 标签</th><th>未修复漏洞</th><th></th></tr></thead><tbody>${r.assets.map((a, i) => `<tr>
     <td><b>${esc(a.name)}</b>${a.note ? `<div class="muted">${esc(a.note)}</div>` : ''}</td><td class="mono">${esc(a.ip || '-')}</td>
@@ -970,11 +970,11 @@ async function loadReports() {
   $('#rpBody').innerHTML = `
     <div class="rp-title"><b>${esc(r.title)}</b> <span class="muted">对比 ${esc(r.prev_from)} ~ ${esc(r.prev_to)}</span></div>
     <div class="kpis rp-kpis">
-      <div class="kpi"><span class="label">安全评分</span><span class="value">${r.score}</span><span class="sub">${esc(r.grade_label)}${r.score_from >= 0 ? ` · 期初 ${r.score_from}` : ''}</span></div>
-      <div class="kpi"><span class="label">攻击</span><span class="value">${num(t.attacks)}</span><span class="sub" title="上期 ${num(r.prev.attacks)} 次">上期 ${numShort(r.prev.attacks)} ${chg(t.attacks, r.prev.attacks)}</span></div>
-      <div class="kpi"><span class="label">攻击源</span><span class="value">${num(t.attackers)}</span><span class="sub" title="新增 ${num(t.new_attackers)} 个">新增 ${numShort(t.new_attackers)}</span></div>
-      <div class="kpi"><span class="label">疑似成功</span><span class="value ${t.success ? 'lv-critical' : ''}">${num(t.success)}</span><span class="sub" title="已拦截 ${num(t.blocked)} 次">已拦截 ${numShort(t.blocked)}</span></div>
-      <div class="kpi"><span class="label">事件 新建 / 关闭</span><span class="value">${num(ic.created)} / ${num(ic.closed)}</span><span class="sub">按时处置 ${pctText(ic.sla_rate)}${ic.mttr ? ` · 平均 ${esc(fmtDur(ic.mttr))}` : ''}</span></div>
+      <div class="kpi" style="--kc:${r.score >= 80 ? '#52c41a' : r.score >= 60 ? '#faad14' : 'var(--critical)'}"><div class="kpi-head"><span class="label">安全评分</span><span class="kpi-tag">${esc(r.grade_label)}</span></div><div class="value">${r.score}</div><div class="sub">${r.score_from >= 0 ? `期初 ${r.score_from}` : '综合基线评估'}</div></div>
+      <div class="kpi" style="--kc:var(--high)"><div class="kpi-head"><span class="label">攻击事件</span></div><div class="value">${num(t.attacks)}</div><div class="sub" title="上期 ${num(r.prev.attacks)} 次">上期 ${numShort(r.prev.attacks)} ${chg(t.attacks, r.prev.attacks)}</div></div>
+      <div class="kpi" style="--kc:#faad14"><div class="kpi-head"><span class="label">攻击源</span><span class="kpi-tag">新增 ${numShort(t.new_attackers)}</span></div><div class="value">${num(t.attackers)}</div><div class="sub">独立攻击来源 IP 统计</div></div>
+      <div class="kpi" style="--kc:${t.success ? 'var(--critical)' : '#52c41a'}"><div class="kpi-head"><span class="label">疑似成功</span><span class="kpi-tag ${t.success ? 'risk' : 'good'}">拦截 ${numShort(t.blocked)}</span></div><div class="value ${t.success ? 'lv-critical' : ''}">${num(t.success)}</div><div class="sub">高优先级核查指标</div></div>
+      <div class="kpi" style="--kc:var(--accent)"><div class="kpi-head"><span class="label">事件 新建 / 关闭</span></div><div class="value">${num(ic.created)}<small>/ ${num(ic.closed)}</small></div><div class="sub">按时处置 ${pctText(ic.sla_rate)}${ic.mttr ? ` · 平均 ${esc(fmtDur(ic.mttr))}` : ''}</div></div>
     </div>
     <ul class="rp-summary">${r.summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
     ${(r.notes || []).map((n) => `<div class="muted">注：${esc(n)}</div>`).join('')}
@@ -1233,18 +1233,18 @@ async function loadLearn() {
   const prof = r.profile || { params: 0, mature: 0, free_text: 0, strict: 0, samples: [], sites: [], site_total: 0, weak: 0, anomaly: 0, inapplicable: 0 };
   const products = prof.sites.reduce((n, s) => n + s.products.length, 0);
   $('#lnKpis').innerHTML = [
-    ['研判样本', num(r.cases), `确认攻击 ${num(r.tp)} · 误报 ${num(r.fp)}`],
+    ['研判样本', num(r.cases), `确认攻击 ${num(r.tp)} · 误报 ${num(r.fp)}`, '#3a8bff'],
     // 不需要人工结论、直接从原始日志与 AI 研判学到的内容
     ['日志自动学习', num(nets.length + atk.auto_total + atk.campaigns.length + atk.learned_rules.length + prof.mature + products),
-      `内网网段 ${num(nets.length)} · 攻击源 ${num(atk.auto_total)} · 攻击活动 ${num(atk.campaigns.length)} · 观察规则 ${num(atk.learned_rules.length)} · 参数 ${num(prof.mature)} · 站点产品 ${num(products)}`],
-    ['自动生效', num(r.applied.rule + r.applied.target + (r.applied.feed || 0) + r.applied.escalated),
-      enabled ? `下调 ${num(r.applied.rule + r.applied.target + (r.applied.feed || 0))} · 升级 ${num(r.applied.escalated)} 次（${esc(fmtShort(r.applied.since))} 启动以来）` : '未启用自学习'],
-    ['自我纠错 · 自动处置', num(loop.revoked + loop.rules_off + loop.retracted + (loop.nets_off || 0) + loop.archived),
-      `撤销确认 ${num(loop.revoked)} · 停用规则 ${num(loop.rules_off)} · 回溯事件 ${num(loop.retracted)}${loop.restored ? ` · 撤销纠错 ${num(loop.restored)}` : ''}${loop.nets_off ? ` · 撤销内网段 ${num(loop.nets_off)}` : ''} · 自动归档 ${num(loop.archived)}`],
-    ['待确认建议', num(r.suggestions.length), '采纳后创建误报抑制'],
-    ['平台安全异常', num(r.anomalies.length), r.options.sentinel ? '最近 100 条' : '已关闭'],
-    ['合规符合率', lastComp ? Math.round(lastComp.rate * 100) + '%' : '-', lastComp ? `不符合 ${num(lastComp.fail)} 项 · ${esc(fmtShort(lastComp.time))}` : (r.options.compliance ? '启动后约 30 分钟首次自检' : '已关闭')],
-  ].map(([l, v, s]) => `<div class="kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${s}</span></div>`).join('');
+      `内网段 ${num(nets.length)} · 攻击源 ${num(atk.auto_total)} · 活动 ${num(atk.campaigns.length)} · 观察规则 ${num(atk.learned_rules.length)} · 参数 ${num(prof.mature)}`, 'var(--accent)'],
+    ['自动生效校准', num(r.applied.rule + r.applied.target + (r.applied.feed || 0) + r.applied.escalated),
+      enabled ? `下调 ${num(r.applied.rule + r.applied.target + (r.applied.feed || 0))} · 升级 ${num(r.applied.escalated)} 次` : '未启用自学习', '#52c41a'],
+    ['自我纠错 / 归档', num(loop.revoked + loop.rules_off + loop.retracted + (loop.nets_off || 0) + loop.archived),
+      `撤销 ${num(loop.revoked)} · 停用规则 ${num(loop.rules_off)} · 自动归档 ${num(loop.archived)}`, '#b37feb'],
+    ['待确认建议', num(r.suggestions.length), '采纳后创建误报抑制', r.suggestions.length ? '#faad14' : '#52c41a'],
+    ['平台安全异常', num(r.anomalies.length), r.options.sentinel ? '最近 100 条监测' : '已关闭', r.anomalies.length ? 'var(--critical)' : '#52c41a'],
+    ['合规符合率', lastComp ? Math.round(lastComp.rate * 100) + '%' : '—', lastComp ? `不符合 ${num(lastComp.fail)} 项 · ${esc(fmtShort(lastComp.time))}` : (r.options.compliance ? '启动约 30 分钟后首检' : '已关闭'), lastComp && lastComp.fail ? '#faad14' : '#52c41a'],
+  ].map(([l, v, s, kc]) => `<div class="kpi" style="--kc:${kc}"><div class="kpi-head"><span class="label">${l}</span></div><div class="value">${v}</div><div class="sub">${s}</div></div>`).join('');
   const incLinks = (ids) => (ids || []).slice(0, 6).map((id) => `<a href="#tab=incidents&incident=${id}">#${id}</a>`).join(' ');
   $('#lnSugs').innerHTML = r.suggestions.length
     ? `<table class="table"><thead><tr><th>条件</th><th>误报</th><th>相关事件</th><th></th></tr></thead><tbody>${r.suggestions.map((s) => `<tr>
@@ -1523,17 +1523,18 @@ async function loadIpsKpis() {
   if (!box) return;
   const s = await api('/api/ips/summary').catch(() => null);
   if (!s) { box.innerHTML = ''; return; }
-  const modeLabel = s.mode === 'ips' ? 'IPS 主动拦截' : s.mode === 'ids' ? 'IDS 检测观察' : '未启用';
+  const modeLabel = s.mode === 'ips' ? 'IPS 拦截' : s.mode === 'ids' ? 'IDS 监测' : '未启用';
   const modeColor = s.mode === 'ips' ? '#52c41a' : s.mode === 'ids' ? 'var(--hl)' : 'var(--muted)';
   const modeSub = `自动处置：${AUTO_MODE[s.auto_mode] || s.auto_mode}${s.block_auto_1h ? ` · 近 1h 自动 ${num(s.block_auto_1h)}` : ''}`;
   const cards = [
-    ['当前防护模式', modeLabel, modeSub, modeColor],
-    ['IPS 生效封禁', num(s.block_active), `待审批 ${num(s.block_pending)} · 观察记录 ${num(s.block_observed)}${s.block_leaking ? ` · 仍有访问 ${num(s.block_leaking)}` : ''}`, s.block_leaking ? LV_COLOR.high : s.block_active ? '#52c41a' : 'var(--muted)'],
-    ['封禁拦截命中', num(s.block_hits), s.block_leaked_hits ? `漏过到达业务 ${num(s.block_leaked_hits)} 次` : '生效封禁已拦下请求总数', s.block_leaked_hits ? LV_COLOR.high : 'var(--hl)'],
-    ['Web 虚拟补丁', `${num(s.shield_block)} / ${num(s.shield_total)}`, `拦截 ${num(s.shield_block)} · 观察 ${num(s.shield_observe)} · 停用 ${num(s.shield_off)}`, s.shield_block ? '#52c41a' : '#ffc53d'],
-    ['执行代理 / IDS 规则', `${num(s.agents_online)} / ${num(s.agents_total)}`, `在线代理 · 检测规则 ${num(s.ids_rules_total)} 条（命中 ${num(s.ids_rules_hit)}）`, s.agents_error ? LV_COLOR.high : s.agents_online ? '#52c41a' : 'var(--muted)'],
+    ['当前防护模式', modeLabel, modeSub, modeColor, s.mode === 'ips' ? 'IPS' : 'IDS', s.mode === 'ips' ? 'good' : ''],
+    ['IPS 生效封禁', num(s.block_active), `待审批 ${num(s.block_pending)} · 观察 ${num(s.block_observed)}${s.block_leaking ? ` · 漏过 ${num(s.block_leaking)}` : ''}`, s.block_leaking ? LV_COLOR.high : s.block_active ? '#52c41a' : 'var(--accent)', s.block_leaking ? `仍有访问 ${num(s.block_leaking)}` : s.block_active ? '联动中' : '就绪', s.block_leaking ? 'warn' : s.block_active ? 'good' : ''],
+    ['封禁拦截命中', num(s.block_hits), s.block_leaked_hits ? `漏过到达业务 ${num(s.block_leaked_hits)} 次` : '生效封禁累计拦截请求', s.block_leaked_hits ? LV_COLOR.high : '#3a8bff', s.block_leaked_hits ? '需检查' : 'EDL / nft', s.block_leaked_hits ? 'warn' : ''],
+    ['Web 虚拟补丁', `${num(s.shield_block)} / ${num(s.shield_total)}`, `拦截 ${num(s.shield_block)} · 观察 ${num(s.shield_observe)} · 停用 ${num(s.shield_off)}`, s.shield_block ? '#52c41a' : '#faad14', s.shield_block ? '拦截中' : '观察中', s.shield_block ? 'good' : 'warn'],
+    ['执行代理 / 规则', `${num(s.agents_online)} / ${num(s.agents_total)}`, `在线代理 · IDS 规则 ${num(s.ids_rules_total)}（命中 ${num(s.ids_rules_hit)}）`, s.agents_error ? LV_COLOR.high : s.agents_online ? '#52c41a' : '#b37feb', s.agents_error ? '代理异常' : s.agents_online ? '在线' : '未连接', s.agents_error ? 'risk' : s.agents_online ? 'good' : ''],
   ];
-  box.innerHTML = cards.map(([l, v, sub, c]) => `<div class="kpi"><div class="label">${esc(l)}</div><div class="value" style="color:${c}">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join('');
+  box.innerHTML = cards.map(([l, v, sub, c, tag, tagCls]) =>
+    `<div class="kpi" style="--kc:${c}"><div class="kpi-head"><span class="label">${esc(l)}</span><span class="kpi-tag ${tagCls}">${esc(tag)}</span></div><div class="value" style="color:${c}">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join('');
 }
 
 // 供联动防护页、IP 详情抽屉、安全评估失陷研判共用的手动封禁对话框

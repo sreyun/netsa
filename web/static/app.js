@@ -360,42 +360,105 @@ function switchTab(tab) {
   $$('#tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + tab));
   renderNav(tab);
+  if (SEC_NAV.has(tab)) secNav(tab);
   const loading = loaders[tab]?.();
   // 等浏览器完成新标签页的布局后再校正尺寸；只处理可见图表，隐藏的图表保持原尺寸
   requestAnimationFrame(() => requestAnimationFrame(resizeCharts));
-  if (SEC_NAV.has(tab)) Promise.resolve(loading).then(() => setTimeout(() => secNav(tab), 300));
+  if (SEC_NAV.has(tab)) Promise.resolve(loading).then(() => setTimeout(() => secNav(tab), 250));
   return Promise.resolve(loading); // 需要在数据加载后定位的调用方（如预填表单后滚动到表单）可以等待
 }
 
-// 区块导航：超过三屏的页面在顶部列出各面板标题，点击滚动到对应面板（面板标题来自页面本身，按纯文本显示）
-const SEC_NAV = new Set(['assess', 'reports', 'learn', 'protect', 'tuning', 'system', 'sources', 'notify']);
+// 页内目录：统一收口到顶部单行工作区条（.ws-bar），彻底消除“套娃双层页签”
+const SEC_NAV = new Set(['assess', 'surface', 'reports', 'learn', 'protect', 'aiuse', 'tuning', 'system', 'sources', 'notify']);
 let secSeq = 0;
+let tocObs = null;
+function secTitleText(h) {
+  const clone = h.cloneNode(true);
+  clone.querySelectorAll('small, details, button, .q-acts, .src-head-ctl, .muted').forEach((n) => n.remove());
+  return clone.textContent.replace(/\s+/g, ' ').trim();
+}
 function secNav(tab) {
+  if (tab !== currentTab) return;
+  if (tocObs) { tocObs.disconnect(); tocObs = null; }
   const sec = $('#tab-' + tab);
-  if (!sec) return;
-  const panels = $$(':scope > .panel, :scope > .grid-2 > .panel, :scope > .grid-3 > .panel', sec).filter((p) => !p.hidden && $(':scope > h3', p));
-  let nav = $(':scope > .sec-nav', sec);
-  if (panels.length < 3) { if (nav) nav.hidden = true; return; }
-  if (!nav) {
-    nav = document.createElement('nav');
-    nav.className = 'sec-nav';
-    nav.setAttribute('aria-label', '页面区块');
-    sec.prepend(nav);
-    nav.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-sec]');
-      if (b) document.getElementById(b.dataset.sec)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const wsBar = $('#wsBar'), bar = $('#subTabs'), toc = $('#secToc'), tocList = $('#secTocList');
+  if (!sec || !wsBar || !bar || !toc || !tocList) return;
+  const legacy = $(':scope > .sec-nav', sec);
+  if (legacy) legacy.remove();
+  const hasSubtabs = bar.dataset.kind === 'subtabs';
+  // 按纵向模块聚合：同一 .grid-2 / .grid-3 行内并排的面板共享同一滚动位置，只取首面板作为锚点，避免页内目录冗余拥挤
+  const seenRow = new Set();
+  const panels = $$(':scope > .panel, :scope > .grid-2 > .panel, :scope > .grid-3 > .panel', sec)
+    .filter((p) => {
+      if (p.hidden || !$(':scope > h3', p)) return false;
+      const parent = p.parentElement;
+      if (parent && parent !== sec && (parent.classList.contains('grid-2') || parent.classList.contains('grid-3'))) {
+        if (seenRow.has(parent)) return false;
+        seenRow.add(parent);
+      }
+      return true;
     });
+  if (panels.length < 3) {
+    toc.hidden = true;
+    toc.open = false;
+    tocList.innerHTML = '';
+    if (!hasSubtabs) { bar.innerHTML = ''; wsBar.hidden = true; }
+    return;
   }
-  nav.hidden = false;
-  nav.replaceChildren(...panels.map((p) => {
+  const items = panels.map((p, idx) => {
     if (!p.id) p.id = `sec-${tab}-${++secSeq}`;
-    const h = $(':scope > h3', p);
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.sec = p.id;
-    b.textContent = (h.firstChild?.nodeType === 3 ? h.firstChild.textContent : h.textContent).trim();
-    return b;
-  }));
+    return { id: p.id, num: String(idx + 1).padStart(2, '0'), title: secTitleText($(':scope > h3', p)) };
+  });
+  const setActiveSec = (id) => {
+    const target = items.find((x) => x.id === id);
+    $$('[data-sec]', wsBar).forEach((b) => b.classList.toggle('active', b.dataset.sec === id));
+    if (target && $('#secTocLabel')) $('#secTocLabel').textContent = target.title;
+  };
+  if (hasSubtabs) {
+    // 多子视图工作区：左侧是子视图下划线页签，右侧同行收口为“本页目录”浮层菜单
+    toc.hidden = false;
+    toc.open = false;
+    if ($('#secTocLabel')) $('#secTocLabel').textContent = '本页目录';
+    if ($('#secTocCnt')) $('#secTocCnt').textContent = String(items.length);
+    tocList.replaceChildren(...items.map((it, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.dataset.sec = it.id;
+      if (i === 0) b.className = 'active';
+      const n = document.createElement('span');
+      n.className = 'toc-num';
+      n.textContent = it.num;
+      const t = document.createElement('span');
+      t.className = 'toc-txt';
+      t.textContent = it.title;
+      b.append(n, t);
+      return b;
+    }));
+    wsBar.hidden = false;
+  } else {
+    // 无子视图的长页（如主动防护 IPS）：单行直接承载页内分段锚点，绝不叠加第二行
+    toc.hidden = true;
+    toc.open = false;
+    tocList.innerHTML = '';
+    bar.dataset.kind = 'anchors';
+    bar.replaceChildren(...items.map((it, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.sec = it.id;
+      if (i === 0) b.className = 'active';
+      b.textContent = it.title;
+      return b;
+    }));
+    wsBar.hidden = false;
+  }
+  if ('IntersectionObserver' in window) {
+    tocObs = new IntersectionObserver((entries) => {
+      const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (vis.length) setActiveSec(vis[0].target.id);
+    }, { rootMargin: '-110px 0px -65% 0px', threshold: 0 });
+    panels.forEach((p) => tocObs.observe(p));
+  }
 }
 
 // ---------------- 导航与统一工作区子标签 ----------------
@@ -456,25 +519,36 @@ function renderNav(tab) {
   $('#phDesc').textContent = m.desc;
   document.title = m.title + ' · NETSA 安全运营平台';
 
-  const bar = $('#subTabs');
-  if (bar) {
+  const wsBar = $('#wsBar'), bar = $('#subTabs'), toc = $('#secToc');
+  if (wsBar && bar) {
     const siblings = (WORKSPACE_TABS[parent] || []).filter(canViewTab);
+    if (toc) { toc.hidden = true; toc.open = false; }
     if (siblings.length > 1) {
-      bar.hidden = false;
+      bar.dataset.kind = 'subtabs';
+      wsBar.hidden = false;
       const setupN = $('#setupCount') && !$('#setupCount').hidden ? $('#setupCount').textContent : '';
       bar.innerHTML = siblings.map((id) => {
         const badgeHtml = id === 'setup' && setupN ? `<i class="sub-badge">${esc(setupN)}</i>` : '';
         return `<button type="button" data-subtab="${esc(id)}" class="${id === tab ? 'active' : ''}">${esc(TAB_META[id]?.title || id)}${badgeHtml}</button>`;
       }).join('');
     } else {
-      bar.hidden = true;
+      bar.dataset.kind = '';
       bar.innerHTML = '';
+      wsBar.hidden = true;
     }
   }
 }
-$('#subTabs')?.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-subtab]');
-  if (b) switchTab(b.dataset.subtab);
+$('#wsBar')?.addEventListener('click', (e) => {
+  const sb = e.target.closest('[data-subtab]');
+  if (sb) { switchTab(sb.dataset.subtab); return; }
+  const secBtn = e.target.closest('[data-sec]');
+  if (secBtn) {
+    const el = document.getElementById(secBtn.dataset.sec);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const toc = $('#secToc');
+    if (toc) toc.open = false;
+    $$('[data-sec]', $('#wsBar')).forEach((b) => b.classList.toggle('active', b.dataset.sec === secBtn.dataset.sec));
+  }
 });
 function setNavOpen(on) {
   document.body.classList.toggle('nav-open', on);
@@ -495,11 +569,12 @@ $('#sideMask').addEventListener('click', () => setNavOpen(false));
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.body.classList.contains('nav-open')) setNavOpen(false);
-    $$('.tip-fold[open]').forEach((d) => { d.open = false; });
+    $$('.tip-fold[open], .toc-menu[open]').forEach((d) => { d.open = false; });
   }
 });
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.tip-fold')) $$('.tip-fold[open]').forEach((d) => { d.open = false; });
+  if (!e.target.closest('.toc-menu')) $$('.toc-menu[open]').forEach((d) => { d.open = false; });
 });
 try { if (localStorage.getItem('netsa.nav') === 'mini') { document.body.classList.add('nav-mini'); $('#sideCollapse').title = '展开导航'; } } catch (_) { /* 隐私模式 */ }
 matchMedia('(min-width: 1101px)').addEventListener('change', (e) => { if (e.matches) setNavOpen(false); });
@@ -2118,63 +2193,143 @@ $('#sfReviewAll')?.addEventListener('click', async () => {
 });
 
 // ---------------- 数据源 ----------------
-const SRC_STATUS = { tailing: '实时跟踪', reading: '读取中', done: '已完成', waiting: '等待文件', listening: '监听中', error: '错误', starting: '启动中' };
+const SRC_STATUS = { tailing: '实时跟踪', reading: '读取中', done: '已完成', waiting: '等待文件', listening: '监听中', consuming: '消费中', error: '错误', starting: '启动中' };
+const SRC_OK_SET = new Set(['tailing', 'reading', 'watching', 'listening', 'consuming', 'done']);
+let srcCache = [];
+let srcFilterMode = 'all';
+window._netsaQueuesCache = null;
+
+window.renderSourceQueueKpis = function renderSourceQueueKpis(r) {
+  if (r !== undefined) window._netsaQueuesCache = r;
+  const data = window._netsaQueuesCache;
+  const qCard = $('#srcKpiQueue');
+  const whCard = $('#srcKpiWh');
+  if (!qCard && !whCard) return;
+  if (!data) {
+    if (qCard) {
+      qCard.innerHTML = `<div class="kpi-head"><span class="label">队列与云日志通道</span><span class="kpi-tag">Kafka / Redis</span></div><div class="value" style="color:var(--muted)">0</div><div class="sub">支持阿里 SLS · 腾讯 CLS · 华为 LTS</div>`;
+    }
+    if (whCard) {
+      whCard.innerHTML = `<div class="kpi-head"><span class="label">Webhook 批量推送</span><span class="kpi-tag">HTTP GZIP</span></div><div class="value" style="color:var(--purple)">0</div><div class="sub">请求 0 · 失败 0</div>`;
+    }
+    return;
+  }
+  const kafka = data.kafka || [], redis = data.redis || [];
+  const whs = data.webhook?.stats || {};
+  const qTotal = kafka.length + redis.length;
+  const qActive = [...kafka, ...redis].filter((x) => x.status === 'consuming' || x.running).length;
+  const qErr = [...kafka, ...redis].filter((x) => x.status === 'error' || x.error).length;
+  if (qCard) {
+    qCard.innerHTML = `<div class="kpi-head"><span class="label">队列与云日志通道</span><span class="kpi-tag ${qErr ? 'risk' : qActive ? 'good' : ''}">${qErr ? `异常 ${qErr}` : qActive ? `消费中 ${qActive}` : '按需接入'}</span></div>`
+      + `<div class="value" style="color:${qErr ? 'var(--critical)' : qActive ? 'var(--ok)' : 'var(--text)'}">${num(qTotal)}</div>`
+      + `<div class="sub">Kafka/云日志 ${num(kafka.length)} · Redis ${num(redis.length)}</div>`;
+  }
+  if (whCard) {
+    whCard.innerHTML = `<div class="kpi-head"><span class="label">Webhook 批量推送</span><span class="kpi-tag ${whs.rate_limited ? 'warn' : whs.accepted ? 'good' : ''}">${whs.rate_limited ? `限流 ${numShort(whs.rate_limited)}` : 'HTTP GZIP'}</span></div>`
+      + `<div class="value" style="color:var(--purple)">${numBig(whs.accepted || 0)}</div>`
+      + `<div class="sub">请求 ${numShort(whs.requests || 0)} · 失败 ${numShort(whs.failed || 0)}</div>`;
+  }
+};
+
+function renderSrcRows() {
+  const q = ($('#srcSearch')?.value || '').trim().toLowerCase();
+  const isIssue = (s) => !!(s.silent || s.last_error || s.status === 'error' || (s.failed || 0) > 0);
+  const isActive = (s) => (s.lines || 0) > 0 || (s.parsed || 0) > 0;
+  let rows = srcCache.filter((s) => {
+    if (srcFilterMode === 'active' && !isActive(s)) return false;
+    if (srcFilterMode === 'issue' && !isIssue(s)) return false;
+    if (q && !(`${s.name || ''} ${s.path || ''} ${s.detected || ''} ${s.type || ''}`).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  // 有异常优先置顶，其次按日志行数倒序，让活跃数据源立即可见
+  rows = rows.slice().sort((a, b) => {
+    const ia = isIssue(a) ? 1 : 0, ib = isIssue(b) ? 1 : 0;
+    if (ia !== ib) return ib - ia;
+    const la = (a.lines || 0) + (a.parsed || 0), lb = (b.lines || 0) + (b.parsed || 0);
+    if (la !== lb) return lb - la;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+  const stDot = (s) => {
+    if (s.silent || s.status === 'error' || s.last_error) return 'st-err';
+    if (s.status === 'waiting' || s.status === 'starting') return 'st-warn';
+    if (SRC_OK_SET.has(s.status)) return 'st-ok';
+    return 'st-idle';
+  };
+  $('#srcTable').innerHTML = `<thead><tr><th>名称</th><th>路径 / 地址</th><th>类型</th><th>识别格式</th><th>运行状态</th><th class="num">行数</th><th class="num">解析成功</th><th class="num">失败</th><th>最近事件</th><th>最近失败样例</th></tr></thead><tbody>${
+    rows.map((s) => `<tr><td class="src-name" title="${esc(s.name)}">${esc(s.name)}</td><td class="src-path" title="${esc(s.path)}">${esc(s.path)}</td><td class="muted">${esc(s.type)}</td><td>${s.detected ? `<span class="chip fmt-chip">${esc(s.detected)}</span>` : '<span class="muted">—</span>'}</td>
+      <td>${s.silent ? `<b class="lv-critical" title="超过 ${esc(s.silence)} 没有新日志，已推送断流告警">● 断流</b> <span class="muted">最后 ${esc(fmtShort(s.last_active))}</span><br>` : ''}<span class="src-st ${stDot(s)}"><i></i>${esc(SRC_STATUS[s.status] || s.status)}</span>${s.last_error ? `<div class="lv-high" style="font-size:11.5px">${esc(s.last_error)}</div>` : ''}${s.time_offset
+        ? `<div class="lv-medium" style="font-size:11.5px" title="日志时间与实际时间相差整时区，已自动校正（当前时区 ${esc(meta.timezone || '本地时区')}）。">时区已校正 ${esc(s.time_offset)}</div>` : ''}</td>
+      <td class="num">${num(s.lines)}</td><td class="num">${num(s.parsed)}</td><td class="num">${s.failed ? `<span class="lv-medium">${num(s.failed)}</span>` : '<span class="muted">0</span>'}</td>
+      <td class="nowrap muted">${esc(fmtShort(s.last_event))}</td><td class="src-fail" title="${esc(s.sample_failed || '')}">${s.sample_failed ? esc(s.sample_failed) : '<span class="muted">—</span>'}</td></tr>`).join('') || empty(10, srcCache.length ? '当前筛选条件下无匹配数据源' : '未配置数据源')}</tbody>`;
+}
+$('#srcFilterSeg')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-f]');
+  if (!b) return;
+  srcFilterMode = b.dataset.f;
+  $$('button', $('#srcFilterSeg')).forEach((x) => x.classList.toggle('active', x === b));
+  renderSrcRows();
+});
+$('#srcSearch')?.addEventListener('input', renderSrcRows);
+
 async function loadSources() {
   const r = await api('/api/sources');
   const rt = r.runtime || {};
   const srcs = r.sources || [];
-  let sumParsed = 0, sumFailed = 0, upCnt = 0, silentCnt = 0;
+  srcCache = srcs;
+  let sumParsed = 0, sumFailed = 0, upCnt = 0, activeFlowCnt = 0, silentCnt = 0, errCnt = 0;
   for (const s of srcs) {
     sumParsed += s.parsed || 0;
     sumFailed += s.failed || 0;
-    if (!s.silent && (s.status === 'watching' || s.status === 'listening' || s.status === 'consuming' || s.status === 'done')) upCnt++;
+    if (!s.silent && !s.last_error && SRC_OK_SET.has(s.status)) upCnt++;
+    if ((s.lines || 0) > 0 || (s.parsed || 0) > 0) activeFlowCnt++;
     if (s.silent) silentCnt++;
+    if (s.last_error || s.status === 'error') errCnt++;
   }
   const parseRate = sumParsed + sumFailed > 0 ? ((sumParsed * 100) / (sumParsed + sumFailed)).toFixed(1) + '%' : '100%';
+  const issueCnt = srcs.filter((s) => s.silent || s.last_error || s.status === 'error' || (s.failed || 0) > 0).length;
+  const fBtns = $$('#srcFilterSeg button');
+  if (fBtns.length === 3) {
+    fBtns[0].textContent = `全部 (${srcs.length})`;
+    fBtns[1].textContent = `有流量 (${activeFlowCnt})`;
+    fBtns[2].textContent = issueCnt ? `异常 (${issueCnt})` : '异常';
+  }
   const skEl = $('#srcKpis');
   if (skEl) {
+    const healthTag = errCnt ? `<span class="kpi-tag risk">异常 ${errCnt}</span>` : silentCnt ? `<span class="kpi-tag warn">断流 ${silentCnt}</span>` : `<span class="kpi-tag good">运行正常</span>`;
     skEl.innerHTML = `
-      <div class="kpi" style="--kc:var(--accent)"><div class="kpi-head"><span class="label">日志数据源</span><span class="kpi-tag ${silentCnt ? 'warn' : 'good'}">${silentCnt ? `断流 ${silentCnt}` : '运行正常'}</span></div><div class="value" style="color:var(--hl)">${num(upCnt)}<small>/ ${num(srcs.length)}</small></div><div class="sub">运行 ${esc(rt.uptime || '-')} · 内存 ${rt.heap_mb ?? '-'} MB</div></div>
+      <div class="kpi" style="--kc:var(--accent)"><div class="kpi-head"><span class="label">日志数据源</span>${healthTag}</div><div class="value" style="color:var(--hl)">${num(upCnt)}<small>/ ${num(srcs.length)}</small></div><div class="sub">有流量 ${num(activeFlowCnt)} · 运行 ${esc(rt.uptime || '-')} · ${rt.heap_mb ?? '-'} MB</div></div>
       <div class="kpi" style="--kc:#3a8bff"><div class="kpi-head"><span class="label">累计解析事件</span><span class="kpi-tag good">成功率 ${parseRate}</span></div><div class="value">${numBig(r.processed)}</div><div class="sub">成功 ${numShort(sumParsed)} · 失败 ${numShort(sumFailed)}</div></div>
-      <div class="kpi" style="--kc:#52c41a" id="srcKpiQueue"><div class="kpi-head"><span class="label">队列与云日志通道</span><span class="kpi-tag">Kafka / Redis</span></div><div class="value">—</div><div class="sub">加载队列状态中…</div></div>
-      <div class="kpi" style="--kc:#b37feb" id="srcKpiWh"><div class="kpi-head"><span class="label">Webhook 批量推送</span><span class="kpi-tag">HTTP GZIP</span></div><div class="value">—</div><div class="sub">支持 SLS / CLS / LTS / AI 网关</div></div>`;
+      <div class="kpi" style="--kc:#52c41a" id="srcKpiQueue"></div>
+      <div class="kpi" style="--kc:#b37feb" id="srcKpiWh"></div>`;
+    window.renderSourceQueueKpis();
   }
   $('#procCount').textContent = `${num(srcs.length)} 个数据源 · 已处理 ${num(r.processed)} 条`;
-  $('#srcTable').innerHTML = `<thead><tr><th>名称</th><th>路径/地址</th><th>配置类型</th><th>自动识别格式</th><th>状态</th><th class="num">行数</th><th class="num">解析成功</th><th class="num">失败</th><th>最近事件时间</th><th>最近失败样例</th></tr></thead><tbody>${
-    (r.sources || []).map((s) => `<tr><td>${esc(s.name)}</td><td class="mono">${esc(s.path)}</td><td>${esc(s.type)}</td><td><span class="chip">${esc(s.detected || '-')}</span></td>
-      <td>${s.silent ? `<b class="lv-critical" title="超过 ${esc(s.silence)} 没有新日志，已推送断流告警">● 断流</b> <span class="muted">最后活动 ${esc(fmtShort(s.last_active))}</span><br>` : ''}${esc(SRC_STATUS[s.status] || s.status)}${s.last_error ? `<div class="lv-high" style="font-size:12px">${esc(s.last_error)}</div>` : ''}${s.time_offset
-        ? `<div class="lv-medium" style="font-size:12px" title="日志时间与实际时间相差整时区，已自动校正。通常是日志产生方（服务器 / 设备）按 UTC 等其他时区记录，而 timezone 配置为 ${esc(meta.timezone || '本地时区')}。可将日志产生方的时区改为一致，或忽略（已自动校正）。">时区已自动校正 ${esc(s.time_offset)}</div>` : ''}</td>
-      <td class="num">${num(s.lines)}</td><td class="num">${num(s.parsed)}</td><td class="num">${s.failed ? `<span class="lv-medium">${num(s.failed)}</span>` : 0}</td>
-      <td class="nowrap muted">${esc(fmtShort(s.last_event))}</td><td class="evidence">${esc(s.sample_failed || '')}</td></tr>`).join('') || empty(10, '未配置数据源')}</tbody>`;
-  renderDataQuality(r.sources || []);
+  renderSrcRows();
+  renderDataQuality(srcs);
   const sl = r.syslog || {};
   $('#caps').innerHTML = `<div class="kv">
     <div class="k">IP 溯源数据源</div><div>${(meta.geo_providers || []).map((p) => `<span class="chip">${esc(SRC[p] || p)}</span>`).join('') || '<span class="lv-high">未配置</span>'}</div>
-    <div class="k">WHOIS / RDAP</div><div>${meta.rdap ? '已启用（IP 详情中按需查询）' : '未启用'}</div>
-    <div class="k">特征规则</div><div>${meta.rules} 条，本次运行命中 ${num(meta.rules_hit || 0)} 条${meta.rules > (meta.rules_hit || 0) ? ` <span class="muted">（${num(meta.rules - (meta.rules_hit || 0))} 条尚未触发，可通过 /api/rules/stats 核对是否为误配或长期无对应攻击）</span>` : ''} + 行为检测（CC / 目录扫描 / 暴力破解 / 端口扫描 / 主机探测 / 洪水）</div>
-    <div class="k">时区</div><div>${esc(meta.timezone || '服务器本地时区')}${meta.time_correction ? ' · <span class="muted">实时日志与实际时间相差整时区时自动校正（time_correction: auto）</span>' : ' · <span class="muted">未开启时区自动校正</span>'}</div>
-    <div class="k">Syslog 接收</div><div>${sl.enabled ? `UDP ${esc(sl.udp || '-')} · TCP ${esc(sl.tcp || '-')}${sl.tls ? ` · TLS ${esc(sl.tls)}` : ''}${sl.allowlist ? ' · <span class="nt-on">发送端白名单</span>' : ''}${sl.rate_limit ? ` · 单发送端限速 ${num(sl.rate_limit)} 条/秒` : ''}` : '未启用'}</div>
-    <div class="k">断流告警</div><div>${esc(r.silence ? r.silence : '-')} <span class="muted">（实时数据源超过该时间没有新日志时推送告警，恢复后再推送一次）</span></div>
-    <div class="k">内网网段</div><div>${(meta.intranet || []).length ? (meta.intranet || []).map((n) => `<span class="chip">${esc(n)}</span>`).join('') + ' <span class="muted">（按内网呈现，不查询定位库；RFC1918 内置生效）</span>' : '<span class="muted">仅内置 RFC1918 / 回环 / 链路本地 / CGNAT</span>'}</div>
+    <div class="k">WHOIS / RDAP</div><div>${meta.rdap ? '已启用（IP 详情按需查询）' : '未启用'}</div>
+    <div class="k">特征规则</div><div>${meta.rules} 条（本次命中 ${num(meta.rules_hit || 0)} 条）+ 行为检测（CC / 扫描 / 爆破 / 洪水）</div>
+    <div class="k">时区</div><div>${esc(meta.timezone || '服务器本地时区')}${meta.time_correction ? ' · <span class="muted">自动校正整时区偏移</span>' : ''}</div>
+    <div class="k">Syslog 接收</div><div>${sl.enabled ? `UDP ${esc(sl.udp || '-')} · TCP ${esc(sl.tcp || '-')}${sl.tls ? ` · TLS ${esc(sl.tls)}` : ''}${sl.allowlist ? ' · <span class="nt-on">发送端白名单</span>' : ''}${sl.rate_limit ? ` · 限速 ${num(sl.rate_limit)} 条/秒` : ''}` : '未启用'}</div>
+    <div class="k">断流告警</div><div>${esc(r.silence ? r.silence : '未配置')}</div>
+    <div class="k">内网网段</div><div>${(meta.intranet || []).length ? (meta.intranet || []).map((n) => `<span class="chip">${esc(n)}</span>`).join('') : '<span class="muted">内置 RFC1918 / 回环 / 链路本地 / CGNAT</span>'}</div>
     <div class="k">对外发布服务</div><div>${meta.exposure
-      ? `已启用 · ${num(meta.exposure_rules || 0)} 条映射${meta.exposure_muted ? ` · 已过滤 ${num(meta.exposure_muted)} 次未发布端口探测` : ''}${meta.exposure_candidates ? ` · <span class="lv-medium">发现 ${num(meta.exposure_candidates)} 个疑似对外映射</span>（候选 YAML 见 /api/exposure）` : ''} <span class="muted">（目标端口未映射的探测只打标签，不产生告警）</span>`
-      : '未启用 <span class="muted">（带安全域 / DNAT / 回包计数的防火墙日志已由下方“会话证据研判”自动处理；只有不含这些字段的日志才需要配置 exposure.enabled 并登记映射）</span>'}</div>
+      ? `已启用 · ${num(meta.exposure_rules || 0)} 条映射${meta.exposure_muted ? ` · 已过滤 ${num(meta.exposure_muted)} 次未发布探测` : ''}${meta.exposure_candidates ? ` · <span class="lv-medium">候选 ${num(meta.exposure_candidates)} 个</span>` : ''}`
+      : '未启用 <span class="muted">（防火墙日志由会话证据研判自动处理）</span>'}</div>
     <div class="k">反向代理识别</div><div>${(meta.proxies || []).length
       ? (meta.proxies || []).map((p) => p.trusted
-        ? `<div><span class="nt-on">已自动信任</span> <span class="mono">${esc(p.ip)}</span> <span class="muted">（内网反向代理 / 负载均衡：${num(p.requests)} 次请求携带 X-Forwarded-For，约 ${num(p.clients)} 个不同客户端，按其还原真实攻击源）</span></div>`
-        : `<div><span class="lv-medium">待确认</span> <span class="mono">${esc(p.ip)}</span> <span class="muted">（公网地址携带 X-Forwarded-For 且客户端分散，疑似未配置的 CDN / 代理节点：确认后加入 real_ip.trusted_proxies，否则攻击会记在该节点上）</span></div>`).join('')
-      : '<span class="muted">未发现未配置的反向代理（内网地址持续携带 X-Forwarded-For 且客户端分散时自动识别并信任）</span>'}</div>
+        ? `<div><span class="nt-on">已信任</span> <span class="mono">${esc(p.ip)}</span> <span class="muted">${num(p.requests)} 次 · 约 ${num(p.clients)} 客户端</span></div>`
+        : `<div><span class="lv-medium">待确认</span> <span class="mono">${esc(p.ip)}</span> <span class="muted">疑似公网 CDN / 代理节点</span></div>`).join('')
+      : '<span class="muted">自动识别内网反向代理</span>'}</div>
     <div class="k">会话证据研判</div><div>${meta.exposure_reach
-      ? `已开启${meta.exposure_unreached ? ` · 已过滤 ${num(meta.exposure_unreached)} 次未到达服务的端口探测` : ''}${meta.exposure_learned ? ` · <span class="nt-on">自动识别 ${num(meta.exposure_learned)} 个对外服务</span>（清单见 /api/exposure 的 learned，无需手工登记）` : ''} <span class="muted">（防火墙放行但目的安全域仍为外网、打到防火墙自身（local）的探测，或会话结束时目标无应答的探测只打标签；防火墙管理服务对公网放行记为攻击面风险；经 DNAT 转发到内网的保持告警）</span>`
-        + (meta.exposure_policies || []).map((p) => `<div class="exp-pol"><span class="lv-medium">可疑放行策略</span> 「${esc(p.policy || '未记录策略名')}」 ${esc(p.src_zone || '?')} → ${esc(p.dst_zone || '?')} 放行 ${num(p.permits)} 次 · ${num(p.sources)} 个外部来源 · 端口 ${esc((p.top_ports || []).join('、'))} · 例 <span class="mono">${esc(p.example)}</span>
-          <div class="muted">${String(p.dst_zone).toLowerCase() === 'local'
-            ? '外部流量打到防火墙自身未提供服务的端口也被放行：local 安全域策略过宽，建议只放行必要的管理 / VPN 端口并限制来源'
-            : '外部流量命中该策略被放行，但没有转发到任何内部服务：通常是出站策略的源安全域 / 源地址配置过宽，建议限定为内网安全域'}</div></div>`).join('')
-      : '未开启 <span class="muted">（exposure.reach_check: false）</span>'}</div>
-    <div class="k">告警归档</div><div>${meta.archive ? 'PostgreSQL（历史告警可在“告警事件 → 历史告警”中查询与导出）' : '未启用 <span class="muted">（配置 archive.dsn 后可长期留存与检索历史告警）</span>'}</div>
-    <div class="k">支持的日志格式</div><div>Web / 代理 / WAF：nginx、Apache、IIS W3C、HAProxy（HTTP/TCP）、Envoy / Istio、APISIX、Kong、Nginx Proxy Manager、Cloudflare Logpush、雷池/云 WAF JSON、ModSecurity、naxsi、OpenResty Lua WAF、netsa-shield 虚拟补丁日志；防火墙 / IDS / IPS：CEF / LEEF 标准安全设备日志、Suricata / Snort、Zeek（TSV/JSON）、iptables / UFW / firewalld / nftables、pfSense / OPNsense、Windows 防火墙、Cisco ASA / FTD、Palo Alto、FortiGate / 华为 USG / H3C / 深信服 / 山石；主机 / 服务器 / 云原生 / 数据库与邮件：Linux SSH / sudo / su / cron / systemd-journald、Windows 安全事件与 AD Kerberos（4768/4769）、Sysmon / auditd / Wazuh、Kubernetes API 审计、Falco 容器运行时 IDS、AWS CloudTrail / 阿里云 ActionTrail / 腾讯云 CloudAudit / 华为云 CTS、JumpServer 堡垒机、Postfix / Dovecot / Exchange、MySQL / PostgreSQL / MSSQL / Redis / MongoDB、BIND / dnsmasq / CoreDNS / Windows DNS；AI 推理审计：阿里云百炼 / 腾讯云混元 / 华为云 ModelArts·盘古 / AWS Bedrock / Azure OpenAI / One-API / LiteLLM / vLLM / Ollama 及 Web 推理体；接入通道：文件跟踪、Syslog、NetFlow/IPFIX/sFlow、Kafka（含阿里云 SLS / 腾讯云 CLS / 华为云 LTS 协议）、Redis（List / Stream / PubSub）与 HTTP Webhook（<code>POST /api/ingest/webhook</code>，支持 GZIP）</div>
-    <div class="k">日志时区</div><div>${esc(meta.timezone || '系统时区')}</div>
-    <div class="k">版本</div><div>netsa ${esc(meta.version)} · ${esc(rt.go || '')} · 启动于 ${esc(fmtTime(meta.started))}</div></div>`;
+      ? `已开启${meta.exposure_unreached ? ` · 已过滤 ${num(meta.exposure_unreached)} 次无效探测` : ''}${meta.exposure_learned ? ` · <span class="nt-on">自动识别 ${num(meta.exposure_learned)} 个对外服务</span>` : ''}`
+        + (meta.exposure_policies || []).map((p) => `<div class="exp-pol"><span class="lv-medium">可疑放行策略</span> 「${esc(p.policy || '未命名')}」 ${esc(p.src_zone || '?')} → ${esc(p.dst_zone || '?')} 放行 ${num(p.permits)} 次 · 端口 ${esc((p.top_ports || []).join('、'))}</div>`).join('')
+      : '未开启'}</div>
+    <div class="k">告警归档</div><div>${meta.archive ? '<span class="nt-on">PostgreSQL 已启用</span>' : '<span class="muted">未启用（配置 archive.dsn 长期留存）</span>'}</div>
+    <div class="k">协议与格式覆盖</div><div><div class="chips"><span class="chip">Web / 代理 / WAF (14)</span><span class="chip">防火墙 / IDS / IPS (14)</span><span class="chip">主机 / 云原生 / DB (18)</span><span class="chip">AI 推理审计 (10)</span><span class="chip">Kafka / Redis / Webhook</span></div><details class="dq-fmt" style="margin-top:4px"><summary>查看 65+ 支持的完整日志格式清单</summary><div class="muted" style="margin-top:6px;line-height:1.7">Web/WAF：nginx、Apache、IIS W3C、HAProxy、Envoy/Istio、APISIX、Kong、NPM、Cloudflare、雷池/云 WAF、ModSecurity、naxsi、OpenResty、netsa-shield；边界/IDS：CEF/LEEF、Suricata/Snort、Zeek、iptables/UFW/firewalld/nftables、pfSense/OPNsense、Windows 防火墙、Cisco ASA/FTD、Palo Alto、FortiGate/华为 USG/H3C/深信服/山石；服务器/云/DB：Linux SSH/sudo/su/cron/journald、Windows AD Kerberos、Sysmon/auditd/Wazuh、K8s API、Falco、CloudTrail/ActionTrail/CloudAudit/CTS、JumpServer、Postfix/Dovecot/Exchange、MySQL/PG/MSSQL/Redis/MongoDB、DNS；AI 审计：阿里云百炼、腾讯云混元、华为云 ModelArts/盘古、Bedrock、Azure OpenAI、One-API、LiteLLM、vLLM、Ollama。</div></details></div>
+    <div class="k">版本</div><div>NETSA ${esc(meta.version)} · ${esc(rt.go || '')} · 启动于 ${esc(fmtTime(meta.started))}</div></div>`;
   if (meta.archive) await loadArchiveStatus();
   await loadSenders();
 }

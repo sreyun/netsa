@@ -47,12 +47,12 @@ async function loadAIUse() {
   const bytesTip = cv.bytes ? '' : ' title="需要 TLS 握手日志与会话日志"';
   const st = rep.session_totals || {};
   $('#auKpis').innerHTML = `
-    <div class="kpi"><span class="label">使用 AI 的终端</span><span class="value">${num(t.subjects)}</span><span class="sub">${esc(rep.from)} ~ ${esc(rep.to)} · 服务 ${num(t.services)}</span></div>
-    <div class="kpi"><span class="label">AI 推理调用</span><span class="value" style="color:var(--hl)">${num(st.calls || 0)}</span><span class="sub">模型 ${num(st.models || 0)} 个 · 均耗 ${st.avg_latency_ms ? num(st.avg_latency_ms) + 'ms' : '—'}</span></div>
-    <div class="kpi"><span class="label">推理 Token 消耗</span><span class="value">${numShort(st.total_tokens || 0)}</span><span class="sub">输入 ${numShort(st.prompt_tokens || 0)} · 输出 ${numShort(st.completion_tokens || 0)}</span></div>
-    <div class="kpi"><span class="label">高风险推理会话</span><span class="value ${st.risk_calls ? 'lv-critical' : ''}">${num(st.risk_calls || 0)}</span><span class="sub">注入 / 凭证外泄 / 越权 · 拦截 ${num(st.blocked_calls || 0)}</span></div>
-    <div class="kpi"><span class="label">使用境外服务终端</span><span class="value ${t.overseas_subj ? 'lv-medium' : ''}">${num(t.overseas_subj)}</span><span class="sub"${bytesTip}>境外上传 ${cv.bytes ? auBytes(t.overseas_up) : '—'}</span></div>
-    <div class="kpi"><span class="label">使用禁止类终端</span><span class="value ${t.deny_subjects ? 'lv-critical' : ''}">${num(t.deny_subjects)}</span><span class="sub">被拦截尝试 ${num(t.denied)}</span></div>`;
+    <div class="kpi" style="--kc:#3a8bff"><div class="kpi-head"><span class="label">使用 AI 的终端</span><span class="kpi-tag">服务 ${num(t.services)}</span></div><div class="value">${num(t.subjects)}</div><div class="sub">${esc(rep.from)} ~ ${esc(rep.to)}</div></div>
+    <div class="kpi" style="--kc:var(--accent)"><div class="kpi-head"><span class="label">AI 推理调用</span><span class="kpi-tag">${num(st.models || 0)} 模型</span></div><div class="value" style="color:var(--hl)">${num(st.calls || 0)}</div><div class="sub">平均耗时 ${st.avg_latency_ms ? num(st.avg_latency_ms) + 'ms' : '—'}</div></div>
+    <div class="kpi" style="--kc:#b37feb"><div class="kpi-head"><span class="label">推理 Token 消耗</span><span class="kpi-tag">LLM 审计</span></div><div class="value">${numShort(st.total_tokens || 0)}</div><div class="sub">输入 ${numShort(st.prompt_tokens || 0)} · 输出 ${numShort(st.completion_tokens || 0)}</div></div>
+    <div class="kpi" style="--kc:${st.risk_calls ? 'var(--critical)' : '#52c41a'}"><div class="kpi-head"><span class="label">高风险推理会话</span><span class="kpi-tag ${st.risk_calls ? 'risk' : 'good'}">${st.risk_calls ? `拦截 ${num(st.blocked_calls || 0)}` : '安全'}</span></div><div class="value ${st.risk_calls ? 'lv-critical' : ''}">${num(st.risk_calls || 0)}</div><div class="sub">提示词注入 · 凭证外泄 · 越权</div></div>
+    <div class="kpi" style="--kc:${t.overseas_subj ? '#faad14' : '#52c41a'}"><div class="kpi-head"><span class="label">境外 AI 服务终端</span><span class="kpi-tag ${t.overseas_subj ? 'warn' : 'good'}">${t.overseas_subj ? '跨境关注' : '无'}</span></div><div class="value ${t.overseas_subj ? 'lv-medium' : ''}">${num(t.overseas_subj)}</div><div class="sub"${bytesTip}>境外上传 ${cv.bytes ? auBytes(t.overseas_up) : '—'}</div></div>
+    <div class="kpi" style="--kc:${t.deny_subjects ? 'var(--critical)' : '#52c41a'}"><div class="kpi-head"><span class="label">违规禁用终端</span><span class="kpi-tag ${t.deny_subjects ? 'risk' : 'good'}">${t.deny_subjects ? `拦截 ${num(t.denied)}` : '合规'}</span></div><div class="value ${t.deny_subjects ? 'lv-critical' : ''}">${num(t.deny_subjects)}</div><div class="sub">禁止类服务访问拦截次数 ${num(t.denied)}</div></div>`;
   renderAUCharts(rep, cv.bytes);
   renderAUTables();
   loadAISessions().catch(console.error);
