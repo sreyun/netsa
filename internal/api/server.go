@@ -187,6 +187,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/sources/ui", s.sourcesUI)
 	mux.HandleFunc("GET /upgrade", s.upgradePage)
+	mux.HandleFunc("GET /upgrade.js", s.upgradeJS)
 	mux.HandleFunc("GET /api/admin/license", s.licenseGet)
 	mux.HandleFunc("PUT /api/admin/license", s.licenseInstall)
 	mux.HandleFunc("POST /api/admin/license/activate", s.licenseActivate)

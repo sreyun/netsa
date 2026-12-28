@@ -24,7 +24,7 @@ import (
 const (
 	ProductCode   = "netsa"
 	DefaultHubURL = "https://store.sreyun.com"
-	DefaultPubKey = "neuCnGDwyz27+rC5THk0LS3/sTPoGfCXX4HI62GHiMo="
+	DefaultPubKey = "Bk1hRbMVY4ePh8y0MUV41OvcTD+bIR6JzKCc5w9x0nk="
 )
 
 // EnforceInTest is set to true only in license unit tests so existing API tests stay untouched.
@@ -146,7 +146,7 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 		Edition:     "community",
 		State:       "unlicensed",
 		Limits:      CommunityLimits,
-		BuyURL:      buyBase + "/products/" + ProductCode + "#plans",
+		BuyURL:      buyBase + "/portal/products/" + ProductCode,
 		UpgradePath: "/upgrade",
 	}
 	clean := strings.Join(strings.Fields(token), "")
@@ -208,30 +208,31 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	}
 	st.Serial = c.Serial
 	st.Customer = c.Customer
-	st.Perpetual = c.Perpetual
 
-	if !c.Perpetual {
-		if exp, ok := parseTimeRaw(c.ExpiresAt, c.Expires); ok {
-			st.ExpiresAt = exp.Format(time.RFC3339)
-			grace := c.GraceDays
-			if grace <= 0 {
-				grace = 7
-			}
-			graceUntil := exp.Add(time.Duration(grace) * 24 * time.Hour)
-			if now.After(graceUntil) {
-				st.Edition = "community"
-				st.State = "expired"
-				st.Reason = fmt.Sprintf("License 已于 %s 到期，已平滑回退至开源社区版", exp.Format("2006-01-02"))
-				st.Limits = CommunityLimits
-				return st
-			}
-			if now.After(exp) {
-				st.Edition = edition
-				st.State = "grace"
-				st.Reason = fmt.Sprintf("License 已到期，当前处于 %d 天宽限期", grace)
-				st.Limits = limits
-				return st
-			}
+	exp, hasExp := parseTimeRaw(c.ExpiresAt, c.Expires)
+	perpetual := c.Perpetual || !hasExp
+	st.Perpetual = perpetual
+
+	if !perpetual && hasExp {
+		st.ExpiresAt = exp.Format(time.RFC3339)
+		grace := c.GraceDays
+		if grace <= 0 {
+			grace = 7
+		}
+		graceUntil := exp.Add(time.Duration(grace) * 24 * time.Hour)
+		if now.After(graceUntil) {
+			st.Edition = "community"
+			st.State = "expired"
+			st.Reason = fmt.Sprintf("License 已于 %s 到期，已平滑回退至开源社区版", exp.Format("2006-01-02"))
+			st.Limits = CommunityLimits
+			return st
+		}
+		if now.After(exp) {
+			st.Edition = edition
+			st.State = "grace"
+			st.Reason = fmt.Sprintf("License 已到期，当前处于 %d 天宽限期", grace)
+			st.Limits = limits
+			return st
 		}
 	}
 	st.Edition = edition
@@ -249,7 +250,7 @@ func Current(stateDir string, demoMode bool) Status {
 			Reason:      "演示/测试模式已开放全部 Pro 能力",
 			Limits:      ProLimits,
 			MachineCode: mc,
-			BuyURL:      DefaultHubURL + "/products/" + ProductCode + "#plans",
+			BuyURL:      DefaultHubURL + "/portal/products/" + ProductCode,
 			UpgradePath: "/upgrade",
 		}
 	}
@@ -290,55 +291,80 @@ func Remove(stateDir string) error {
 	return err
 }
 
-func ActivateOnline(ctx context.Context, baseURL, email, password, totp, code, machineCode string) (string, error) {
+func postHubJSON(ctx context.Context, baseURL, path, bearer string, in, out any) error {
 	hc := &http.Client{Timeout: 15 * time.Second}
-	call := func(path, bearer string, in, out any) error {
-		b, _ := json.Marshal(in)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(b))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", ProductCode+"-licclient/1")
-		if bearer != "" {
-			req.Header.Set("Authorization", "Bearer "+bearer)
-		}
-		res, err := hc.Do(req)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		if res.StatusCode/100 != 2 {
-			var e struct {
-				Error struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			_ = json.Unmarshal(raw, &e)
-			if e.Error.Message != "" {
-				return errors.New(e.Error.Message)
-			}
-			return fmt.Errorf("LicenseHub 请求失败（HTTP %d）", res.StatusCode)
-		}
-		return json.Unmarshal(raw, out)
+	b, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(b))
+	if err != nil {
+		return err
 	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", ProductCode+"-licclient/2")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode/100 != 2 {
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		if e.Error.Message != "" {
+			return errors.New(e.Error.Message)
+		}
+		return fmt.Errorf("思锐云授权服务请求失败（HTTP %d）", res.StatusCode)
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func ActivateByCode(ctx context.Context, baseURL, code, machineCode string) (string, error) {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "netsa"
+	}
+	var actOut struct {
+		File string `json:"file"`
+	}
+	if err := postHubJSON(ctx, baseURL, "/api/v1/client/activate-code", "", map[string]string{
+		"product":         ProductCode,
+		"activation_code": code,
+		"machine_code":    machineCode,
+		"machine_name":    host,
+	}, &actOut); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(actOut.File) == "" {
+		return "", errors.New("思锐云商店未返回有效的 License 文件")
+	}
+	return actOut.File, nil
+}
+
+func ActivateOnline(ctx context.Context, baseURL, email, password, totp, code, machineCode string) (string, error) {
 	var loginOut struct {
 		Token string `json:"token"`
 	}
-	if err := call("/api/v1/client/login", "", map[string]string{"email": email, "password": password, "totp_code": totp, "label": "netsa"}, &loginOut); err != nil {
+	if err := postHubJSON(ctx, baseURL, "/api/v1/client/login", "", map[string]string{
+		"email": email, "password": password, "totp_code": totp, "label": "netsa",
+	}, &loginOut); err != nil {
 		return "", err
 	}
 	var actOut struct {
 		File string `json:"file"`
 	}
-	if err := call("/api/v1/client/activate", loginOut.Token, map[string]string{
+	if err := postHubJSON(ctx, baseURL, "/api/v1/client/activate", loginOut.Token, map[string]string{
 		"product": ProductCode, "activation_code": code, "machine_code": machineCode, "machine_name": "netsa",
 	}, &actOut); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(actOut.File) == "" {
-		return "", errors.New("商店未返回有效的 License 文件")
+		return "", errors.New("思锐云商店未返回有效的 License 文件")
 	}
 	return actOut.File, nil
 }

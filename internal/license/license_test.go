@@ -1,9 +1,13 @@
 package license
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,8 +44,19 @@ func TestNetsaLicenseHub(t *testing.T) {
 		GraceDays: 7,
 	})
 	st2 := Verify([]ed25519.PublicKey{pub}, "NETSA-LIC1."+tok, now)
-	if st2.State != "valid" || st2.Edition != "pro" || st2.Limits.MaxSources != 0 || !st2.Limits.AllowAI || !st2.Limits.AllowAutoBlock || !st2.Limits.AllowSSO {
+	if st2.State != "valid" || st2.Edition != "pro" || st2.Limits.MaxSources != 0 || !st2.Limits.AllowAI || !st2.Limits.AllowAutoBlock || !st2.Limits.AllowSSO || st2.Perpetual {
 		t.Fatalf("unexpected pro status: %+v", st2)
+	}
+
+	perp := sign(t, priv, Claims{
+		ID:        "NETSA-2026-PERP",
+		Product:   "netsa",
+		Edition:   "pro",
+		ExpiresAt: json.RawMessage(`0`),
+	})
+	stPerp := Verify([]ed25519.PublicKey{pub}, "NETSA-LIC1."+perp, now)
+	if stPerp.State != "valid" || !stPerp.Perpetual {
+		t.Fatalf("expected perpetual valid: %+v", stPerp)
 	}
 
 	expired := sign(t, priv, Claims{
@@ -53,5 +68,17 @@ func TestNetsaLicenseHub(t *testing.T) {
 	st3 := Verify([]ed25519.PublicKey{pub}, expired, now)
 	if st3.State != "expired" || st3.Edition != "community" || st3.Limits.MaxSources != 3 {
 		t.Fatalf("expected expired downgrade: %+v", st3)
+	}
+
+	var gotPath string
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"file": "NETSA-LIC1." + perp})
+	}))
+	defer hub.Close()
+	gotFile, err := ActivateByCode(context.Background(), hub.URL, "AAAAA-BBBBB-CCCCC-DDDDD", "MC-TEST12345678")
+	if err != nil || gotPath != "/api/v1/client/activate-code" || !strings.HasPrefix(gotFile, "NETSA-LIC1.") {
+		t.Fatalf("ActivateByCode failed: path=%q file=%q err=%v", gotPath, gotFile, err)
 	}
 }
