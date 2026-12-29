@@ -4,6 +4,24 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.28.0
+
+硬核检测引擎全面升级（Phase 2 全面落地）：
+
+- **全品类多字段布尔 Sigma AST 规则引擎（`internal/detect/sigma_ast.go` + `internal/rulemgr/sigma_full.go`）**：
+  - 突破传统单字段正则规则边界，新增支持全日志品类（Web、防火墙、DNS、认证、Linux/Windows 进程 EDR、K8s 审计、AI 会话）的多字段 `AND/OR/NOT` 布尔 AST 规则引擎（支持 `eq / contains / contains|all / startswith / endswith / re / cidr / gt / gte / lt / lte` 与 `and not filter*` 排除条件）。
+  - 内置 5 条高置信主机/容器安全规则（`curl|sh` 管道执行、Windows 编码 PowerShell、Web 服务派生交互式 Shell 含健康检查排除、LSASS 凭据转储、Kubernetes 特权容器逃逸）。
+  - 新增 `POST /api/rules/sigma-full` 与 `DELETE /api/rules/multi/{id}`，升级系统管理「导入 Sigma」入口支持全品类多条件 Sigma YAML 规则预览、影子运行与热加载持久化。
+- **EQL-Lite 跨事件时序因果关联引擎（`internal/detect/sequence.go`）**：
+  - 新增滑动时间窗有状态多阶段关联引擎，开箱内置 5 条高置信失陷组合链：`爆破登录成功 -> 15 分钟内高危进程/横向移动`、`Web 漏洞利用 -> WebShell 植入`、`AI 提示词注入 -> 敏感凭证/PII 外泄`、`主机提权 -> 清除审计日志/停用安全防护`、`API BOLA 越权遍历 -> 大体积响应外传`。
+- **零外部依赖轻量级 UEBA 实体行为基线引擎（`internal/detect/ueba.go` + `GET /api/ueba`）**：
+  - 自动为认证账号与 AI 主体/API Key 构建有界行为基线（24 小时活跃位图、常驻 IP 画像、EWMA 均值与方差），满 12 条基线样本自动启控，实时检测短时异地/多 IP 切换登录、深夜陌生 IP 首次登录、AI Token 消耗 Z-Score ≥ 3.5 显著突增异常。
+  - 在「自学习」工作区新增 **UEBA 实体行为基线与深度检测引擎** 实时监控面板。
+- **OWASP API Security Top 10 深度检测模块（`internal/detect/apidetect.go`）**：
+  - 覆盖 API1（有状态 BOLA/IDOR 越权对象 ID 批量遍历）、API2（JWT `alg:none` 签名绕过、`kid` 路径/SQL 注入、`jku/x5u` 外部公钥源 SSRF）、API3/API8（Mass Assignment 权限字段/原型链污染与 JSON NoSQL 操作符注入）、API4（GraphQL 生产内省探测与 ≥7 层深度嵌套 DoS）、API9（公网裸奔 Swagger/OpenAPI 接口暴露）。
+- **AI 防火墙 L2 混合语义分类器（`internal/aigw/semantic.go`）**：
+  - 在 L1 精准正则与多轮会话追踪之上叠加亚毫秒级零依赖本地多簇语义评分器（含不可见/零宽字符密度加权），并支持配置可选本地/内网安全小模型 Sidecar URL（`semantic_guard_url`，全量经过 SSRF 校验），在 3 秒超时内对灰色地带越狱提示词执行二次语义复核。
+
 ## 1.27.0
 
 企业级 AI 防护与自主安全运营演进（Phase 1 全面落地）：

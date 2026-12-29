@@ -1714,9 +1714,10 @@ $('#gdTable').addEventListener('click', async (e) => {
 async function loadRuleOps() {
   const r = await api('/api/rules/managed');
   const rules = r.rules || [];
+  const multi = r.multi_rules || [];
   const shadow = r.shadow || {};
-  const nShadow = rules.filter((x) => x.shadow).length;
-  $('#ruleCount').textContent = `托管规则 ${num(rules.length)} 条${nShadow ? `，其中 ${num(nShadow)} 条影子运行` : ''}`;
+  const nShadow = rules.filter((x) => x.shadow).length + multi.filter((x) => x.shadow).length;
+  $('#ruleCount').textContent = `托管规则 ${num(rules.length)} 条${multi.length ? ` + 全品类多字段 ${num(multi.length)} 条` : ''}${nShadow ? `，其中 ${num(nShadow)} 条影子运行` : ''}`;
   // 影子运行：只统计命中、不产生告警；提示里列出最近几次命中，确认效果后再转为正式
   const state = (x) => {
     if (!x.shadow) return '<span class="muted">生效</span>';
@@ -1728,6 +1729,14 @@ async function loadRuleOps() {
     <td class="mono">${esc(x.id)}</td><td>${esc(x.name)}</td><td>${esc(x.category)}</td><td>${badge(x.severity)}</td><td>${esc(x.target)}</td><td class="mono evidence">${esc(x.pattern)}</td><td>${esc(x.source)}</td><td>${state(x)}</td>
     <td class="nowrap">${String(x.source).startsWith('pack:') ? '' : `<button class="btn sm" data-rule-shadow="${esc(x.id)}">${x.shadow ? '转为正式' : '改为影子运行'}</button> <button class="btn sm" data-rule-edit="${esc(x.id)}">修改</button> <button class="btn sm" data-rule-del="${esc(x.id)}">删除</button>`}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">还没有自定义规则</td></tr>'}</tbody>`;
   ruleOps.rules = rules;
+  const mt = $('#multiRuleTable');
+  if (mt) {
+    mt.hidden = !multi.length;
+    mt.innerHTML = `<thead><tr><th>多字段 Sigma AST ID</th><th>名称</th><th>分类</th><th>等级</th><th>适用日志</th><th>条件块</th><th>状态</th><th></th></tr></thead><tbody>${multi.map((m) => `<tr>
+      <td class="mono">${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.category)}</td><td>${badge(m.severity)}</td>
+      <td class="mono">${esc((m.kinds || []).join(', ') || '全部')}</td><td>${num((m.selections || []).length)} 块</td><td>${state(m)}</td>
+      <td class="nowrap"><button class="btn sm" data-multi-del="${esc(m.id)}">删除</button></td></tr>`).join('')}</tbody>`;
+  }
   const packs = r.packs || [];
   $('#packTable').hidden = !packs.length;
   $('#packTable').innerHTML = `<thead><tr><th>规则包</th><th>序号</th><th>规则数</th><th>签名密钥</th><th>安装时间</th><th></th></tr></thead><tbody>${packs.map((p) => `<tr><td>${esc(p.name)}</td><td>${num(p.serial)}</td><td>${num(p.rules)}</td><td class="mono">${esc(p.key_id)}</td><td>${esc(fmtShort(p.updated))}</td><td><button class="btn sm" data-pack-del="${esc(p.name)}">卸载</button></td></tr>`).join('')}</tbody>`;
@@ -1801,6 +1810,14 @@ $('#ruleTable').addEventListener('click', async (e) => {
     loadRuleOps().catch(console.error);
   } catch (err) { ui.toast(err.message, 'err'); }
 });
+$('#multiRuleTable')?.addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-multi-del]');
+  if (!del || !(await ui.confirm(`删除多字段 Sigma AST 规则 ${del.dataset.multiDel}？`, { danger: true, ok: '删除' }))) return;
+  try {
+    await api(`/api/rules/multi/${encodeURIComponent(del.dataset.multiDel)}`, 'DELETE');
+    loadRuleOps().catch(console.error);
+  } catch (err) { ui.toast(err.message, 'err'); }
+});
 $('#packTable').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-pack-del]');
   if (!del || !(await ui.confirm(`卸载规则包 ${del.dataset.packDel}？其中的规则将不再生效。`, { danger: true, ok: '卸载' }))) return;
@@ -1832,15 +1849,17 @@ $('#ruleSigma').addEventListener('click', async () => {
   const text = await pickFile('.yml,.yaml');
   if (text === null) return;
   try {
-    const pre = await api('/api/rules/sigma', 'POST', { yaml: text, apply: false });
+    const pre = await api('/api/rules/sigma-full', 'POST', { yaml: text, apply: false });
+    const webCnt = (pre.rules || []).length;
+    const astCnt = (pre.multi_rules || []).length;
     const skipped = (pre.skipped || []).slice(0, 10).map((s) => `· ${s.title}：${s.reason}`).join('\n');
-    if (!(pre.rules || []).length) { ui.alert(`没有可以转换的规则。\n${skipped}`, { title: '导入 Sigma 规则' }); return; }
-    const f = await ui.form({ title: '导入 Sigma 规则', ok: '导入', message: `可以转换 ${pre.rules.length} 条，跳过 ${(pre.skipped || []).length} 条。${skipped ? '\n\n' + skipped : ''}`,
-      fields: [{ name: 'shadow', type: 'checkbox', value: true, label: '先影子运行：只统计命中、不产生告警，确认效果后再逐条转为正式' }] });
+    if (webCnt + astCnt === 0) { ui.alert(`没有可以转换的规则。\n${skipped}`, { title: '导入全品类 Sigma 规则' }); return; }
+    const f = await ui.form({ title: '导入全品类 Sigma 规则（Web / 主机 / K8s / DNS / AI）', ok: '导入', message: `可转换 Web 规则 ${webCnt} 条 + 多字段 AST 规则 ${astCnt} 条，跳过 ${(pre.skipped || []).length} 条。${skipped ? '\n\n' + skipped : ''}`,
+      fields: [{ name: 'shadow', type: 'checkbox', value: true, label: '先影子运行：只统计命中、不产生告警，确认效果后再转正' }] });
     if (!f) return;
     const shadow = f.shadow;
-    const res = await api('/api/rules/sigma', 'POST', { yaml: text, apply: true, shadow });
-    ui.toast(`已导入 ${res.applied} 条规则${shadow ? '（影子运行）' : ''}`);
+    const res = await api('/api/rules/sigma-full', 'POST', { yaml: text, apply: true, shadow });
+    ui.toast(`已导入 ${res.applied} 条 Sigma 规则${shadow ? '（影子运行）' : ''}`);
     loadRuleOps().catch(console.error);
   } catch (err) { ui.toast(err.message, 'err'); }
 });

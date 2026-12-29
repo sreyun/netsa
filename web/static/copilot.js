@@ -86,6 +86,8 @@ $('#aigwCfgBtn')?.addEventListener('click', async () => {
   $('#aigwRedactPII').checked = s.redact_pii !== false;
   $('#aigwBlockMCP').checked = s.block_mcp_dangerous !== false;
   $('#aigwInspectOut').checked = s.inspect_output !== false;
+  $('#aigwSemEnabled').checked = s.semantic_enabled !== false;
+  $('#aigwSemURL').value = s.semantic_guard_url || '';
   setMsg('#aigwMsg', '');
   openModal('aigwModal');
 });
@@ -111,6 +113,8 @@ $('#aigwForm')?.addEventListener('submit', (e) => {
         redact_pii: $('#aigwRedactPII').checked,
         block_mcp_dangerous: $('#aigwBlockMCP').checked,
         inspect_output: $('#aigwInspectOut').checked,
+        semantic_enabled: $('#aigwSemEnabled').checked,
+        semantic_guard_url: $('#aigwSemURL').value.trim(),
       });
       closeModal('aigwModal');
       ui.toast('内联 AI 防火墙策略已热更新生效', 'ok');
@@ -356,3 +360,44 @@ $('#warForm')?.addEventListener('submit', (e) => {
 
 // 启动初始化时拉取重保战情状态
 setTimeout(() => { loadWarMode().catch(() => {}); }, 250);
+
+// ---------------- 6. Phase 2: UEBA 实体基线与全品类 Sigma AST / 时序 / API 引擎观测 ----------------
+async function loadUEBA() {
+  const panel = $('#uebaPanel');
+  if (!panel || !canOperate()) return;
+  let r;
+  try { r = await api('/api/ueba'); } catch (_) { return; }
+  const u = r.ueba || {};
+  const mManaged = r.multi_rules_managed || [];
+  const chains = r.sequence_chains || [];
+  const apiChecks = r.owasp_api_checks || [];
+  const metrics = $('#uebaMetrics');
+  if (metrics) {
+    metrics.innerHTML = [
+      ['跟踪实体数', num(u.tracked_entities || 0), 'var(--hl)'],
+      ['成熟基线实体', num(u.mature_entities || 0), 'var(--accent)'],
+      ['累计行为偏离', num(u.total_anomalies || 0), (u.total_anomalies || 0) > 0 ? 'var(--high)' : 'var(--muted)'],
+      ['全品类 Sigma AST', `${num(r.multi_rules_builtin || 0)} 内置 + ${num(mManaged.length)} 托管`, 'var(--purple)'],
+      ['EQL-Lite 时序链', `${num(chains.length)} 条因果模型`, 'var(--accent)'],
+      ['OWASP API 深度检测', `${num(apiChecks.length)} 项已启用`, 'var(--low)'],
+    ].map(([l, v, c]) => `<div class="aigw-m"><span>${esc(l)}</span><b style="color:${c}">${esc(v)}</b></div>`).join('');
+  }
+  const caps = $('#uebaCaps');
+  if (caps) {
+    caps.innerHTML = chains.map((c) => `<span class="chip" title="滑动时间窗 ${esc(c.window)}">时序链：${esc(c.name)}</span>`).join('')
+      + apiChecks.map((a) => `<span class="chip ok">${esc(a)}</span>`).join('');
+  }
+  const rows = u.top_risky || [];
+  $('#uebaTable').innerHTML = `<thead><tr><th>实体标识</th><th>类型</th><th class="num">基线样本</th><th class="num">常驻 IP</th><th class="num">EWMA 均值</th><th class="num">异常次数</th><th>最近偏离说明</th><th>最近活跃</th></tr></thead><tbody>${
+    rows.map((x) => `<tr><td class="mono"><b>${esc(x.key)}</b></td><td>${esc(x.kind === 'ai_user' ? 'AI 主体/Key' : '认证账号')}</td>
+      <td class="num">${num(x.samples)}</td><td class="num">${num(x.known_ips)}</td><td class="num">${num(x.ewma || 0)}</td>
+      <td class="num"><b style="color:${x.anomalies > 0 ? 'var(--high)' : 'var(--muted)'}">${num(x.anomalies)}</b></td>
+      <td class="muted">${esc(x.last_anomaly || '基线正常')}</td><td class="nowrap muted">${esc(fmtShort(x.last_seen))}</td></tr>`).join('')
+    || empty(8, 'UEBA 正在静默学习账号登录与 AI Token 基线（单实体满 12 条样本自动启用偏离检测）')
+  }</tbody>`;
+}
+
+if (typeof loaders === 'object' && loaders.learn) {
+  const _origLearn = loaders.learn;
+  loaders.learn = () => Promise.allSettled([Promise.resolve(_origLearn()), loadUEBA()]);
+}

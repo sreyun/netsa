@@ -94,7 +94,7 @@ func requiredRole(r *http.Request) string {
 	if strings.HasPrefix(p, "/api/incidents/") && strings.HasSuffix(p, "/evidence") {
 		return auth.RoleAnalyst
 	}
-	if strings.HasPrefix(p, "/api/rawlog/search") || strings.HasPrefix(p, "/api/rawlog/export") || p == "/api/incidents/assignees" || strings.HasPrefix(p, "/api/learn") || p == "/api/ips/suricata" || p == "/api/ips/shield-bundle" {
+	if strings.HasPrefix(p, "/api/rawlog/search") || strings.HasPrefix(p, "/api/rawlog/export") || p == "/api/incidents/assignees" || strings.HasPrefix(p, "/api/learn") || p == "/api/ueba" || p == "/api/ips/suricata" || p == "/api/ips/shield-bundle" {
 		return auth.RoleAnalyst
 	}
 	// AI 使用统计是员工的上网行为：查看与导出需要运营分析员权限；疑似域名的忽略由分析员处理；

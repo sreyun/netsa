@@ -52,6 +52,8 @@ type Settings struct {
 	BlockMCPDangerous bool                       `json:"block_mcp_dangerous"`
 	MCPBlockedTools   []string                   `json:"mcp_blocked_tools"`
 	InspectOutput     bool                       `json:"inspect_output"`
+	SemanticEnabled   bool                       `json:"semantic_enabled"`
+	SemanticGuardURL  string                     `json:"semantic_guard_url,omitempty"`
 	MaxRPM            int                        `json:"max_rpm"`
 	MaxTokensPerHour  int64                      `json:"max_tokens_per_hour"`
 	MaxSessionTurns   int                        `json:"max_session_turns"`
@@ -152,6 +154,8 @@ func SettingsFromConfig(c config.AIGatewayConfig) Settings {
 		BlockMCPDangerous: boolOr(c.BlockMCPDangerous, true),
 		MCPBlockedTools:   append([]string(nil), c.MCPBlockedTools...),
 		InspectOutput:     boolOr(c.InspectOutput, true),
+		SemanticEnabled:   boolOr(c.SemanticEnabled, true),
+		SemanticGuardURL:  strings.TrimRight(strings.TrimSpace(c.SemanticGuardURL), "/"),
 		MaxRPM:            c.MaxRPM,
 		MaxTokensPerHour:  c.MaxTokensPerHour,
 		MaxSessionTurns:   c.MaxSessionTurns,
@@ -192,6 +196,12 @@ func Validate(s *Settings, fromUI bool) error {
 	if s.DefaultUpstream != "" {
 		if err := checkUpstreamURL(s.DefaultUpstream); err != nil {
 			return fmt.Errorf("默认上游地址无效：%w", err)
+		}
+	}
+	s.SemanticGuardURL = strings.TrimRight(strings.TrimSpace(s.SemanticGuardURL), "/")
+	if s.SemanticGuardURL != "" {
+		if err := checkUpstreamURL(s.SemanticGuardURL); err != nil {
+			return fmt.Errorf("L2 语义安全小模型 Sidecar 地址无效：%w", err)
 		}
 	}
 	if len(s.Upstreams) > 64 {
@@ -705,6 +715,22 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}, clipStr(RedactText(promptText, true, true).Modified, 220), apiKeyMask, sessionID, requestID)
 				writeBlockedJSON(w, http.StatusForbidden, "NETSA AI 防火墙已拦截多轮渐进越狱攻击", riskFlags)
 				return
+			}
+		}
+		if cfg.SemanticEnabled {
+			if sem := EvaluateSemantic(r.Context(), promptText, cfg.SemanticGuardURL); sem.Unsafe {
+				detail := fmt.Sprintf("L2 语义护栏检出高风险越狱意图（分值 %.2f：%s）", sem.Score, strings.Join(sem.Signals, "、"))
+				addRisk("prompt_injection", "high", detail)
+				if enforce && cfg.BlockPromptInject {
+					g.reqBlock.Add(1)
+					g.record(DecisionEvent{
+						Time: start, ClientIP: clientIP, User: user, Provider: provider, Model: modelName, Endpoint: r.URL.Path,
+						Action: "block", Status: http.StatusForbidden, LatencyMS: time.Since(start).Milliseconds(),
+						RiskLevel: riskLevel, RiskFlags: riskFlags, Reason: strings.Join(reasons, "；"),
+					}, clipStr(RedactText(promptText, true, true).Modified, 220), apiKeyMask, sessionID, requestID)
+					writeBlockedJSON(w, http.StatusForbidden, "NETSA AI 防火墙（L2 语义护栏）已拦截高风险越狱请求", riskFlags)
+					return
+				}
 			}
 		}
 	}

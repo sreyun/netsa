@@ -45,9 +45,18 @@ type PackState struct {
 	By      string    `json:"by,omitempty"`
 }
 
+// MultiItem 是一条托管的全品类多字段 Sigma AST 规则。
+type MultiItem struct {
+	detect.MultiRule
+	Source  string    `json:"source"`
+	Updated time.Time `json:"updated"`
+	By      string    `json:"by,omitempty"`
+}
+
 type state struct {
-	Rules []Item      `json:"rules"`
-	Packs []PackState `json:"packs,omitempty"`
+	Rules      []Item      `json:"rules"`
+	MultiRules []MultiItem `json:"multi_rules,omitempty"`
+	Packs      []PackState `json:"packs,omitempty"`
 }
 
 // Options 是规则管理的参数。
@@ -90,7 +99,7 @@ func New(opt Options) (*Manager, error) {
 			return nil, err
 		}
 	}
-	eng, err := m.build(m.st.Rules)
+	eng, err := m.build(m.st.Rules, m.st.MultiRules)
 	if err != nil {
 		return nil, err
 	}
@@ -106,17 +115,28 @@ func KeyID(pub []byte) string {
 	return base64.RawURLEncoding.EncodeToString(pub[:6])
 }
 
-func (m *Manager) build(items []Item) (*detect.Engine, error) {
+func (m *Manager) build(items []Item, multiItems []MultiItem) (*detect.Engine, error) {
 	rules := make([]detect.Rule, len(items))
 	for i, it := range items {
 		rules[i] = it.Rule
 	}
-	eng, err := detect.NewEngineWith(m.opt.RulesFile, rules, m.opt.MinBytes)
+	multi := make([]detect.MultiRule, len(multiItems))
+	for i, it := range multiItems {
+		multi[i] = it.MultiRule
+	}
+	eng, err := detect.NewEngineWithAll(m.opt.RulesFile, rules, multi, m.opt.MinBytes)
 	if err != nil {
 		return nil, err
 	}
 	eng.SetShadow(m.shadow)
 	return eng, nil
+}
+
+// ListMulti 返回托管的全品类多字段 Sigma AST 规则副本。
+func (m *Manager) ListMulti() []MultiItem {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]MultiItem(nil), m.st.MultiRules...)
 }
 
 // Shadow 返回影子运行规则的命中统计。
@@ -137,14 +157,18 @@ func (m *Manager) List() ([]Item, []PackState) {
 }
 
 func (m *Manager) commitLocked(items []Item, packs []PackState) error {
-	if len(items) > maxRules {
+	return m.commitAllLocked(items, m.st.MultiRules, packs)
+}
+
+func (m *Manager) commitAllLocked(items []Item, multi []MultiItem, packs []PackState) error {
+	if len(items)+len(multi) > maxRules {
 		return fmt.Errorf("托管规则最多 %d 条", maxRules)
 	}
-	eng, err := m.build(items)
+	eng, err := m.build(items, multi)
 	if err != nil {
 		return err
 	}
-	next := state{Rules: items, Packs: packs}
+	next := state{Rules: items, MultiRules: multi, Packs: packs}
 	if m.opt.Path != "" {
 		data, err := json.MarshalIndent(next, "", " ")
 		if err != nil {
@@ -170,13 +194,18 @@ func (m *Manager) commitLocked(items []Item, packs []PackState) error {
 	return nil
 }
 
-// syncShadow 让影子运行统计跟上新生效的规则：只保留新引擎中仍是影子运行的规则（含 rules_file 中的），
+// syncShadow 让影子运行统计跟上新生效的规则：只保留新引擎中仍是影子运行的规则（含 rules_file 与多字段 Sigma AST 规则），
 // 匹配条件变了的规则清零（页面修改、Sigma 重新导入、规则包升级都一样），此前的命中不再代表它的效果。
 func (m *Manager) syncShadow(prev []Item, eng *detect.Engine) {
 	var keep []string
 	for _, r := range eng.Rules() {
 		if r.Shadow {
 			keep = append(keep, r.ID)
+		}
+	}
+	for _, mr := range eng.MultiRules() {
+		if mr.Shadow {
+			keep = append(keep, mr.ID)
 		}
 	}
 	m.shadow.Keep(keep)
@@ -448,4 +477,51 @@ func (m *Manager) ImportRules(rules []detect.Rule, source, user string) (int, er
 		return 0, err
 	}
 	return len(rules), nil
+}
+
+// ImportMultiRules 批量导入全品类多字段 Sigma AST 规则并热切换引擎。
+func (m *Manager) ImportMultiRules(rules []detect.MultiRule, source, user string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	multi := append([]MultiItem(nil), m.st.MultiRules...)
+	index := map[string]int{}
+	for i, it := range multi {
+		index[it.ID] = i
+	}
+	now := time.Now()
+	for _, mr := range rules {
+		if err := mr.Compile(); err != nil {
+			return 0, fmt.Errorf("多字段规则 %q: %w", mr.ID, err)
+		}
+		it := MultiItem{MultiRule: mr, Source: source, Updated: now, By: user}
+		if i, ok := index[mr.ID]; ok {
+			multi[i] = it
+			continue
+		}
+		index[mr.ID] = len(multi)
+		multi = append(multi, it)
+	}
+	if err := m.commitAllLocked(m.st.Rules, multi, m.st.Packs); err != nil {
+		return 0, err
+	}
+	return len(rules), nil
+}
+
+// DeleteMulti 删除一条托管的全品类多字段 Sigma AST 规则。
+func (m *Manager) DeleteMulti(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := make([]MultiItem, 0, len(m.st.MultiRules))
+	found := false
+	for _, it := range m.st.MultiRules {
+		if it.ID == id {
+			found = true
+			continue
+		}
+		next = append(next, it)
+	}
+	if !found {
+		return errors.New("多字段规则不存在")
+	}
+	return m.commitAllLocked(m.st.Rules, next, m.st.Packs)
 }

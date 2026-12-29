@@ -482,6 +482,10 @@
   <!-- 自学习 -->
   <section id="tab-learn" class="tab">
     <div class="kpis ln-kpis" id="lnKpis"></div>
+    <div class="panel" id="uebaPanel"><h3>UEBA 实体行为基线与深度检测引擎 <small id="uebaSummary">统计基线 · EQL-Lite 时序因果 · 全品类 Sigma AST · OWASP API Top 10</small></h3>
+      <div class="aigw-metrics" id="uebaMetrics"></div>
+      <div class="cell-chips" id="uebaCaps" style="margin:8px 0 10px"></div>
+      <div class="table-wrap"><table class="table" id="uebaTable"></table></div></div>
     <div class="panel"><h3>规则质量分析 <small id="rqSummary"></small></h3>
       <div class="toolbar"><label class="inline"><input type="checkbox" id="rqOnly" checked> 仅看有降噪建议</label></div>
       <div class="table-wrap"><table class="table" id="rqTable"></table></div></div>
@@ -602,6 +606,7 @@
       <button type="button" class="btn" id="rulePack">安装规则包</button>
       <button type="button" class="btn primary" id="ruleAdd">＋ 添加规则</button></h3>
       <div class="table-wrap"><table class="table" id="ruleTable"></table></div>
+      <div class="table-wrap" style="margin-top:10px"><table class="table" id="multiRuleTable"></table></div>
       <div class="table-wrap"><table class="table" id="packTable"></table></div></div>
     <div class="panel"><h3>外部对接与备份 <small>SIEM / 剧本 / 备份</small>
       <a class="btn" id="backupDl" href="/api/admin/backup" style="margin-left:auto" title="下载状态备份（含密码哈希与密钥，请妥善保管）">下载备份</a></h3>
@@ -1083,6 +1088,8 @@ access_log /var/log/nginx/access.log netsa;</pre>
       <label class="inline"><input type="checkbox" id="aigwRedactPII" checked> 对身份证、手机号、邮箱、内网 IP 执行动态脱敏占位与响应还原</label>
       <label class="inline"><input type="checkbox" id="aigwBlockMCP" checked> 启用 MCP 运行时护栏（阻断高危工具、敏感路径、云元数据 SSRF、工具投毒与间接注入）</label>
       <label class="inline"><input type="checkbox" id="aigwInspectOut" checked> 启用响应侧与 SSE 流式审计（检测系统提示词泄露与恶意载荷输出）</label>
+      <label class="inline"><input type="checkbox" id="aigwSemEnabled" checked> 启用 L2 混合语义护栏（本地零依赖意图分类器 + 隐形字符混淆检测）</label>
+      <label class="field"><span class="flabel">安全小模型 Sidecar</span><input id="aigwSemURL" spellcheck="false" placeholder="可选，如 http://127.0.0.1:8088/classify（Qwen3Guard / Llama-Guard 灰色地带复核）"></label>
       <div class="form-msg" id="aigwMsg" role="status"></div>
     </div>
     <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="aigwModal">取消</button><button type="submit" class="btn primary" id="aigwSave">保存并生效</button></div>

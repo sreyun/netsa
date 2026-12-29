@@ -464,6 +464,8 @@ type AIGatewayConfig struct {
 	BlockMCPDangerous *bool               `yaml:"block_mcp_dangerous" json:"block_mcp_dangerous,omitempty"`
 	MCPBlockedTools   []string            `yaml:"mcp_blocked_tools" json:"mcp_blocked_tools"`
 	InspectOutput     *bool               `yaml:"inspect_output" json:"inspect_output,omitempty"`
+	SemanticEnabled   *bool               `yaml:"semantic_enabled" json:"semantic_enabled,omitempty"`
+	SemanticGuardURL  string              `yaml:"semantic_guard_url" json:"semantic_guard_url,omitempty"`
 	MaxRPM            int                 `yaml:"max_rpm" json:"max_rpm"`
 	MaxTokensPerHour  int64               `yaml:"max_tokens_per_hour" json:"max_tokens_per_hour"`
 	MaxSessionTurns   int                 `yaml:"max_session_turns" json:"max_session_turns"`

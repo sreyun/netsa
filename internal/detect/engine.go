@@ -39,27 +39,33 @@ func segOf(target string) int {
 
 // Engine 是无状态的特征检测引擎，可被多个 goroutine 并发调用。
 type Engine struct {
-	rules     []*Rule
-	minBytes  int64
-	ac        *acMatcher // 全部预过滤字面量的多模式匹配自动机
-	words     int        // 每个文本段位图的字数
-	bitsPool  sync.Pool
-	uaRules   []int    // 针对 UA 的规则在 rules 中的下标（结果按 UA 缓存，见 uacache.go）
-	uaSlot    []int    // rules 下标 → uaRules 中的位置，非 UA 规则为 -1
-	uac       *uaCache // UA 规则的匹配结果缓存
-	decRules  []int    // 对编码载荷的解码结果生效的规则（decode.go）
-	decLits   bitset   // 这些规则用到的全部预过滤字面量：解码结果中一个都没有时不必逐条匹配
-	decAlways bool
-	shadow    *ShadowStats // 影子运行规则的命中统计（shadow.go），为空时影子规则只是不生效
+	rules      []*Rule
+	minBytes   int64
+	ac         *acMatcher // 全部预过滤字面量的多模式匹配自动机
+	words      int        // 每个文本段位图的字数
+	bitsPool   sync.Pool
+	uaRules    []int    // 针对 UA 的规则在 rules 中的下标（结果按 UA 缓存，见 uacache.go）
+	uaSlot     []int    // rules 下标 → uaRules 中的位置，非 UA 规则为 -1
+	uac        *uaCache // UA 规则的匹配结果缓存
+	decRules   []int    // 对编码载荷的解码结果生效的规则（decode.go）
+	decLits    bitset   // 这些规则用到的全部预过滤字面量：解码结果中一个都没有时不必逐条匹配
+	decAlways  bool
+	shadow     *ShadowStats // 影子运行规则的命中统计（shadow.go），为空时影子规则只是不生效
+	multiRules []MultiRule  // 全品类多字段 Sigma AST 布尔规则（内置 + 托管）
 }
 
 func NewEngine(rulesFile string, successMinBytes int64) (*Engine, error) {
-	return NewEngineWith(rulesFile, nil, successMinBytes)
+	return NewEngineWithAll(rulesFile, nil, nil, successMinBytes)
 }
 
 // NewEngineWith 在内置规则和规则文件之外，加上页面维护的规则。这些规则不能覆盖已有规则：
 // 覆盖内置规则请用规则文件，它是可以审查的配置。
 func NewEngineWith(rulesFile string, extra []Rule, successMinBytes int64) (*Engine, error) {
+	return NewEngineWithAll(rulesFile, extra, nil, successMinBytes)
+}
+
+// NewEngineWithAll 在内置规则、规则文件与单字段扩展规则之外，加载全品类多字段 Sigma AST 规则。
+func NewEngineWithAll(rulesFile string, extra []Rule, extraMulti []MultiRule, successMinBytes int64) (*Engine, error) {
 	rules, err := LoadRules(rulesFile)
 	if err != nil {
 		return nil, err
@@ -130,6 +136,23 @@ func NewEngineWith(rulesFile string, extra []Rule, successMinBytes int64) (*Engi
 		}
 	}
 	e.uac = newUACache()
+	multi := BuiltinMultiRules()
+	mSeen := make(map[string]bool, len(multi)+len(extraMulti))
+	for _, mr := range multi {
+		mSeen[mr.ID] = true
+	}
+	for i := range extraMulti {
+		mr := extraMulti[i]
+		if mSeen[mr.ID] {
+			return nil, fmt.Errorf("多字段规则 ID %s 已存在", mr.ID)
+		}
+		if err := mr.Compile(); err != nil {
+			return nil, err
+		}
+		mSeen[mr.ID] = true
+		multi = append(multi, mr)
+	}
+	e.multiRules = multi
 	return e, nil
 }
 
@@ -156,6 +179,14 @@ func TestRule(r Rule, sample string) (bool, string, error) {
 // Rules 返回已加载的规则列表。
 func (e *Engine) Rules() []*Rule { return e.rules }
 
+// MultiRules 返回已加载的全品类多字段 Sigma AST 规则副本。
+func (e *Engine) MultiRules() []MultiRule {
+	if e == nil {
+		return nil
+	}
+	return append([]MultiRule(nil), e.multiRules...)
+}
+
 // Inspect 对单个事件执行特征检测。
 //
 // 所有分支的命中都会经过 risk.Finalize 统一裁决等级：特征规则、设备告警、防火墙端口探测
@@ -181,9 +212,39 @@ func (e *Engine) Inspect(ev *model.Event) []model.Hit {
 		if ev.Body != "" && ev.Threat == "" {
 			hits = e.inspectBody(ev, hits)
 		}
+		if ev.Threat == "" {
+			if apiHits := inspectAPI(ev); len(apiHits) > 0 {
+				hits = append(hits, apiHits...)
+			}
+		}
 		if ev.AI != nil {
 			hits = append(hits, inspectAI(ev)...)
 		}
+	}
+	// 全品类多字段布尔 Sigma AST 规则评估（覆盖 Linux/Windows 进程、K8s、云审计、DNS、防火墙与复杂 Web 条件）
+	for i := range e.multiRules {
+		mr := &e.multiRules[i]
+		ok, evText := mr.Match(ev)
+		if !ok {
+			continue
+		}
+		if mr.Shadow {
+			e.shadow.note(mr.ID, ev.SrcIP+" "+ev.Target()+" | "+evText)
+			continue
+		}
+		res := e.Result(ev)
+		if res == model.ResultSuccess && !risk.ResponseProvable(mr.Category) {
+			res = model.ResultPassed
+		}
+		hits = append(hits, model.Hit{
+			RuleID:   mr.ID,
+			Name:     mr.Name,
+			Category: mr.Category,
+			Severity: mr.Severity,
+			Phase:    mr.Phase,
+			Evidence: Printable(evText, 300),
+			Result:   res,
+		})
 	}
 	for i := range hits {
 		before := hits[i].Severity

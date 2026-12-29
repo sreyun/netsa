@@ -43,7 +43,7 @@ var routePolicy = map[string]string{
 
 	// 运营分析员：处置事件、误报抑制、原始日志（可能有 Cookie、令牌、个人信息）、平台账号的学习记录
 	"POST /api/alerts/review": auth.RoleAnalyst, "POST /api/alert/action": auth.RoleAnalyst, "POST /api/surface/findings/review": auth.RoleAnalyst, "POST /api/compromised/dispose": auth.RoleAnalyst, "GET /api/incidents/assignees": auth.RoleAnalyst, "GET /api/incidents/{id}/evidence": auth.RoleAnalyst, "POST /api/incidents/bulk": auth.RoleAnalyst, "POST /api/incidents/ai-batch": auth.RoleAnalyst,
-	"POST /api/incidents/{id}": auth.RoleAnalyst, "POST /api/incidents/{id}/ai": auth.RoleAnalyst, "POST /api/incidents/{id}/investigate": auth.RoleAnalyst, "POST /api/ai/hunt": auth.RoleAnalyst, "GET /api/aigw": auth.RoleAnalyst, "GET /api/learn": auth.RoleAnalyst,
+	"POST /api/incidents/{id}": auth.RoleAnalyst, "POST /api/incidents/{id}/ai": auth.RoleAnalyst, "POST /api/incidents/{id}/investigate": auth.RoleAnalyst, "POST /api/ai/hunt": auth.RoleAnalyst, "GET /api/aigw": auth.RoleAnalyst, "GET /api/learn": auth.RoleAnalyst, "GET /api/ueba": auth.RoleAnalyst,
 	"POST /api/learn/suggestions/{id}/{action}": auth.RoleAnalyst, "GET /api/rawlog/search": auth.RoleAnalyst, "GET /api/rawlog/export": auth.RoleAnalyst,
 	"POST /api/suppressions": auth.RoleAnalyst, "DELETE /api/suppressions/{id}": auth.RoleAnalyst,
 	"POST /api/authscans": auth.RoleAnalyst, "POST /api/authscans/{id}/end": auth.RoleAnalyst, "DELETE /api/authscans/{id}": auth.RoleAnalyst, "POST /api/deception": auth.RoleAnalyst, "DELETE /api/deception/{id}": auth.RoleAnalyst, "PUT /api/vulns/{id}": auth.RoleAnalyst,
@@ -64,7 +64,7 @@ var routePolicy = map[string]string{
 	"POST /api/whitelist": auth.RoleAdmin, "DELETE /api/whitelist/{id}": auth.RoleAdmin, // 白名单关闭对来源的检测
 	"POST /api/aiuse/services": auth.RoleAdmin, "PUT /api/aiuse/services/{id}": auth.RoleAdmin, "DELETE /api/aiuse/services/{id}": auth.RoleAdmin, // AI 服务目录决定统计口径
 	"POST /api/rawlog/verify": auth.RoleAdmin, "POST /api/reports/email": auth.RoleAdmin, "POST /api/rules/managed": auth.RoleAdmin, "DELETE /api/rules/managed/{id}": auth.RoleAdmin,
-	"POST /api/rules/packs": auth.RoleAdmin, "DELETE /api/rules/packs/{name}": auth.RoleAdmin, "POST /api/rules/sigma": auth.RoleAdmin, "POST /api/rules/test": auth.RoleAdmin, "POST /api/rules/replay": auth.RoleAdmin,
+	"POST /api/rules/packs": auth.RoleAdmin, "DELETE /api/rules/packs/{name}": auth.RoleAdmin, "POST /api/rules/sigma": auth.RoleAdmin, "POST /api/rules/sigma-full": auth.RoleAdmin, "DELETE /api/rules/multi/{id}": auth.RoleAdmin, "POST /api/rules/test": auth.RoleAdmin, "POST /api/rules/replay": auth.RoleAdmin,
 	"POST /api/syslog/senders": auth.RoleAdmin, "PUT /api/syslog/senders/{id}": auth.RoleAdmin, "DELETE /api/syslog/senders/{id}": auth.RoleAdmin, "PUT /api/syslog/policy": auth.RoleAdmin,
 	"GET /debug/pprof/": auth.RoleAdmin, "GET /debug/pprof/cmdline": auth.RoleAdmin, "GET /debug/pprof/profile": auth.RoleAdmin, "GET /debug/pprof/symbol": auth.RoleAdmin,
 	"POST /debug/pprof/symbol": auth.RoleAdmin, "GET /debug/pprof/trace": auth.RoleAdmin,

@@ -38,11 +38,15 @@ func (s *Server) engine() *detect.Engine {
 
 func (s *Server) rulesManaged(w http.ResponseWriter, r *http.Request) {
 	if s.Rules == nil {
-		writeJSON(w, map[string]any{"rules": []any{}, "packs": []any{}})
+		writeJSON(w, map[string]any{"rules": []any{}, "multi_rules": []any{}, "packs": []any{}})
 		return
 	}
 	rules, packs := s.Rules.List()
-	writeJSON(w, map[string]any{"rules": rules, "packs": packs, "shadow": s.Rules.Shadow()})
+	multi := s.Rules.ListMulti()
+	if multi == nil {
+		multi = []rulemgr.MultiItem{}
+	}
+	writeJSON(w, map[string]any{"rules": rules, "multi_rules": multi, "packs": packs, "shadow": s.Rules.Shadow()})
 }
 
 func (s *Server) rulesUpsert(w http.ResponseWriter, r *http.Request) {

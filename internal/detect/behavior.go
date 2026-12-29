@@ -156,8 +156,11 @@ type Behavior struct {
 	pendingLate []Late // 需要以其他事件记录的命中（TakeLate 取出）
 	logons      map[string]logonMark
 	authSince   time.Time
-	latest      time.Time // 已处理事件的最新时间（排除未来时间的异常日志），作为窗口过期的基准
-	lastPrune   time.Time // 上次清理的系统时间
+	latest      time.Time       // 已处理事件的最新时间（排除未来时间的异常日志），作为窗口过期的基准
+	lastPrune   time.Time       // 上次清理的系统时间
+	seq         *SequenceEngine // 跨事件时序因果关联引擎（EQL-Lite）
+	ueba        *UEBAEngine     // 零依赖实体行为基线与异常分析（UEBA）
+	bola        *BOLATracker    // OWASP API BOLA/IDOR 越权对象 ID 遍历检测器
 }
 
 // maxWindows 是同时跟踪的行为窗口上限：大量不同来源（如伪造源地址的扫描）时不再为新来源建窗口，防止内存耗尽。
@@ -172,7 +175,16 @@ func NewBehavior(th config.Thresholds) *Behavior {
 		slow: map[string]*slowWin{}, attacked: map[string]time.Time{}, impact: map[string]*hostImpact{},
 		sites: map[string]*siteWin{}, dsts: map[dstKey]*dstWin{}, homes: map[string]*homeSize{},
 		exfil: map[string]*exfilWin{}, downloads: map[string]*dlWin{}, scripts: map[string]*scriptStat{}, shellSites: map[string]*shellSite{},
-		attackedSrv: map[string]srvMark{}, ewSrcs: map[string]*ewSource{}, ewPend: map[string][]ewPending{}, bw: map[string]*bwWin{}, accts: map[string]*acctProfile{}, logons: map[string]logonMark{}}
+		attackedSrv: map[string]srvMark{}, ewSrcs: map[string]*ewSource{}, ewPend: map[string][]ewPending{}, bw: map[string]*bwWin{}, accts: map[string]*acctProfile{}, logons: map[string]logonMark{},
+		seq: NewSequenceEngine(), ueba: NewUEBAEngine(), bola: NewBOLATracker()}
+}
+
+// UEBASummary 返回 UEBA 引擎实时实体基线与高风险实体排行。
+func (b *Behavior) UEBASummary(topN int) UEBASummary {
+	if b == nil || b.ueba == nil {
+		return UEBASummary{}
+	}
+	return b.ueba.Summary(topN)
 }
 
 // Observe 处理一个事件并返回触发的行为告警。
@@ -180,8 +192,45 @@ func (b *Behavior) Observe(ev *model.Event) []model.Hit { return b.ObserveHits(e
 
 // ObserveHits 与 Observe 相同，ruleHits 是同一事件命中的攻击规则：用于把攻击之后的写操作与业务受损关联起来。
 func (b *Behavior) ObserveHits(ev *model.Event, ruleHits []model.Hit) []model.Hit {
-	// 主机进程事件与同一连接的辅助记录（ssl.log、files.log）不是新的连接：不参与连接统计与行为检测
-	if ev.Kind == model.KindProcess || ev.Aux {
+	if ev == nil || ev.Aux {
+		return nil
+	}
+	hits := b.observeCore(ev, ruleHits)
+	if ev.Response {
+		return hits
+	}
+	// 无锁耦合（各自独立锁）：BOLA 对象遍历、UEBA 统计基线偏离、EQL-Lite 跨事件因果序列关联
+	if ev.Kind == model.KindWeb && !ev.Outbound && b.bola != nil {
+		if h := b.bola.Observe(ev); h != nil {
+			hits = append(hits, *h)
+		}
+	}
+	if b.ueba != nil {
+		if uh := b.ueba.Observe(ev); len(uh) > 0 {
+			hits = append(hits, uh...)
+		}
+	}
+	if b.seq != nil {
+		var combined []model.Hit
+		if len(ruleHits) == 0 {
+			combined = hits
+		} else if len(hits) == 0 {
+			combined = ruleHits
+		} else {
+			combined = make([]model.Hit, 0, len(ruleHits)+len(hits))
+			combined = append(combined, ruleHits...)
+			combined = append(combined, hits...)
+		}
+		if sh := b.seq.Observe(ev, combined); len(sh) > 0 {
+			hits = append(hits, sh...)
+		}
+	}
+	return hits
+}
+
+func (b *Behavior) observeCore(ev *model.Event, ruleHits []model.Hit) []model.Hit {
+	// 主机进程事件、AI 审计事件与辅助记录不是网络连接：不参与连接统计与防火墙行为窗口
+	if ev.Kind == model.KindProcess || ev.Kind == model.KindAI || ev.Aux {
 		return nil
 	}
 	// 单向流量记录的应答方向：只计入入向带宽（反射放大的流量就是应答）
