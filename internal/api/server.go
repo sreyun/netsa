@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"netsa/internal/ai"
+	"netsa/internal/aigw"
 	"netsa/internal/aiuse"
 	"netsa/internal/alert"
 	"netsa/internal/archive"
@@ -104,11 +105,17 @@ type Server struct {
 	Playbooks *playbook.Engine   // 处置剧本，未配置时为 nil
 	Intel     *intel.DB          // 情报库
 	AIUse     *aiuse.Manager     // AI 使用统计，未开启时为 nil
+	AIGateway *aigw.Gateway      // 内联 AI 安全防火墙与 MCP 护栏（可热启停）
 	StateDir  string             // 状态目录，用于下载备份
 
 	opsMu     sync.RWMutex // 推送与报告设置（页面修改，见 opsettings.go）
 	opsCur    OpsSettings
 	opsLoaded bool
+
+	warMu     sync.RWMutex // 护网重保模式与 IM 快捷处置签名密钥（见 warroomapi.go）
+	warCur    WarModeSettings
+	warLoaded bool
+	actSecret []byte
 
 	started    time.Time
 	rdapSem    chan struct{}
@@ -133,6 +140,20 @@ func (s *Server) Handler() http.Handler {
 	s.started = time.Now()
 	if s.AI == nil { // 未接入时也提供一个停用的客户端，管理员可在界面中配置并启用
 		s.AI = ai.New(config.AIConfig{}, nil)
+	}
+	if s.AIGateway == nil {
+		var gwCfg config.AIGatewayConfig
+		if s.Cfg != nil {
+			gwCfg = s.Cfg.AIGateway
+		}
+		s.AIGateway = aigw.New(gwCfg, s.StateDir, func(ev *model.Event) {
+			if s.Ingest != nil && ev != nil {
+				select {
+				case s.Ingest.Out <- []*model.Event{ev}:
+				default:
+				}
+			}
+		})
 	}
 	s.rdapSem = make(chan struct{}, 4)
 	s.cache = newRespCache()
@@ -248,6 +269,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rules/managed", s.rulesUpsert)
 	mux.HandleFunc("DELETE /api/rules/managed/{id}", s.rulesDelete)
 	mux.HandleFunc("POST /api/rules/test", s.rulesTest)
+	mux.HandleFunc("POST /api/rules/replay", s.ruleReplay)
 	mux.HandleFunc("POST /api/rules/packs", s.rulesPackInstall)
 	mux.HandleFunc("DELETE /api/rules/packs/{name}", s.rulesPackDelete)
 	mux.HandleFunc("POST /api/rules/sigma", s.rulesSigma)
@@ -259,6 +281,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/block/settings", s.blockSettingsUpdate)
 	mux.HandleFunc("GET /api/settings/ops", s.opsGet)
 	mux.HandleFunc("PUT /api/settings/ops", s.opsUpdate)
+	mux.HandleFunc("GET /api/settings/war-mode", s.warModeGet)
+	mux.HandleFunc("PUT /api/settings/war-mode", s.warModeUpdate)
 	mux.HandleFunc("POST /api/block/release-auto", s.blockReleaseAuto)
 	mux.HandleFunc("GET /api/guard/sync", s.guardSync)
 	mux.HandleFunc("GET /api/guard/agents", s.guardAgents)
@@ -278,10 +302,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/incidents/ai-batch", s.requirePro("AI 批量威胁研判", s.incidentAIBatch))
 	mux.HandleFunc("POST /api/incidents/{id}", s.incidentUpdate)
 	mux.HandleFunc("POST /api/incidents/{id}/ai", s.requirePro("AI 智能威胁研判", s.incidentAI))
+	mux.HandleFunc("POST /api/incidents/{id}/investigate", s.requirePro("Agentic SOC 自主深度调查", s.incidentInvestigate))
 	mux.HandleFunc("GET /api/ai/settings", s.aiSettings)
 	mux.HandleFunc("PUT /api/ai/settings", s.aiSettingsUpdate)
 	mux.HandleFunc("POST /api/ai/test", s.aiTest)
 	mux.HandleFunc("POST /api/ai/models", s.aiModels)
+	mux.HandleFunc("POST /api/ai/hunt", s.aiHunt)
+	mux.HandleFunc("POST /api/ai/rule-draft", s.aiRuleDraft)
+	mux.HandleFunc("GET /api/aigw", s.aigwGet)
+	mux.HandleFunc("PUT /api/aigw", s.aigwUpdate)
 	mux.HandleFunc("GET /metrics", s.cache.wrap(5*time.Second, s.metrics))
 	mux.HandleFunc("GET /api/assets", s.assetList)
 	mux.HandleFunc("GET /api/assets/template", s.assetTemplate)
@@ -294,6 +323,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/vulns/{id}", s.vulnUpdate)
 	mux.HandleFunc("DELETE /api/vulns/{id}", s.vulnDelete)
 	mux.HandleFunc("GET /api/reports/periodic", s.periodicReport)
+	mux.HandleFunc("GET /api/reports/war-brief", s.warBriefReport)
 	mux.HandleFunc("GET /api/compliance/mlps", s.compliance)
 	mux.HandleFunc("POST /api/reports/email", s.reportEmail)
 	mux.HandleFunc("GET /api/audit", s.auditSearch)
@@ -326,6 +356,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/aiuse/export", s.aiuseExport)
 	mux.HandleFunc("GET /api/aiuse/sessions", s.aiuseSessions)
 	mux.HandleFunc("GET /api/aiuse/sessions/export", s.aiuseSessionsExport)
+	mux.HandleFunc("GET /api/aiuse/sessions/archive", s.aiuseSessionsArchive)
 	mux.HandleFunc("GET /api/aiuse/services", s.aiuseCatalog)
 	mux.HandleFunc("POST /api/aiuse/services", s.aiuseServiceCreate)
 	mux.HandleFunc("PUT /api/aiuse/services/{id}", s.aiuseServicePolicy)
@@ -333,6 +364,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/aiuse/candidates/{domain}/{action}", s.aiuseCandidate)
 
 	mux.HandleFunc("GET /api/alert/robots", s.alertInfo)
+	mux.HandleFunc("POST /api/alert/action", s.alertQuickAction)
 	mux.HandleFunc("POST /api/alert/robots", s.robotCreate)
 	mux.HandleFunc("PUT /api/alert/robots/{id}", s.robotUpdate)
 	mux.HandleFunc("DELETE /api/alert/robots/{id}", s.robotDelete)

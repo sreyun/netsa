@@ -33,6 +33,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"netsa/internal/ai"
+	"netsa/internal/aigw"
 	"netsa/internal/aiuse"
 	"netsa/internal/alert"
 	"netsa/internal/api"
@@ -91,7 +92,8 @@ func usage() {
   netsa passwd   -c config.yaml -u admin         重置登录密码（忘记密码时使用）
   netsa hash-password                           生成密码哈希（用于配置文件 server.password）
   netsa discover [-c config.yaml]                预览自动发现的网站日志（nginx、Nginx UI、1Panel、宝塔）与站点名
-  netsa guard    -server URL -backend nft       执行代理：把平台的封禁名单同步到本机 nftables / ipset / nginx deny 文件
+  netsa guard      -server URL -backend nft     执行代理：把平台的封禁名单同步到本机 nftables / ipset / nginx deny 文件
+  netsa ai-gateway -listen :18090 -upstream URL 内联 AI 安全防火墙与 MCP 运行时护栏（实时拦截注入/动态脱敏还原/流式审计）
   netsa version
 
 运行 "netsa <命令> -h" 查看各命令选项。
@@ -134,6 +136,8 @@ func main() {
 		err = cmdDiscover(os.Args[2:])
 	case "guard":
 		err = cmdGuard(os.Args[2:])
+	case "ai-gateway":
+		err = cmdAIGateway(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Println("netsa", version)
 	default:
@@ -416,6 +420,29 @@ func (a *app) server(listen string) (*http.Server, error) {
 	s.Rules, s.Block, s.Forward, s.Playbooks, s.Intel = a.rules, a.block, a.forward, a.playbooks, a.intel
 	s.AIUse = a.aiuse
 	s.StateDir, _ = stateDir(a.cfg)
+	if a.aiuse != nil && a.archive != nil {
+		a.aiuse.SetSessionSink(func(sess aiuse.AISession) {
+			a.archive.AddAISession(archive.AISessionRecord{
+				Time: sess.Time, SrcIP: sess.SrcIP, User: sess.User, APIKeyMask: sess.APIKeyMask,
+				Provider: sess.Provider, ServiceID: sess.ServiceID, Model: sess.Model, Endpoint: sess.Endpoint,
+				SessionID: sess.SessionID, RequestID: sess.RequestID, PromptTokens: sess.PromptTokens,
+				CompletionTokens: sess.CompletionTokens, TotalTokens: sess.TotalTokens, LatencyMS: sess.LatencyMS,
+				Status: sess.Status, Action: sess.Action, RiskLevel: sess.RiskLevel, RiskFlags: sess.RiskFlags,
+				PromptPreview: sess.PromptPreview, Source: sess.Source,
+			})
+		})
+	}
+	s.AIGateway = aigw.New(a.cfg.AIGateway, s.StateDir, func(ev *model.Event) {
+		if a.ingest != nil && ev != nil {
+			select {
+			case a.ingest.Out <- []*model.Event{ev}:
+			default:
+			}
+		}
+	})
+	if err := s.AIGateway.StartAsync(); err != nil {
+		log.Printf("[aigw] %v", err)
+	}
 	if err := s.LoadOps(); err != nil {
 		return nil, err
 	}
@@ -801,6 +828,9 @@ func cmdServe(args []string) error {
 			log.Printf("正在退出...")
 			drainBy := time.Now().Add(shutdownDrain + 3*time.Second)
 			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if a.api != nil && a.api.AIGateway != nil {
+				a.api.AIGateway.Stop()
+			}
 			srv.Shutdown(shutdown)
 			cancel()
 			select {

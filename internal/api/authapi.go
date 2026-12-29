@@ -73,6 +73,14 @@ func requiredRole(r *http.Request) string {
 	if p == "/api/guard/events" || p == "/api/ingest/webhook" {
 		return auth.RoleAnalyst
 	}
+	// 重保战情模式状态对只读账号可见（用于大屏顶部状态横幅），修改仍需管理员权限
+	if p == "/api/settings/war-mode" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return auth.RoleViewer
+	}
+	// 自然语言威胁狩猎与内联 AI 防火墙观测归属运营分析员；AI 模型配置与规则工坊归属管理员
+	if p == "/api/ai/hunt" || (p == "/api/aigw" && (r.Method == http.MethodGet || r.Method == http.MethodHead)) {
+		return auth.RoleAnalyst
+	}
 	// 锁定 / 解锁自学习校准会改变检测等级：只允许管理员；外部模型配置决定事件内容发往哪里（查看也只允许管理员）
 	// 上线检查列出账号安全状态（哪些管理员仍在用初始密码、是否启用双因素）与部署细节：只给管理员
 	// 推送与报告设置包含收件人与发信服务器：查看与修改只允许管理员
@@ -100,7 +108,7 @@ func requiredRole(r *http.Request) string {
 	if selfService[p] {
 		return ""
 	}
-	if p == "/api/alerts/review" || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
+	if p == "/api/alerts/review" || p == "/api/alert/action" || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
 		return auth.RoleAnalyst
 	}
 	return auth.RoleAdmin

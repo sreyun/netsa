@@ -218,6 +218,9 @@ type Manager struct {
 	endpoints     map[string]*Endpoint
 	sessions      []AISession
 	nextSessionID uint64
+	sessionSink   func(AISession)
+	sessFileMu    sync.Mutex
+	sessLogged    int64
 
 	hasPairs  atomic.Bool // 学到过“终端 + 目的地址”：之前的会话日志不需要加锁查找
 	dropped   int64       // 超过上限没有记录的

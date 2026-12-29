@@ -46,6 +46,7 @@ type Config struct {
 	Learn       LearnConfig     `yaml:"learn"`
 	AI          AIConfig        `yaml:"ai"`
 	AIUse       AIUseConfig     `yaml:"ai_usage"`
+	AIGateway   AIGatewayConfig `yaml:"ai_gateway"`
 	Storage     StorageConfig   `yaml:"storage"`
 	// 对接外部系统（说明见 docs/integrations.md）
 	Forward   []ForwardConfig  `yaml:"forward"`
@@ -445,6 +446,38 @@ type ArchiveConfig struct {
 	BatchSize      int           `yaml:"batch_size"`     // 每批写入条数（默认 1000）
 	FlushInterval  time.Duration `yaml:"flush_interval"` // 未满一批时的最长等待时间（默认 2s）
 	QueueSize      int           `yaml:"queue_size"`     // 待写入队列容量（默认 100000），数据库不可用时在此缓冲
+}
+
+// AIGatewayConfig 配置内联 AI 安全防火墙与 MCP 运行时护栏代理（可随 serve 内置运行，也可用 `netsa ai-gateway` 独立运行）。
+type AIGatewayConfig struct {
+	Enabled           bool                `yaml:"enabled" json:"enabled"`
+	Listen            string              `yaml:"listen" json:"listen"`
+	Mode              string              `yaml:"mode" json:"mode"` // observe | redact | block
+	DefaultUpstream   string              `yaml:"default_upstream" json:"default_upstream"`
+	DefaultProvider   string              `yaml:"default_provider" json:"default_provider"`
+	Upstreams         []AIGatewayUpstream `yaml:"upstreams" json:"upstreams"`
+	AllowedModels     []string            `yaml:"allowed_models" json:"allowed_models"`
+	BlockedModels     []string            `yaml:"blocked_models" json:"blocked_models"`
+	BlockPromptInject *bool               `yaml:"block_prompt_inject" json:"block_prompt_inject,omitempty"`
+	BlockSecretLeak   *bool               `yaml:"block_secret_leak" json:"block_secret_leak,omitempty"`
+	RedactPII         *bool               `yaml:"redact_pii" json:"redact_pii,omitempty"`
+	BlockMCPDangerous *bool               `yaml:"block_mcp_dangerous" json:"block_mcp_dangerous,omitempty"`
+	MCPBlockedTools   []string            `yaml:"mcp_blocked_tools" json:"mcp_blocked_tools"`
+	InspectOutput     *bool               `yaml:"inspect_output" json:"inspect_output,omitempty"`
+	MaxRPM            int                 `yaml:"max_rpm" json:"max_rpm"`
+	MaxTokensPerHour  int64               `yaml:"max_tokens_per_hour" json:"max_tokens_per_hour"`
+	MaxSessionTurns   int                 `yaml:"max_session_turns" json:"max_session_turns"`
+	StateFile         string              `yaml:"state_file" json:"-"`
+}
+
+// AIGatewayUpstream 定义一条内联 AI 网关上游路由（支持多云大模型与 MCP Server）。
+type AIGatewayUpstream struct {
+	Name      string `yaml:"name" json:"name"`
+	Prefix    string `yaml:"prefix" json:"prefix"`         // 如 /openai、/dashscope、/ollama、/mcp
+	Target    string `yaml:"target" json:"target"`         // 如 https://dashscope.aliyuncs.com/compatible-mode
+	Provider  string `yaml:"provider" json:"provider"`     // 如 openai / anthropic / aliyun-bailian / vllm / ollama / mcp
+	APIKeyEnv string `yaml:"api_key_env" json:"-"`         // 仅允许配置文件从环境变量注入，绝不经 HTTP 传入
+	StripPath bool   `yaml:"strip_path" json:"strip_path"` // 转发前剥离 Prefix
 }
 
 type StorageConfig struct {

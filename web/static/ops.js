@@ -239,6 +239,7 @@ async function openIncident(id) {
   $('#incNote').value = '';
   setMsg('#incMsg', '');
   $('#incAI').hidden = !(meta.ai && meta.ai.enabled && canOperate());
+  if ($('#incInvestigate')) $('#incInvestigate').hidden = !(meta.ai && meta.ai.enabled && canOperate());
   const blockBtn = $('#incBlock');
   if (blockBtn) blockBtn.hidden = !(meta.block && canOperate());
   $('#incAIBox').hidden = true;

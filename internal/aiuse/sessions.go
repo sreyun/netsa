@@ -1,6 +1,9 @@
 package aiuse
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -17,13 +20,63 @@ const (
 
 // RiskFlagLabel 是 AI 推理风险标签的中文说明。
 var RiskFlagLabel = map[string]string{
-	"prompt_injection": "提示词注入/越狱",
-	"secret_leak":      "密钥/凭证外泄",
-	"pii_leak":         "敏感信息外泄",
-	"model_tamper":     "模型管理暴露",
-	"unauth_model":     "未授权模型调用",
-	"high_tokens":      "异常海量 Token",
-	"policy_deny":      "违规调用禁止服务",
+	"prompt_injection":          "提示词注入/越狱",
+	"indirect_prompt_injection": "间接提示词注入",
+	"secret_leak":               "密钥/凭证外泄",
+	"pii_leak":                  "敏感信息外泄",
+	"model_tamper":              "模型管理暴露",
+	"unauth_model":              "未授权模型调用",
+	"high_tokens":               "异常海量 Token",
+	"policy_deny":               "违规调用禁止服务",
+	"rate_limited":              "频率/配额限流",
+	"mcp_dangerous_tool":        "MCP 高危工具调用",
+	"mcp_sensitive_path":        "MCP 敏感文件越权",
+	"mcp_ssrf_metadata":         "MCP 云元数据 SSRF",
+	"mcp_command_inject":        "MCP 命令注入",
+	"mcp_destructive_sql":       "MCP 破坏性 SQL",
+	"mcp_tool_poisoning":        "MCP 工具描述投毒",
+	"output_system_leak":        "输出泄露系统提示词",
+	"output_secret_leak":        "输出包含明文密钥",
+	"output_malicious_payload":  "输出包含恶意脚本",
+}
+
+// SetSessionSink 注册 AI 推理/MCP 会话落库回调（例如写入 PostgreSQL 长期归档表）。
+func (m *Manager) SetSessionSink(fn func(AISession)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.sessionSink = fn
+	m.mu.Unlock()
+}
+
+// appendSessionJSONL 将每一条脱敏后的 AI 会话追加到本地滚动 JSONL（突破 5000 条内存上限，单机离线亦可长期留存）。
+func (m *Manager) appendSessionJSONL(path string, sess AISession) {
+	if path == "" {
+		return
+	}
+	logPath := filepath.Join(filepath.Dir(path), "ai-sessions.jsonl")
+	b, err := json.Marshal(sess)
+	if err != nil {
+		return
+	}
+	b = append(b, '\n')
+	m.sessFileMu.Lock()
+	defer m.sessFileMu.Unlock()
+	if st, err := os.Stat(logPath); err == nil && st.Size() >= 32<<20 {
+		// 简单 3 份滚动归档：.3 <- .2 <- .1 <- current
+		_ = os.Remove(logPath + ".3")
+		_ = os.Rename(logPath+".2", logPath+".3")
+		_ = os.Rename(logPath+".1", logPath+".2")
+		_ = os.Rename(logPath, logPath+".1")
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(b)
+	_ = f.Close()
+	m.sessLogged++
 }
 
 // AISession 是一条脱敏后的 AI 推理调用会话审计记录。
@@ -145,7 +198,6 @@ func (m *Manager) observeAI(ev *model.Event) {
 	svcID := providerToServiceID(ai.Provider)
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	flags := append([]string(nil), ai.RiskFlags...)
 	riskLvl := ai.RiskLevel
@@ -225,6 +277,15 @@ func (m *Manager) observeAI(ev *model.Event) {
 	}
 	m.sessions = append(m.sessions, sess)
 	m.dirty = true
+	sink := m.sessionSink
+	statePath := m.path
+	m.mu.Unlock()
+	if statePath != "" {
+		m.appendSessionJSONL(statePath, sess)
+	}
+	if sink != nil {
+		sink(sess)
+	}
 }
 
 // summarizeSessions 汇总查询时间范围内的 AI 推理会话、模型排行与最近明细（调用方不持锁）。

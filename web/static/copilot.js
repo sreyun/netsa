@@ -1,0 +1,358 @@
+'use strict';
+// Phase 1 企业级 AI 安全能力前端交互模块：
+// 1. 内联 AI 安全防火墙与 MCP 运行时护栏（配置、实时遥测与处置明细）
+// 2. Agentic SOC 自主调查副驾驶（多步工具取证轨迹 + 一键审批联动处置）
+// 3. 自然语言威胁狩猎（NL2Hunt）
+// 4. AI 规则工坊（CVE/PoC 造规则 + 历史原始日志影子回放 + 一键上线）
+// 5. 护网重保战情模式与一键每日战报导出
+
+OPS_MODALS.push('aigwModal', 'rfModal', 'warModal');
+
+// ---------------- 1. 内联 AI 安全防火墙与 MCP 护栏 ----------------
+const AIGW_MODE_LABEL = { observe: '审计放行', redact: '动态脱敏与还原', block: '严格阻断' };
+const AIGW_ACT_LABEL = { allow: '放行', redact: '脱敏还原', block: '已拦截', rate_limit: '限流熔断', error: '异常' };
+let aigwState = { settings: null, telemetry: null };
+
+async function loadAIGateway() {
+  const panel = $('#aigwPanel');
+  if (!panel || !canOperate()) return;
+  let r;
+  try { r = await api('/api/aigw?limit=40'); } catch (_) { return; }
+  aigwState = r;
+  const s = r.settings || {}, t = r.telemetry || {};
+  const chip = $('#aigwStateChip');
+  if (chip) {
+    chip.className = 'chip ' + (t.running ? 'ok' : t.last_error ? 'warn' : '');
+    chip.textContent = t.running ? `运行中 · ${t.listen} · ${AIGW_MODE_LABEL[t.mode] || t.mode}` : (s.enabled ? '启动异常' : '未启用');
+  }
+  const sum = $('#aigwSummary');
+  if (sum) {
+    sum.textContent = t.last_error
+      ? `异常：${t.last_error}`
+      : (s.default_upstream ? `默认上游 ${s.default_upstream} · 策略：${AIGW_MODE_LABEL[s.mode] || s.mode}` : '配置上游大模型或 MCP Server 后可热启停内联实时阻断与动态脱敏');
+  }
+  const metrics = $('#aigwMetrics');
+  if (metrics) {
+    metrics.innerHTML = [
+      ['代理请求总计', num(t.requests || 0), 'var(--hl)'],
+      ['实时阻断拦截', num(t.blocked || 0), (t.blocked || 0) > 0 ? 'var(--critical)' : 'var(--muted)'],
+      ['动态脱敏还原', num(t.redacted || 0), (t.redacted || 0) > 0 ? 'var(--accent)' : 'var(--muted)'],
+      ['MCP 护栏拦截', `${num(t.mcp_blocked || 0)} / ${num(t.mcp_requests || 0)}`, (t.mcp_blocked || 0) > 0 ? 'var(--high)' : 'var(--muted)'],
+      ['输出侧风险检出', num(t.output_flagged || 0), (t.output_flagged || 0) > 0 ? 'var(--medium)' : 'var(--muted)'],
+      ['限流 / Token', `${num(t.rate_limited || 0)} · ${numShort(t.tokens_processed || 0)}`, 'var(--purple)'],
+    ].map(([l, v, c]) => `<div class="aigw-m"><span>${esc(l)}</span><b style="color:${c}">${esc(v)}</b></div>`).join('');
+  }
+  const rows = r.recent || [];
+  $('#aigwTable').innerHTML = `<thead><tr><th>时间</th><th>客户端 / 用户</th><th>供应商 / 模型</th><th>接口 / MCP 工具</th><th>动作</th><th>风险标签</th><th>说明</th><th class="num">Token / 耗时</th></tr></thead><tbody>${
+    rows.map((x) => {
+      const actCls = x.action === 'block' || x.action === 'rate_limit' ? 'lv-critical bg-critical' : x.action === 'redact' ? 'lv-low bg-low' : 'lv-info bg-info';
+      const flags = (x.risk_flags || []).map((f) => `<span class="chip warn">${esc((au.labels.risk_flags && au.labels.risk_flags[f]) || f)}</span>`).join('');
+      const ep = x.mcp_tool ? `MCP:${x.mcp_tool}` : (x.mcp_method ? `MCP:${x.mcp_method}` : (x.endpoint || '-'));
+      return `<tr><td class="nowrap muted">${esc(fmtShort(x.time))}</td>
+        <td class="mono">${esc(x.client_ip)}${x.user && x.user !== x.client_ip ? `<div class="muted">${esc(x.user)}</div>` : ''}</td>
+        <td><b>${esc(x.provider || '-')}</b><div class="mono muted">${esc(x.model || '-')}</div></td>
+        <td class="mono">${esc(ep)}</td>
+        <td><span class="badge ${actCls}">${esc(AIGW_ACT_LABEL[x.action] || x.action)}</span>${x.redacted_count ? ` <span class="muted">×${x.redacted_count}</span>` : ''}</td>
+        <td><div class="cell-chips">${flags || '<span class="muted">—</span>'}</div></td>
+        <td class="muted">${esc(x.reason || '—')}</td>
+        <td class="num nowrap">${numShort(x.total_tokens || 0)} · ${num(x.latency_ms || 0)}ms</td></tr>`;
+    }).join('') || empty(8, '尚无内联 AI 防火墙流量：点击右上角「配置防火墙」启用代理，或运行 netsa ai-gateway 旁挂部署')
+  }</tbody>`;
+}
+
+if (typeof loaders === 'object' && loaders.aiuse) {
+  const _origAIUse = loaders.aiuse;
+  loaders.aiuse = () => Promise.allSettled([Promise.resolve(_origAIUse()), loadAIGateway()]);
+}
+
+let aigwModeVal = 'redact';
+segInit('#aigwMode', (b) => { aigwModeVal = b.dataset.m; });
+$('#aigwCfgBtn')?.addEventListener('click', async () => {
+  if (!aigwState.settings) await loadAIGateway();
+  const s = aigwState.settings || {};
+  $('#aigwEnabled').checked = !!s.enabled;
+  aigwModeVal = s.mode || 'redact';
+  $$('#aigwMode button').forEach((b) => b.classList.toggle('active', b.dataset.m === aigwModeVal));
+  $('#aigwListen').value = s.listen || '127.0.0.1:18090';
+  $('#aigwUpstream').value = s.default_upstream || '';
+  $('#aigwProvider').value = s.default_provider || '';
+  $('#aigwBlockedModels').value = (s.blocked_models || []).join(', ');
+  $('#aigwAllowedModels').value = (s.allowed_models || []).join(', ');
+  $('#aigwMcpTools').value = (s.mcp_blocked_tools || []).join(', ');
+  $('#aigwRPM').value = s.max_rpm ?? 120;
+  $('#aigwTPH').value = s.max_tokens_per_hour ?? 0;
+  $('#aigwBlockInject').checked = s.block_prompt_inject !== false;
+  $('#aigwBlockSecret').checked = s.block_secret_leak !== false;
+  $('#aigwRedactPII').checked = s.redact_pii !== false;
+  $('#aigwBlockMCP').checked = s.block_mcp_dangerous !== false;
+  $('#aigwInspectOut').checked = s.inspect_output !== false;
+  setMsg('#aigwMsg', '');
+  openModal('aigwModal');
+});
+const splitCSV = (v) => String(v || '').split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+$('#aigwForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  ntBusy($('#aigwSave'), async () => {
+    try {
+      await api('/api/aigw', 'PUT', {
+        enabled: $('#aigwEnabled').checked,
+        mode: aigwModeVal,
+        listen: $('#aigwListen').value.trim(),
+        default_upstream: $('#aigwUpstream').value.trim(),
+        default_provider: $('#aigwProvider').value,
+        upstreams: (aigwState.settings && aigwState.settings.upstreams) || [],
+        blocked_models: splitCSV($('#aigwBlockedModels').value),
+        allowed_models: splitCSV($('#aigwAllowedModels').value),
+        mcp_blocked_tools: splitCSV($('#aigwMcpTools').value),
+        max_rpm: Number($('#aigwRPM').value) || 0,
+        max_tokens_per_hour: Number($('#aigwTPH').value) || 0,
+        block_prompt_inject: $('#aigwBlockInject').checked,
+        block_secret_leak: $('#aigwBlockSecret').checked,
+        redact_pii: $('#aigwRedactPII').checked,
+        block_mcp_dangerous: $('#aigwBlockMCP').checked,
+        inspect_output: $('#aigwInspectOut').checked,
+      });
+      closeModal('aigwModal');
+      ui.toast('内联 AI 防火墙策略已热更新生效', 'ok');
+      await loadAIGateway();
+    } catch (err) { setMsg('#aigwMsg', err.message); }
+  });
+});
+
+// ---------------- 2. Agentic SOC 自主深度调查副驾驶 ----------------
+const INV_VERDICT = {
+  confirmed_compromise: ['高度疑似失陷（紧急）', 'lv-critical bg-critical'],
+  real_attack_unblocked: ['真实攻击未拦截', 'lv-high bg-high'],
+  real_attack_blocked: ['真实攻击已拦截', 'lv-medium bg-medium'],
+  false_positive: ['疑似业务误报', 'lv-low bg-low'],
+  needs_human: ['需人工复核', 'lv-info bg-info'],
+};
+$('#incInvestigate')?.addEventListener('click', () => {
+  if (!inc || !inc.cur) return;
+  const id = inc.cur.id;
+  setMsg('#incMsg', '');
+  ntBusy($('#incInvestigate'), async () => {
+    try {
+      const rep = await api(`/api/incidents/${id}/investigate`, 'POST');
+      const [vLabel, vCls] = INV_VERDICT[rep.verdict] || [rep.verdict || '调查完成', 'lv-info bg-info'];
+      const stepsHtml = (rep.steps || []).map((st) => `<div class="agent-step"><span class="toc-num">0${st.step}</span><b>${esc(st.tool)}</b> <span class="muted">${esc(st.thought || '')}</span><span class="spacer"></span><span class="muted">${num(st.duration_ms || 0)}ms</span><div class="agent-find">${esc(st.error || st.finding || '')}</div></div>`).join('');
+      const actsHtml = (rep.actions || []).map((a, idx) => {
+        const runnable = a.type && a.type !== 'manual';
+        return `<div class="agent-act"><b>${esc(a.label || a.type)}</b> <span class="muted">${esc(a.reason || '')}</span>${
+          runnable ? `<button type="button" class="btn sm primary" data-ai-act="${esc(a.type)}" data-target="${esc(a.target || inc.cur.key)}" data-rule="${esc(a.rule_id || '')}" data-reason="${esc(a.reason || '')}" data-inc="${id}" data-idx="${idx}">一键执行</button>` : ''
+        }</div>`;
+      }).join('');
+      $('#incAIBox').innerHTML = `<div class="agent-head"><span class="badge ${vCls}">${esc(vLabel)}</span><b>置信度 ${rep.confidence}%</b> <span class="muted">${esc(rep.model || '')} · ${num((rep.steps || []).length)} 步工具取证 · ${num(rep.duration_ms || 0)}ms</span></div>
+        <div class="ai-sum">${esc(rep.summary || '')}</div>
+        ${rep.root_cause ? `<div class="agent-sec"><b>根因分析：</b>${esc(rep.root_cause)}</div>` : ''}
+        ${rep.impact_scope ? `<div class="agent-sec"><b>影响范围：</b>${esc(rep.impact_scope)}</div>` : ''}
+        ${rep.attack_narrative ? `<div class="agent-sec"><b>攻防过程还原：</b>${esc(rep.attack_narrative)}</div>` : ''}
+        ${stepsHtml ? `<details class="dq-fmt" open><summary>自主取证轨迹（${(rep.steps || []).length} 步）</summary><div class="agent-trace">${stepsHtml}</div></details>` : ''}
+        ${actsHtml ? `<div class="agent-acts"><b>可执行处置建议（人工确认后联动执行）</b>${actsHtml}</div>` : ''}`;
+      $('#incAIBox').hidden = false;
+      loadIncidents().catch(console.error);
+    } catch (err) { setMsg('#incMsg', err.message); }
+  });
+});
+$('#incAIBox')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-ai-act]');
+  if (!b) return;
+  const act = b.dataset.aiAct, target = b.dataset.target, ruleId = b.dataset.rule, incId = Number(b.dataset.inc) || 0, reason = b.dataset.reason || 'AI 自主调查建议执行';
+  if (!(await ui.confirm(`确认执行联动动作「${b.closest('.agent-act')?.querySelector('b')?.textContent || act}」？目标：${target || ruleId || ('#' + incId)}`, { ok: '确认执行' }))) return;
+  ntBusy(b, async () => {
+    try {
+      const res = await api('/api/alert/action', 'POST', { action: act, target, rule_id: ruleId, incident_id: incId, reason });
+      ui.toast(res.message || '动作执行成功', 'ok');
+      b.disabled = true;
+      b.textContent = '已执行';
+      loadIncidents().catch(console.error);
+    } catch (err) { ui.toast(err.message, 'err'); }
+  });
+});
+
+// ---------------- 3. 自然语言威胁狩猎（NL2Hunt） ----------------
+async function runHunt(q) {
+  q = (q || '').trim();
+  if (!q) return;
+  $('#huntInput').value = q;
+  const box = $('#huntResult');
+  box.hidden = false;
+  $('#huntClear').hidden = false;
+  box.innerHTML = '<div class="muted">正在编译安全查询计划并检索平台数据…</div>';
+  try {
+    const r = await api('/api/ai/hunt', 'POST', { question: q });
+    const p = r.plan || {};
+    const items = (r.items || []).slice(0, 12);
+    const listHtml = items.map((x) => {
+      if (p.scope === 'ai_sessions') {
+        return `<li><span class="mono">${esc(fmtShort(x.time))}</span> <b>${esc(x.provider)}/${esc(x.model)}</b> <span class="muted">${esc(x.src_ip)} ${esc(x.user || '')}</span> · ${(x.risk_flags || []).map((f) => `<span class="chip warn">${esc(f)}</span>`).join('') || esc(x.action || 'allow')}</li>`;
+      }
+      if (p.scope === 'attackers') {
+        return `<li>${ipLink(x.ip)} <span class="muted">${esc(x.location || '')}</span> · 评分 <b>${Math.round(x.score || 0)}</b> · 攻击 ${num(x.attacks || 0)} 次</li>`;
+      }
+      if (p.scope === 'incidents') {
+        return `<li><b>#${x.id} ${esc(x.title)}</b> · ${ipLink(x.key)} · 命中 ${num(x.hits || 0)} 次</li>`;
+      }
+      if (p.scope === 'chains') {
+        return `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.verdict || '')}</span></li>`;
+      }
+      if (p.scope === 'rawlog') {
+        return `<li><span class="mono muted">${esc(fmtShort(x.time))}</span> <span class="mono">${esc(x.raw || '')}</span></li>`;
+      }
+      return `<li><span class="mono muted">${esc(fmtShort(x.time))}</span> ${badge(x.severity)} <b>${esc(x.name)}</b> · ${ipLink(x.src_ip)} → <span class="mono">${esc(x.target || '')}</span></li>`;
+    }).join('');
+    box.innerHTML = `<div class="hunt-res-head"><span class="chip ok">${esc(p.explain || p.scope)}</span><span class="muted">命中 ${num(r.total || 0)} 条 · 引擎：${p.engine === 'llm' ? '大模型语义编译' : '本地极速编译'}</span><span class="spacer"></span><a class="btn sm" href="${esc(r.drill_hash || '#tab=alerts')}">前往完整视图 ›</a></div>
+      <div class="hunt-sum">${esc(r.summary || '')}</div>
+      ${listHtml ? `<ul class="hunt-list">${listHtml}</ul>` : '<div class="muted">当前时间窗内无匹配记录。</div>'}`;
+  } catch (err) {
+    box.innerHTML = `<div class="lv-critical">${esc(err.message)}</div>`;
+  }
+}
+$('#huntForm')?.addEventListener('submit', (e) => { e.preventDefault(); ntBusy($('#huntRun'), () => runHunt($('#huntInput').value)); });
+$('#huntPresets')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-hunt]');
+  if (b) ntBusy($('#huntRun'), () => runHunt(b.dataset.hunt));
+});
+$('#huntClear')?.addEventListener('click', () => { $('#huntResult').hidden = true; $('#huntClear').hidden = true; });
+$('#huntResult')?.addEventListener('click', (e) => {
+  const ip = e.target.closest('[data-ip]');
+  if (ip) openIP(ip.dataset.ip);
+});
+
+// ---------------- 4. AI 规则工坊 + 历史日志影子回放 ----------------
+$('#ruleAIForge')?.addEventListener('click', () => {
+  $('#rfAdvisory').value = '';
+  $('#rfID').value = '';
+  $('#rfName').value = '';
+  $('#rfPattern').value = '';
+  $('#rfKeywords').value = '';
+  $('#rfReplayBox').hidden = true;
+  $('#rfPrevWrap').hidden = true;
+  setMsg('#rfMsg', '');
+  openModal('rfModal');
+});
+$('#rfGenBtn')?.addEventListener('click', () => {
+  const adv = $('#rfAdvisory').value.trim();
+  if (!adv) { setMsg('#rfMsg', '请先粘贴漏洞通告、CVE 描述或 PoC 请求报文'); return; }
+  setMsg('#rfMsg', '');
+  ntBusy($('#rfGenBtn'), async () => {
+    try {
+      const d = await api('/api/ai/rule-draft', 'POST', { advisory: adv });
+      $('#rfID').value = d.id || '';
+      $('#rfName').value = d.name || '';
+      $('#rfCat').value = d.category || '漏洞利用';
+      $('#rfSev').value = d.severity || 'high';
+      $('#rfTarget').value = d.target || 'uri';
+      $('#rfPhase').value = d.phase || 'exploit';
+      $('#rfPattern').value = d.pattern || '';
+      $('#rfKeywords').value = (d.keywords || []).join(', ');
+      if (d.suricata_preview || d.vpatch_preview) {
+        $('#rfPrevText').textContent = `# Suricata 规则预览\n${d.suricata_preview || ''}\n\n# OpenResty 虚拟补丁预览\n${d.vpatch_preview || ''}`;
+        $('#rfPrevWrap').hidden = false;
+      }
+      setMsg('#rfMsg', `规则草稿已生成并校验 Go RE2 语法（${d.engine === 'llm' ? '大模型生成' : '离线 PoC 提取'}），建议点击「历史日志影子回放」检验误报率`, true);
+    } catch (err) { setMsg('#rfMsg', err.message); }
+  });
+});
+$('#rfReplayBtn')?.addEventListener('click', () => {
+  const pat = $('#rfPattern').value.trim();
+  if (!pat) { setMsg('#rfMsg', '请先生成或填写 RE2 正则表达式'); return; }
+  ntBusy($('#rfReplayBtn'), async () => {
+    try {
+      const r = await api('/api/rules/replay', 'POST', {
+        target: $('#rfTarget').value,
+        pattern: pat,
+        keywords: splitCSV($('#rfKeywords').value),
+        hours: 24,
+      });
+      const riskCls = r.fp_risk === 'high' ? 'lv-critical' : r.fp_risk === 'medium' ? 'lv-medium' : 'nt-on';
+      const samples = (r.samples || []).slice(0, 6).map((s) => `<div class="mono muted">${esc(fmtShort(s.time))} ${esc(s.src_ip || '')} ${esc(s.text)}</div>`).join('');
+      $('#rfReplayBox').innerHTML = `<div><b>历史日志影子回放结果</b>（${esc(r.corpus === 'rawlog' ? '原始留存日志' : '近期告警库')} · 扫描 ${num(r.scanned)} 条 · 命中 <b>${num(r.matched)}</b> 条 · 涉及 ${num(r.unique_ips)} 个 IP · ${num(r.duration_ms)}ms）</div>
+        <div class="${riskCls}" style="margin-top:4px">${esc(r.fp_note)}</div>${samples}`;
+      $('#rfReplayBox').hidden = false;
+    } catch (err) { setMsg('#rfMsg', err.message); }
+  });
+});
+$('#rfForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const id = $('#rfID').value.trim(), name = $('#rfName').value.trim(), pattern = $('#rfPattern').value.trim();
+  if (!id || !name || !pattern) { setMsg('#rfMsg', '请完善规则 ID、名称与正则表达式'); return; }
+  ntBusy($('#rfDeployBtn'), async () => {
+    try {
+      await api('/api/rules/managed', 'POST', {
+        id,
+        name,
+        category: $('#rfCat').value.trim() || '漏洞利用',
+        severity: $('#rfSev').value,
+        phase: $('#rfPhase').value,
+        target: $('#rfTarget').value,
+        pattern,
+        keywords: splitCSV($('#rfKeywords').value),
+        shadow: $('#rfShadow').checked,
+        enabled: true,
+      });
+      closeModal('rfModal');
+      ui.toast(`规则 ${id} 已${$('#rfShadow').checked ? '以影子模式' : ''}热加载上线`, 'ok');
+      if (typeof loadManagedRules === 'function') loadManagedRules().catch(console.error);
+    } catch (err) { setMsg('#rfMsg', err.message); }
+  });
+});
+
+// ---------------- 5. 护网重保战情模式 ----------------
+let warState = { enabled: false };
+async function loadWarMode() {
+  try {
+    warState = await api('/api/settings/war-mode');
+  } catch (_) { return; }
+  const btn = $('#warModeBtn'), bar = $('#warBanner');
+  if (btn) {
+    btn.classList.toggle('active', !!warState.enabled);
+    btn.title = warState.enabled ? `重保战情模式已开启：${warState.title || ''}` : '开启护网 / 重保战情模式与每日战报';
+  }
+  if (bar) {
+    bar.hidden = !warState.enabled;
+    if (warState.enabled) {
+      $('#warBannerTitle').textContent = warState.title || '网络安全重保战情值守中';
+      const metaParts = [];
+      if (warState.duty_lead) metaParts.push('值班负责人：' + warState.duty_lead);
+      if (warState.duty_contact) metaParts.push(warState.duty_contact);
+      if (warState.end_time) metaParts.push('截止：' + warState.end_time);
+      $('#warBannerMeta').textContent = metaParts.join(' · ') || '全员一级战备监控';
+    }
+  }
+}
+function openWarModal() {
+  $('#warEnabled').checked = !!warState.enabled;
+  $('#warName').value = warState.title || '网络安全重保战情值守';
+  $('#warLead').value = warState.duty_lead || '';
+  $('#warContact').value = warState.duty_contact || '';
+  $('#warEnd').value = warState.end_time || '';
+  const readonly = !isAdmin();
+  ['#warEnabled', '#warName', '#warLead', '#warContact', '#warEnd'].forEach((sel) => { if ($(sel)) $(sel).disabled = readonly; });
+  setMsg('#warMsg', readonly ? '当前为只读/分析员权限，仅可预览导出战报；切换重保模式需管理员权限' : '');
+  openModal('warModal');
+}
+$('#warModeBtn')?.addEventListener('click', openWarModal);
+$('#warBannerCfg')?.addEventListener('click', openWarModal);
+$('#warForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!isAdmin()) return;
+  ntBusy($('#warSave'), async () => {
+    try {
+      warState = await api('/api/settings/war-mode', 'PUT', {
+        enabled: $('#warEnabled').checked,
+        title: $('#warName').value.trim(),
+        duty_lead: $('#warLead').value.trim(),
+        duty_contact: $('#warContact').value.trim(),
+        end_time: $('#warEnd').value.trim(),
+        strict_alert: true,
+      });
+      closeModal('warModal');
+      ui.toast(warState.enabled ? '重保战情模式已开启' : '已切回常态安全运营模式', 'ok');
+      loadWarMode();
+    } catch (err) { setMsg('#warMsg', err.message); }
+  });
+});
+
+// 启动初始化时拉取重保战情状态
+setTimeout(() => { loadWarMode().catch(() => {}); }, 250);

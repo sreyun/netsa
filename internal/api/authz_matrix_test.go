@@ -28,6 +28,7 @@ var routePolicy = map[string]string{
 	"GET /api/queues": auth.RoleViewer, "POST /api/queues/kafka": auth.RoleAdmin, "POST /api/queues/redis": auth.RoleAdmin, "DELETE /api/queues/{kind}/{name}": auth.RoleAdmin, "POST /api/queues/test": auth.RoleAdmin,
 	"GET /api/setup": auth.RoleAdmin, "GET /api/rules/quality": auth.RoleViewer,
 	"GET /api/settings/ops": auth.RoleAdmin, "PUT /api/settings/ops": auth.RoleAdmin,
+	"GET /api/settings/war-mode": auth.RoleViewer, "PUT /api/settings/war-mode": auth.RoleAdmin, "GET /api/reports/war-brief": auth.RoleViewer,
 	"PUT /api/block/auto": auth.RoleAdmin, "PUT /api/block/settings": auth.RoleAdmin, "POST /api/block/release-auto": auth.RoleAdmin,
 	"GET /api/guard/sync": auth.RoleViewer, "GET /api/guard/agents": auth.RoleViewer, "DELETE /api/guard/agents/{name}": auth.RoleAdmin,
 	"POST /api/guard/events": auth.RoleAnalyst, "POST /api/ingest/webhook": auth.RoleAnalyst, "GET /api/shield": auth.RoleViewer, "PUT /api/shield": auth.RoleAdmin, "PUT /api/shield/rules/{id}": auth.RoleAdmin, "POST /api/shield/batch": auth.RoleAdmin,
@@ -41,18 +42,18 @@ var routePolicy = map[string]string{
 	"GET /upgrade": auth.RoleViewer, "GET /upgrade.js": auth.RoleViewer, "GET /api/block/edl": auth.RoleViewer, // 防火墙用只读令牌拉取
 
 	// 运营分析员：处置事件、误报抑制、原始日志（可能有 Cookie、令牌、个人信息）、平台账号的学习记录
-	"POST /api/alerts/review": auth.RoleAnalyst, "POST /api/surface/findings/review": auth.RoleAnalyst, "POST /api/compromised/dispose": auth.RoleAnalyst, "GET /api/incidents/assignees": auth.RoleAnalyst, "GET /api/incidents/{id}/evidence": auth.RoleAnalyst, "POST /api/incidents/bulk": auth.RoleAnalyst, "POST /api/incidents/ai-batch": auth.RoleAnalyst,
-	"POST /api/incidents/{id}": auth.RoleAnalyst, "POST /api/incidents/{id}/ai": auth.RoleAnalyst, "GET /api/learn": auth.RoleAnalyst,
+	"POST /api/alerts/review": auth.RoleAnalyst, "POST /api/alert/action": auth.RoleAnalyst, "POST /api/surface/findings/review": auth.RoleAnalyst, "POST /api/compromised/dispose": auth.RoleAnalyst, "GET /api/incidents/assignees": auth.RoleAnalyst, "GET /api/incidents/{id}/evidence": auth.RoleAnalyst, "POST /api/incidents/bulk": auth.RoleAnalyst, "POST /api/incidents/ai-batch": auth.RoleAnalyst,
+	"POST /api/incidents/{id}": auth.RoleAnalyst, "POST /api/incidents/{id}/ai": auth.RoleAnalyst, "POST /api/incidents/{id}/investigate": auth.RoleAnalyst, "POST /api/ai/hunt": auth.RoleAnalyst, "GET /api/aigw": auth.RoleAnalyst, "GET /api/learn": auth.RoleAnalyst,
 	"POST /api/learn/suggestions/{id}/{action}": auth.RoleAnalyst, "GET /api/rawlog/search": auth.RoleAnalyst, "GET /api/rawlog/export": auth.RoleAnalyst,
 	"POST /api/suppressions": auth.RoleAnalyst, "DELETE /api/suppressions/{id}": auth.RoleAnalyst,
 	"POST /api/authscans": auth.RoleAnalyst, "POST /api/authscans/{id}/end": auth.RoleAnalyst, "DELETE /api/authscans/{id}": auth.RoleAnalyst, "POST /api/deception": auth.RoleAnalyst, "DELETE /api/deception/{id}": auth.RoleAnalyst, "PUT /api/vulns/{id}": auth.RoleAnalyst,
 	"GET /api/block": auth.RoleAnalyst, "POST /api/block": auth.RoleAnalyst,
 	// AI 使用统计是员工的上网行为：查看、导出与忽略疑似域名需要运营分析员
-	"GET /api/aiuse": auth.RoleAnalyst, "GET /api/aiuse/export": auth.RoleAnalyst, "GET /api/aiuse/sessions": auth.RoleAnalyst, "GET /api/aiuse/sessions/export": auth.RoleAnalyst, "GET /api/aiuse/services": auth.RoleAnalyst,
+	"GET /api/aiuse": auth.RoleAnalyst, "GET /api/aiuse/export": auth.RoleAnalyst, "GET /api/aiuse/sessions": auth.RoleAnalyst, "GET /api/aiuse/sessions/export": auth.RoleAnalyst, "GET /api/aiuse/sessions/archive": auth.RoleAnalyst, "GET /api/aiuse/services": auth.RoleAnalyst,
 	"POST /api/aiuse/candidates/{domain}/{action}": auth.RoleAnalyst,
 
 	// 管理员：账号、审计、配置、会改变检测结果的操作、审批封禁、备份
-	"GET /api/admin/backup": auth.RoleAdmin, "GET /api/admin/license": auth.RoleAdmin, "PUT /api/admin/license": auth.RoleAdmin, "POST /api/admin/license/activate": auth.RoleAdmin, "DELETE /api/admin/license": auth.RoleAdmin, "GET /api/integrations": auth.RoleAdmin, "GET /api/ai/settings": auth.RoleAdmin, "PUT /api/ai/settings": auth.RoleAdmin,
+	"GET /api/admin/backup": auth.RoleAdmin, "GET /api/admin/license": auth.RoleAdmin, "PUT /api/admin/license": auth.RoleAdmin, "POST /api/admin/license/activate": auth.RoleAdmin, "DELETE /api/admin/license": auth.RoleAdmin, "GET /api/integrations": auth.RoleAdmin, "GET /api/ai/settings": auth.RoleAdmin, "PUT /api/ai/settings": auth.RoleAdmin, "POST /api/ai/rule-draft": auth.RoleAdmin, "PUT /api/aigw": auth.RoleAdmin,
 	"POST /api/ai/test": auth.RoleAdmin, "POST /api/ai/models": auth.RoleAdmin, "GET /api/audit": auth.RoleAdmin, "GET /api/audit/export": auth.RoleAdmin,
 	"POST /api/audit/verify": auth.RoleAdmin, "GET /api/auth/audit": auth.RoleAdmin, "GET /api/auth/users": auth.RoleAdmin, "POST /api/auth/users": auth.RoleAdmin,
 	"PUT /api/auth/users/{name}": auth.RoleAdmin, "DELETE /api/auth/users/{name}": auth.RoleAdmin, "GET /api/auth/tokens": auth.RoleAdmin, "POST /api/auth/tokens": auth.RoleAdmin,
@@ -63,7 +64,7 @@ var routePolicy = map[string]string{
 	"POST /api/whitelist": auth.RoleAdmin, "DELETE /api/whitelist/{id}": auth.RoleAdmin, // 白名单关闭对来源的检测
 	"POST /api/aiuse/services": auth.RoleAdmin, "PUT /api/aiuse/services/{id}": auth.RoleAdmin, "DELETE /api/aiuse/services/{id}": auth.RoleAdmin, // AI 服务目录决定统计口径
 	"POST /api/rawlog/verify": auth.RoleAdmin, "POST /api/reports/email": auth.RoleAdmin, "POST /api/rules/managed": auth.RoleAdmin, "DELETE /api/rules/managed/{id}": auth.RoleAdmin,
-	"POST /api/rules/packs": auth.RoleAdmin, "DELETE /api/rules/packs/{name}": auth.RoleAdmin, "POST /api/rules/sigma": auth.RoleAdmin, "POST /api/rules/test": auth.RoleAdmin,
+	"POST /api/rules/packs": auth.RoleAdmin, "DELETE /api/rules/packs/{name}": auth.RoleAdmin, "POST /api/rules/sigma": auth.RoleAdmin, "POST /api/rules/test": auth.RoleAdmin, "POST /api/rules/replay": auth.RoleAdmin,
 	"POST /api/syslog/senders": auth.RoleAdmin, "PUT /api/syslog/senders/{id}": auth.RoleAdmin, "DELETE /api/syslog/senders/{id}": auth.RoleAdmin, "PUT /api/syslog/policy": auth.RoleAdmin,
 	"GET /debug/pprof/": auth.RoleAdmin, "GET /debug/pprof/cmdline": auth.RoleAdmin, "GET /debug/pprof/profile": auth.RoleAdmin, "GET /debug/pprof/symbol": auth.RoleAdmin,
 	"POST /debug/pprof/symbol": auth.RoleAdmin, "GET /debug/pprof/trace": auth.RoleAdmin,

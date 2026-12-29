@@ -4,6 +4,26 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.27.0
+
+企业级 AI 防护与自主安全运营演进（Phase 1 全面落地）：
+
+- **内联 AI 安全防火墙与 MCP（Model Context Protocol）运行时护栏（`internal/aigw` + `netsa ai-gateway`）**：
+  - 既支持 `netsa serve` 内置热启停（`GET/PUT /api/aigw`，在「AI 安全治理」工作区在线配置），也支持独立运行 `netsa ai-gateway` 子命令旁挂部署并通过 GZIP Webhook 回传审计事件。
+  - 透明反向代理 OpenAI、Anthropic、阿里云百炼、腾讯云混元、华为云 ModelArts、DeepSeek、vLLM、Ollama 与 MCP JSON-RPC 上游（全量集成 `internal/safe` 云元数据 SSRF 防护，且禁止经 HTTP API 传入环境变量密钥名）。
+  - 支持三种实时防护模式：`observe`（审计放行）、`redact`（**凭证/AK/身份证/手机号/邮箱/内网 IP 动态脱敏占位，非流式与 OpenAI/Anthropic SSE 流式响应跨 chunk 边界无缝实时还原**，明文私钥严格阻断）、`block`（严格阻断返回 403）。
+  - 新增 **多轮会话渐进式越狱（Multi-Turn Crescendo）状态跟踪**、模型白/黑名单策略、RPM 与小时级 Token 配额熔断、Ollama 高危管理接口（`/api/pull`、`/api/delete`、`/api/create`）实时阻断及响应侧系统提示词泄露/恶意脚本输出审查。
+  - 新增 **MCP 运行时护栏**：拦截高危工具调用、敏感文件路径/命令注入/破坏性 SQL/云元数据 SSRF 参数，并在响应侧捕获 `tools/list` 工具描述投毒（Tool Poisoning）与 `tools/call` 间接提示词注入。
+- **AI 推理与 MCP 审计会话持久化归档**：
+  - 突破原 5,000 条内存上限：无数据库单机模式自动滚动落盘至状态目录 `ai-sessions.jsonl`（`0600` 权限，32 MB 滚动 3 份）；配置 PostgreSQL 归档库时自动建表 `netsa_ai_sessions` 异步批量归档，并提供 `GET /api/aiuse/sessions/archive` 长期历史检索接口。
+- **Agentic SOC 自主调查副驾驶、NL2Hunt 自然语言威胁狩猎与 AI 规则工坊**：
+  - 新增 `POST /api/incidents/{id}/investigate`：将事件 AI 研判升级为受控 5 步 ReAct Tool-Calling 智能体（自主调用攻击源画像、8 阶段资产攻击链路、原始日志、异常外连/AI 会话与自学习历史 5 大只读工具），透明展示调查取证轨迹并输出带证据链根因报告及可由分析员二次确认一键执行的联动处置建议（`POST /api/alert/action`）。
+  - 新增 **自然语言威胁狩猎（`POST /api/ai/hunt`）**：在「日志与溯源」顶部支持中文/英文自然语言一键检索告警、攻击源、事件、攻击链路、原始日志与 AI 会话（支持大模型语义编译与离线本地确定性编译器无缝降级）。
+  - 新增 **AI 规则工坊 + 历史日志影子回放（`POST /api/ai/rule-draft` + `POST /api/rules/replay`）**：粘贴 CVE 通告或 PoC 一键生成经 Go RE2 校验的检测规则 + Suricata / OpenResty 虚拟补丁预览，并在历史留存原始日志上无侵入回放量化误报风险后再热加载上线。
+- **护网重保战情模式与 IM 快捷审批令牌**：
+  - 新增护网/重保战情模式（`GET/PUT /api/settings/war-mode`），支持全站顶部值守状态条与一键导出《网络安全重保每日战报》（`GET /api/reports/war-brief`，支持浏览器打印/PDF 与 `.doc` Word 下载，零内联脚本兼容严格 CSP）。
+  - 新增 HMAC-SHA256 短期一次性快捷审批令牌体系（`internal/alert/action_token.go`）与一键联动处置接口（`POST /api/alert/action`）。
+
 ## 1.25.2
 
 面向企业级安全运营控制台开展全站导航架构重构、视觉质感精修与数据接入缺陷彻底修复：

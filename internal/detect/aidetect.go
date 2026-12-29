@@ -23,6 +23,16 @@ var (
 	reB64Chunk     = regexp.MustCompile(`[A-Za-z0-9+/]{28,}={0,2}`)
 )
 
+// NormalizeAIPrompt 清除零宽隐形字符、转换全角 ASCII 并折叠多余空白，对抗常见的提示词注入混淆绕过。
+func NormalizeAIPrompt(s string) string {
+	return normalizeAIPrompt(s)
+}
+
+// MatchPromptInject 先在归一化原文匹配提示词注入，再对较长的 Base64 片段做隐蔽指令解码复检。
+func MatchPromptInject(content string) (string, bool) {
+	return matchPromptInject(content)
+}
+
 // normalizeAIPrompt 清除零宽隐形字符、转换全角 ASCII 并折叠多余空白，对抗常见的提示词注入混淆绕过。
 func normalizeAIPrompt(s string) string {
 	if s == "" {

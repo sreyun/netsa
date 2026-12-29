@@ -1838,3 +1838,45 @@ html[data-theme="light"] .fmt-chip { background: #f0fdfa; border-color: rgba(13,
   main { padding: 14px 12px 28px; }
   .topbar { padding: 6px 12px; }
 }
+
+/* =====================================================================
+   Phase 1 企业级 AI 防火墙 / Agentic SOC / NL2Hunt / 护网重保样式
+   ===================================================================== */
+.war-btn { font-size: 12px; font-weight: 600; padding: 0 9px; white-space: nowrap; }
+.war-btn.active { color: #ff6b6d; border-color: rgba(255, 77, 79, .48); background: rgba(255, 77, 79, .14); }
+.war-banner {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 14px; padding: 8px 14px; border-radius: 10px;
+  background: linear-gradient(90deg, rgba(255, 77, 79, .14) 0%, rgba(255, 122, 69, .06) 60%, var(--panel) 100%);
+  border: 1px solid rgba(255, 77, 79, .38); font-size: 12.5px;
+}
+.war-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--critical); box-shadow: 0 0 0 4px rgba(255, 77, 79, .22); flex: none; }
+.aigw-metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.aigw-m { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--pill-bg); }
+.aigw-m span { font-size: 11.5px; color: var(--muted); }
+.aigw-m b { font-size: 18px; font-family: var(--mono); font-weight: 700; }
+@media (max-width: 1280px) { .aigw-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hunt-panel { padding: 12px 14px; margin-bottom: 12px; }
+.hunt-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hunt-tag { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--sel-bg); color: var(--accent); border: 1px solid var(--sel-line); white-space: nowrap; }
+.hunt-form input { flex: 1 1 280px; min-width: 0; }
+.hunt-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.hunt-chips .chip { cursor: pointer; font-size: 11.5px; }
+.hunt-result { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.hunt-res-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.hunt-sum { font-size: 13px; line-height: 1.65; margin-bottom: 6px; }
+.hunt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.hunt-list li { padding: 5px 8px; border-radius: 6px; background: var(--pill-bg); border: 1px solid var(--line); }
+.agent-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.agent-sec { font-size: 12.5px; line-height: 1.6; margin: 5px 0; }
+.agent-trace { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.agent-step { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; background: var(--pill-bg); border: 1px solid var(--line); font-size: 12px; }
+.agent-find { width: 100%; font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: pre-wrap; margin-top: 2px; }
+.agent-acts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.agent-act { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--sel-line); background: var(--sel-bg); font-size: 12.5px; }
+.agent-act .btn { margin-left: auto; }
+.rf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.rf-box { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--pill-bg); font-size: 12.5px; line-height: 1.6; }
+html[data-theme="light"] .war-banner { background: linear-gradient(90deg, rgba(220, 38, 38, .08) 0%, #ffffff 70%); border-color: rgba(220, 38, 38, .28); }
+html[data-theme="light"] .war-btn.active { color: #dc2626; background: rgba(220, 38, 38, .09); border-color: rgba(220, 38, 38, .35); }
+html[data-theme="light"] .aigw-m, html[data-theme="light"] .hunt-list li, html[data-theme="light"] .agent-step, html[data-theme="light"] .rf-box { background: #f8fafc; }

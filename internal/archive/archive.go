@@ -46,6 +46,7 @@ type Archive struct {
 	opt  Options
 	pool *pgxpool.Pool
 	q    chan *model.Alert
+	aiq  chan AISessionRecord
 
 	parts     sync.Map // 已确认存在的月分区：月份起始时间 Unix → struct{}
 	querySem  chan struct{}
@@ -54,6 +55,7 @@ type Archive struct {
 	readyCh   chan struct{}
 
 	written, dropped, expired, failed, duplicates atomic.Int64
+	aiWritten, aiDropped                          atomic.Int64
 
 	// 内容相同告警的出现次数（只在写入协程中访问），用于生成可重复计算的告警指纹
 	occur                map[uint64]uint32
@@ -99,12 +101,13 @@ func Open(ctx context.Context, opt Options) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("archive.dsn 无效: %w", scrub(err))
 	}
-	a := &Archive{opt: opt, pool: pool, q: make(chan *model.Alert, opt.QueueSize), querySem: make(chan struct{}, 4), exportSem: make(chan struct{}, 1),
+	a := &Archive{opt: opt, pool: pool, q: make(chan *model.Alert, opt.QueueSize), aiq: make(chan AISessionRecord, 4096), querySem: make(chan struct{}, 4), exportSem: make(chan struct{}, 1),
 		done: make(chan struct{}), readyCh: make(chan struct{}), now: time.Now, occur: map[uint64]uint32{}}
 	runCtx, runCancel := context.WithCancel(context.Background())
 	a.cancel = runCancel
 	go a.connect(runCtx)
 	go a.run(runCtx)
+	go a.runAISessions(runCtx)
 	return a, nil
 }
 
@@ -244,6 +247,11 @@ func (a *Archive) migrate(ctx context.Context) error {
 	for _, q := range ddl {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return fmt.Errorf("初始化归档表失败: %w", err)
+		}
+	}
+	for _, q := range aiSessionDDL {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			return fmt.Errorf("初始化 AI 会话归档表失败: %w", err)
 		}
 	}
 	return tx.Commit(ctx)

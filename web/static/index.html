@@ -51,6 +51,7 @@
     <span class="threat" id="threatBadge">威胁等级 --</span>
     <span class="live" id="liveDot" title="实时推送连接状态">● 实时</span>
     <span class="clock" id="clock"></span>
+    <button type="button" class="icon-btn war-btn" id="warModeBtn" title="护网 / 重保战情模式与每日战报" aria-label="重保模式">重保</button>
     <button type="button" class="icon-btn theme-btn" id="themeToggle" title="切换深色 / 浅色主题" aria-label="切换主题" aria-pressed="false">
       <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -87,6 +88,15 @@
 </div>
 
 <main>
+  <div class="war-banner" id="warBanner" hidden>
+    <span class="war-dot" aria-hidden="true"></span>
+    <b id="warBannerTitle">重保战情值守中</b>
+    <span class="muted" id="warBannerMeta"></span>
+    <span class="spacer"></span>
+    <a class="btn sm" href="/api/reports/war-brief" target="_blank" rel="noopener">打印战报 / PDF</a>
+    <a class="btn sm" href="/api/reports/war-brief?format=doc" download>导出 Word</a>
+    <button type="button" class="btn sm need-admin" id="warBannerCfg">设置</button>
+  </div>
   <!-- 态势总览 -->
   <section id="tab-overview" class="tab active">
     <div class="situation" id="situation" aria-live="polite"></div>
@@ -194,6 +204,21 @@
       <span class="muted" id="alModeHint">内存中最近的告警，实时更新</span>
     </div>
     <div id="alLive">
+    <div class="panel hunt-panel need-analyst" id="huntPanel">
+      <form class="hunt-form" id="huntForm" autocomplete="off">
+        <span class="hunt-tag">AI 威胁狩猎</span>
+        <input id="huntInput" maxlength="400" placeholder="用自然语言提问，如：查近 7 天所有高危疑似成功的 SQL 注入，或 AI 提示词注入 / 密钥外泄会话…">
+        <button type="submit" class="btn primary sm" id="huntRun">开始狩猎</button>
+        <button type="button" class="btn sm" id="huntClear" hidden>收起</button>
+      </form>
+      <div class="hunt-chips" id="huntPresets">
+        <button type="button" class="chip" data-hunt="查近 24 小时所有疑似成功的高危告警">近 24h 疑似成功</button>
+        <button type="button" class="chip" data-hunt="统计近 7 天所有 AI 提示词注入或密钥外泄会话">AI 注入 / 密钥外泄</button>
+        <button type="button" class="chip" data-hunt="查看当前所有疑似失陷的资产攻击链路">疑似失陷链路</button>
+        <button type="button" class="chip" data-hunt="查近 7 天严重及以上未关闭安全事件">严重待处置事件</button>
+      </div>
+      <div id="huntResult" class="hunt-result" hidden></div>
+    </div>
     <div class="toolbar">
       <input id="alSearch" placeholder="搜索规则 / 目标 / 载荷 / IP">
       <select id="alSev"><option value="">全部等级</option><option value="critical">严重</option><option value="high">高危及以上</option><option value="medium">中危及以上</option><option value="low">低危及以上</option></select>
@@ -379,6 +404,16 @@
     </div>
     <div class="au-status-bar" id="auNote"></div>
     <div class="kpis au-kpis" id="auKpis"></div>
+    <div class="panel" id="aigwPanel">
+      <h3>内联 AI 安全防火墙与 MCP 护栏 <small id="aigwSummary">透明反向代理 · 实时阻断提示词注入 · 凭证/PII 动态脱敏与响应还原 · MCP 工具护栏</small>
+        <span class="q-acts">
+          <span class="chip" id="aigwStateChip">未启动</span>
+          <button type="button" class="btn primary sm need-admin" id="aigwCfgBtn">配置防火墙</button>
+        </span>
+      </h3>
+      <div class="aigw-metrics" id="aigwMetrics"></div>
+      <div class="table-wrap scroll" style="max-height:260px"><table class="table" id="aigwTable"></table></div>
+    </div>
     <div class="grid-2">
       <div class="panel"><h3>每日趋势 <small>终端与上传量</small></h3><div class="chart" id="cAuTrend" style="min-height:220px"></div></div>
       <div class="panel"><h3>服务类别分布</h3><div class="chart" id="cAuCat" style="min-height:220px"></div></div>
@@ -562,7 +597,8 @@
       <button type="button" class="btn primary" id="tokAdd" style="margin-left:auto">＋ 创建令牌</button></h3>
       <div class="table-wrap"><table class="table" id="tokTable"></table></div></div>
     <div class="panel"><h3>规则运营 <small id="ruleCount"></small><details class="tip-fold"><summary>说明</summary><div class="nt-help">保存后立即生效，匹配解码并转小写后的文本，不支持回溯与环视正则。</div></details>
-      <button type="button" class="btn" id="ruleSigma" style="margin-left:auto">导入 Sigma</button>
+      <button type="button" class="btn" id="ruleAIForge" style="margin-left:auto">AI 规则工坊</button>
+      <button type="button" class="btn" id="ruleSigma">导入 Sigma</button>
       <button type="button" class="btn" id="rulePack">安装规则包</button>
       <button type="button" class="btn primary" id="ruleAdd">＋ 添加规则</button></h3>
       <div class="table-wrap"><table class="table" id="ruleTable"></table></div>
@@ -794,6 +830,7 @@ access_log /var/log/nginx/access.log netsa;</pre>
       <select id="incSetAssignee"><option value="__keep">负责人不变</option></select>
       <input id="incNote" maxlength="1000" placeholder="处置说明（关闭事件时必填，如：已封禁来源 IP、确认为业务误报）">
       <button type="button" class="btn" id="incAI" hidden title="把事件摘要（默认脱敏）发送给配置的外部模型，结论写入处置记录，仅供参考">AI 研判</button>
+      <button type="button" class="btn" id="incInvestigate" hidden title="Agentic SOC 自主调查副驾驶：多步调用原始日志、画像、攻击链路与 AI 会话工具，输出带证据链根因报告与一键处置建议">AI 深度调查</button>
       <button type="button" class="btn primary" id="incSave">提交</button>
     </div>
     <div class="form-msg err" id="incMsg" role="status" style="padding:0 16px 10px"></div>
@@ -1024,11 +1061,91 @@ access_log /var/log/nginx/access.log netsa;</pre>
   </div>
 </div>
 
+<!-- 内联 AI 安全防火墙与 MCP 护栏配置 -->
+<div class="modal-mask" id="aigwModal" hidden>
+  <form class="modal wide" role="dialog" aria-modal="true" aria-labelledby="aigwModalTitle" id="aigwForm" autocomplete="off" novalidate>
+    <div class="modal-head"><b id="aigwModalTitle">内联 AI 安全防火墙与 MCP 护栏</b><button type="button" class="close" data-close="aigwModal" aria-label="关闭">✕</button></div>
+    <div class="modal-body">
+      <label class="inline"><input type="checkbox" id="aigwEnabled"> 启用内置内联 AI 防火墙监听（保存即热启停；也可独立执行 <code>netsa ai-gateway</code> 旁挂部署）</label>
+      <div class="field"><span class="flabel">防护模式</span>
+        <span class="seg nt-type" id="aigwMode"><button type="button" data-m="observe">审计放行</button><button type="button" data-m="redact" class="active">动态脱敏与还原</button><button type="button" data-m="block">严格阻断</button></span></div>
+      <div class="hint">动态脱敏与还原：将提示词中的密钥、身份证、手机号、内网 IP 替换为可逆占位符再发往上游大模型，响应/SSE 流式返回时自动实时还原；明文私钥严格拦截。</div>
+      <label class="field"><span class="flabel">监听地址</span><input id="aigwListen" spellcheck="false" placeholder="127.0.0.1:18090"></label>
+      <label class="field"><span class="flabel">默认上游</span><input id="aigwUpstream" spellcheck="false" placeholder="https://dashscope.aliyuncs.com/compatible-mode 或 http://10.0.0.20:11434"></label>
+      <label class="field"><span class="flabel">默认供应商</span><select id="aigwProvider"><option value="">自动识别</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="aliyun-bailian">阿里云百炼</option><option value="tencent-hunyuan">腾讯云混元</option><option value="huawei-modelarts">华为云 ModelArts</option><option value="deepseek">DeepSeek</option><option value="vllm">vLLM</option><option value="ollama">Ollama</option><option value="mcp">MCP Server</option></select></label>
+      <label class="field"><span class="flabel">禁止模型</span><input id="aigwBlockedModels" spellcheck="false" placeholder="逗号分隔，支持前缀通配，如 gpt-4*, claude-*"></label>
+      <label class="field"><span class="flabel">允许模型</span><input id="aigwAllowedModels" spellcheck="false" placeholder="留空不限，填写后仅允许白名单模型"></label>
+      <label class="field"><span class="flabel">MCP 禁调工具</span><input id="aigwMcpTools" spellcheck="false" placeholder="逗号分隔，额外禁止的 MCP 工具名，如 delete_user, deploy_prod"></label>
+      <label class="field"><span class="flabel">每分钟请求上限</span><input id="aigwRPM" type="number" min="0" max="100000" step="10" placeholder="120"></label>
+      <label class="field"><span class="flabel">每小时 Token 配额</span><input id="aigwTPH" type="number" min="0" step="10000" placeholder="0 表示不限"></label>
+      <label class="inline"><input type="checkbox" id="aigwBlockInject" checked> 拦截单轮 / Base64 / 多轮渐进式提示词注入与越狱</label>
+      <label class="inline"><input type="checkbox" id="aigwBlockSecret" checked> 拦截明文私钥与高危凭证外泄</label>
+      <label class="inline"><input type="checkbox" id="aigwRedactPII" checked> 对身份证、手机号、邮箱、内网 IP 执行动态脱敏占位与响应还原</label>
+      <label class="inline"><input type="checkbox" id="aigwBlockMCP" checked> 启用 MCP 运行时护栏（阻断高危工具、敏感路径、云元数据 SSRF、工具投毒与间接注入）</label>
+      <label class="inline"><input type="checkbox" id="aigwInspectOut" checked> 启用响应侧与 SSE 流式审计（检测系统提示词泄露与恶意载荷输出）</label>
+      <div class="form-msg" id="aigwMsg" role="status"></div>
+    </div>
+    <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="aigwModal">取消</button><button type="submit" class="btn primary" id="aigwSave">保存并生效</button></div>
+  </form>
+</div>
+
+<!-- AI 规则工坊 + 历史日志影子回放 -->
+<div class="modal-mask" id="rfModal" hidden>
+  <form class="modal wide" role="dialog" aria-modal="true" aria-labelledby="rfTitle" id="rfForm" autocomplete="off" novalidate>
+    <div class="modal-head"><b id="rfTitle">AI 规则工坊 · CVE 造规则与历史日志影子回放</b><button type="button" class="close" data-close="rfModal" aria-label="关闭">✕</button></div>
+    <div class="modal-body">
+      <label class="field"><span class="flabel">漏洞资料</span><textarea id="rfAdvisory" rows="4" placeholder="粘贴 CVE 漏洞描述、PoC 请求报文或原始攻击日志…"></textarea></label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn primary" id="rfGenBtn">生成规则草稿</button>
+        <button type="button" class="btn" id="rfReplayBtn">历史日志影子回放（24h）</button>
+        <span class="form-msg" id="rfMsg" role="status"></span>
+      </div>
+      <div class="rf-grid">
+        <label class="field"><span class="flabel">规则 ID</span><input id="rfID" spellcheck="false"></label>
+        <label class="field"><span class="flabel">规则名称</span><input id="rfName"></label>
+        <label class="field"><span class="flabel">分类</span><input id="rfCat" value="漏洞利用"></label>
+        <label class="field"><span class="flabel">等级</span><select id="rfSev"><option value="critical">严重</option><option value="high" selected>高危</option><option value="medium">中危</option><option value="low">低危</option></select></label>
+        <label class="field"><span class="flabel">匹配段</span><select id="rfTarget"><option value="uri">uri</option><option value="path">path</option><option value="body">body</option><option value="ua">ua</option><option value="referer">referer</option><option value="any">any</option></select></label>
+        <label class="field"><span class="flabel">阶段</span><select id="rfPhase"><option value="exploit">exploit</option><option value="recon">recon</option><option value="credential">credential</option><option value="persistence">persistence</option><option value="collection">collection</option><option value="impact">impact</option></select></label>
+      </div>
+      <label class="field"><span class="flabel">RE2 正则</span><input id="rfPattern" class="mono" spellcheck="false"></label>
+      <label class="field"><span class="flabel">预筛关键词</span><input id="rfKeywords" class="mono" spellcheck="false" placeholder="逗号分隔，小写字面量"></label>
+      <div id="rfReplayBox" class="rf-box" hidden></div>
+      <details class="dq-fmt" id="rfPrevWrap" hidden><summary>Suricata 与 OpenResty 虚拟补丁规则预览</summary><pre class="mono" id="rfPrevText"></pre></details>
+      <label class="inline"><input type="checkbox" id="rfShadow" checked> 先以「影子运行」模式上线（仅统计命中、不触发告警，确认零误报后再转正）</label>
+    </div>
+    <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="rfModal">取消</button><button type="submit" class="btn primary" id="rfDeployBtn">一键上线规则</button></div>
+  </form>
+</div>
+
+<!-- 护网重保模式配置 -->
+<div class="modal-mask" id="warModal" hidden>
+  <form class="modal" role="dialog" aria-modal="true" aria-labelledby="warTitle" id="warForm" autocomplete="off" novalidate>
+    <div class="modal-head"><b id="warTitle">护网行动 / 重保战情模式</b><button type="button" class="close" data-close="warModal" aria-label="关闭">✕</button></div>
+    <div class="modal-body">
+      <label class="inline"><input type="checkbox" id="warEnabled"> 开启重保战情模式（全站顶部高亮展示值守状态与一键战报出口）</label>
+      <label class="field"><span class="flabel">行动名称</span><input id="warName" maxlength="80" placeholder="如：2026 年度攻防演练重保值守"></label>
+      <label class="field"><span class="flabel">值班负责人</span><input id="warLead" maxlength="40" placeholder="如：安全运营值班组 / 张工"></label>
+      <label class="field"><span class="flabel">应急联络</span><input id="warContact" maxlength="60" placeholder="如：值班热线 / 应急群号"></label>
+      <label class="field"><span class="flabel">重保截止</span><input id="warEnd" maxlength="30" placeholder="如：2026-12-31 18:00"></label>
+      <div class="form-msg" id="warMsg" role="status"></div>
+    </div>
+    <div class="modal-foot">
+      <a class="btn" href="/api/reports/war-brief" target="_blank" rel="noopener">预览打印战报</a>
+      <a class="btn" href="/api/reports/war-brief?format=doc" download>导出 Word</a>
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-close="warModal">关闭</button>
+      <button type="submit" class="btn primary need-admin" id="warSave">保存</button>
+    </div>
+  </form>
+</div>
+
 <script src="/vendor/echarts.min.js"></script>
 <script src="ui.js"></script>
 <script src="app.js"></script>
 <script src="ops.js"></script>
 <script src="aiuse.js"></script>
 <script src="setup.js"></script>
+<script src="copilot.js"></script>
 </body>
 </html>
