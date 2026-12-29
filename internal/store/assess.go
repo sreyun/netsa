@@ -210,6 +210,8 @@ func (s *Store) Assess(v Visibility) *Assessment {
 	}
 	// 一票否决：存在高置信失陷时总评不高于“危险”，存在疑似失陷或严重暴露面时不高于“较差”
 	high, med := countConfidence(d.comp)
+	a.CompromisedTotal = len(a.Compromised)
+	a.CompromisedHigh = high
 	critExposure := criticalExposure(d)
 	switch {
 	case high > 0:

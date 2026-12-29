@@ -30,7 +30,7 @@ x-logging: &logging
 services:
   netsa:
     # 生产环境强烈建议在 .env 中固定明确版本标签，便于审计与一键回滚，例如：
-    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.0.1
+    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.1.0
     image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
     container_name: netsa
     restart: unless-stopped

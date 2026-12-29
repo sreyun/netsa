@@ -189,6 +189,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/meta", s.meta)
 	mux.HandleFunc("GET /api/overview", cached(2*time.Second, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.Store.Overview()) }))
+	mux.HandleFunc("GET /api/executive", cached(2*time.Second, s.executive))
+	mux.HandleFunc("POST /api/autopilot", s.autopilotSet)
 	mux.HandleFunc("GET /api/timeline", cached(2*time.Second, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.Store.Timeline(clamp(qint(r, "minutes", 60), 1, 31*24*60)))
 	}))

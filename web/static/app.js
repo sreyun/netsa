@@ -3413,6 +3413,7 @@ document.addEventListener('fullscreenchange', () => setTimeout(resizeCharts, 200
   initMapEvents();
   loaders.overview();
   if (typeof loadWarMode === 'function') loadWarMode().catch(console.error);
+  if (typeof loadExecutive === 'function') loadExecutive().catch(console.error);
   streamEnabled = true;
   syncStream();
   openFromHash();

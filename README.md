@@ -35,11 +35,15 @@
 
 ---
 
-## 在线演示与版本亮点（v2.0.1）
+## 在线演示与版本亮点（v2.1.0）
 
 - **在线体验**：https://netsa.demo.sreyun.com （只读体验账号：`demo` / 密码：`sreyun.com@2026`，内置 6 小时入侵剧本与每 2 秒实时攻击模拟器）
 - **思锐云官网**：https://www.sreyun.com · **全产品演示中心**：https://index.demo.sreyun.com
-- **NETSA v2.0 四大核心里程碑**：
+- **NETSA v2.1 未来全景指挥舱与零干预自动驾驶升级**：
+  - **高仿真全链路实时光流拓扑（`GET /api/executive`）**：面向信息中心与管理层全新重构 **Cyber Obsidian HUD（深色战术舱）+ Swiss Aero Glass（浅色航空玻璃）** 双主题视觉体系；以动态 SVG 光纤粒子实时可视化呈现「全域接入 → 多引擎检测大脑 → 证据复核与自学习降噪 → 主动防御闭环与受护资产盾」全链路，支持一键切换「降噪与效能漏斗」视图并点击任意节点下钻。
+  - **可量化 ROI 收益与效率增长矩阵**：基于在线运行数据透明核算「自动化处置与告警压缩比」「累计节省运维工时与等效全职人力（FTE）」「传统人工 45 分钟 vs NETSA 秒级/分钟级响应提速倍数」及「高危阻断与 AI 护航次数」，支持一键复制 3 句话高管运营简报与一键进入沉浸式 **高管汇报模式（`Esc` 退出）**。
+  - **零干预安全自动驾驶三档联动（`POST /api/autopilot`）**：将分散在多页的策略合并为「领航观察 / 智能托管（推荐）/ 全自动防御」三档一键切换，原子联动自学习降噪、低危自动归档、主动 IPS 封禁、高危虚拟补丁与内联 AI 脱敏护栏；同步提供「今日决策焦点（最多 3 项）」与侧边栏实时守护脉搏，显著降低配置门槛并提升日常查看粘性。
+- **NETSA v2.0 四大核心技术底座**：
   - **内联 AI 安全防火墙 & Agentic SOC**：内置/独立 `netsa ai-gateway` 透明反向代理（L1 抗绕过 + L2 混合语义护栏、凭证/PII 动态脱敏与 SSE 流式还原、多轮渐进越狱追踪、**MCP 运行时工具与投毒护栏**）；5 步 ReAct **Agentic SOC 自主调查副驾驶**、**NL2Hunt 自然语言狩猎**、**AI 规则工坊 + 历史日志影子回放**及 **护网重保战情模式（一键导出每日战报）**。
   - **硬核多引擎检测矩阵**：**全品类多字段布尔 Sigma AST**（Linux/Windows/K8s/Web/DNS/Auth/AI 含 `and not filter*`）、**EQL-Lite 跨事件时序因果链**、**零依赖 UEBA 实体基线**（异地切换 + AI Token Z-Score 突增）、**OWASP API Top 10**（BOLA/JWT/GraphQL/Mass Assignment/Swagger）。
   - **主动防御 IPS / SOAR 与 Micro-BAS**：可视化动态 **SOAR 编排与多云连接器**（阿里云 WAF / 腾讯云 EdgeOne / 华为云 WAF / Cloudflare / AD·OIDC 身份熔断 / K8s `NetworkPolicy` 隔离 / IPS / IM 审批）、跨平台 **`netsa guard 2.0`**（Linux `nftables`/`ipset`/`shield` + **原生 Windows Server 防火墙 `winfw`** + YARA-Lite FIM）与零侵入 **Micro-BAS 18 项防护有效性自验证**。

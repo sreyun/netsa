@@ -36,6 +36,10 @@
         <button data-tab="system" data-subtabs="system,notify,setup" data-label="系统管理" id="tabSystem" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>系统管理 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号令牌、规则运营、告警推送、审计链与上线检查</span></button>
       </div>
     </nav>
+  <button type="button" class="side-autopilot" id="sideAutopilot" hidden title="当前安全自动驾驶托管状态（点击回到指挥舱）">
+    <span class="ap-beacon" aria-hidden="true"></span>
+    <span class="side-ap-txt"><b id="sideApLabel">安全自动驾驶</b><small id="sideApSub">自动守护运行中</small></span>
+  </button>
   <button type="button" class="side-collapse" id="sideCollapse" title="收起导航" aria-label="收起导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
 </aside>
 <div class="side-mask" id="sideMask" hidden></div>
@@ -51,6 +55,7 @@
     <span class="threat" id="threatBadge">威胁等级 --</span>
     <span class="live" id="liveDot" title="实时推送连接状态">● 实时</span>
     <span class="clock" id="clock"></span>
+    <button type="button" class="icon-btn exec-btn" id="execViewBtn" title="切换高管汇报模式（沉浸全景流向 + ROI 价值大屏）" aria-label="汇报模式" aria-pressed="false">汇报</button>
     <button type="button" class="icon-btn war-btn" id="warModeBtn" title="护网 / 重保战情模式与每日战报" aria-label="重保模式">重保</button>
     <button type="button" class="icon-btn theme-btn" id="themeToggle" title="切换深色 / 浅色主题" aria-label="切换主题" aria-pressed="false">
       <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -97,8 +102,21 @@
     <a class="btn sm" href="/api/reports/war-brief?format=doc" download>导出 Word</a>
     <button type="button" class="btn sm need-admin" id="warBannerCfg">设置</button>
   </div>
-  <!-- 态势总览 -->
+  <!-- 态势总览（v6 未来科技感高管指挥舱：全息防线护盾 + 全链路动态拓扑 + ROI 价值矩阵 + 今日决策 + 全域态势） -->
   <section id="tab-overview" class="tab active">
+    <div class="exec-hero" id="execHero"></div>
+    <div class="panel cyber-flow-panel" id="cyberFlowPanel">
+      <h3>全链路安全数据流向与主动防御闭环
+        <span class="flow-meta" id="cyberFlowMeta"></span>
+        <span class="seg flow-view-seg" id="cyberFlowView" style="margin-left:auto">
+          <button type="button" data-flow-view="topo" class="active">实时流向拓扑</button>
+          <button type="button" data-flow-view="funnel">降噪与效能漏斗</button>
+        </span>
+      </h3>
+      <div id="cyberFlowBody"></div>
+    </div>
+    <div class="roi-grid" id="roiGrid"></div>
+    <div class="decision-bar" id="decisionBar" hidden></div>
     <div class="situation" id="situation" aria-live="polite"></div>
     <div class="kpis kpis-overview" id="kpis"></div>
     <!-- 统一 8 列栅格：KPI、主体两行、底部一行共用相同的列线，所有面板左右边缘与上下边界对齐 -->
@@ -1239,5 +1257,6 @@ access_log /var/log/nginx/access.log netsa;</pre>
 <script src="aiuse.js"></script>
 <script src="setup.js"></script>
 <script src="copilot.js"></script>
+<script src="executive.js"></script>
 </body>
 </html>

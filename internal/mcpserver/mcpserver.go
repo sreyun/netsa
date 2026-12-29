@@ -37,7 +37,7 @@ type Handler struct {
 // New 创建 NETSA MCP Server 处理器。
 func New(b Backend) *Handler {
 	if b.ServerVersion == "" {
-		b.ServerVersion = "2.0.1"
+		b.ServerVersion = "2.1.0"
 	}
 	return &Handler{b: b}
 }
