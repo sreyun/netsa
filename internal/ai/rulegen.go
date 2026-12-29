@@ -15,7 +15,7 @@ type RuleDraft struct {
 	Category        string   `json:"category"`
 	Severity        string   `json:"severity"` // low | medium | high | critical
 	Phase           string   `json:"phase"`    // recon | exploit | credential | persistence | collection | impact
-	Target          string   `json:"target"`   // uri | path | ua | referer | body | any
+	Target          string   `json:"target"`   // uri | path | ua | referer | any
 	Pattern         string   `json:"pattern"`
 	Keywords        []string `json:"keywords,omitempty"`
 	Methods         []string `json:"methods,omitempty"`
@@ -34,7 +34,7 @@ const ruleDraftPrompt = `你是资深 Web 安全检测规则工程师。根据�
   "category": "漏洞利用 | 命令执行 | SQL注入 | 路径穿越 | SSRF | 反序列化 | WebShell | 信息泄露",
   "severity": "critical | high | medium | low",
   "phase": "exploit | recon | credential | persistence | collection | impact",
-  "target": "uri | path | body | ua | referer | any",
+  "target": "uri | path | ua | referer | any",
   "pattern": "精准的 Go RE2 正则表达式（小写，非空）",
   "keywords": ["用于 AC 快速预筛的 1~3 个必现小写特征字面量"],
   "methods": ["可选，如 POST"],
@@ -168,16 +168,17 @@ func finalizeRuleDraft(d *RuleDraft) {
 		d.Phase = "exploit"
 	}
 	switch strings.ToLower(strings.TrimSpace(d.Target)) {
-	case "uri", "path", "body", "ua", "referer", "any":
+	case "uri", "path", "ua", "referer", "any":
 		d.Target = strings.ToLower(strings.TrimSpace(d.Target))
+	case "body":
+		// detect.Rule 仅支持 uri/path/ua/referer/any；将模型输出的 body 归一化为 any 确保一键上线校验通过
+		d.Target = "any"
 	default:
 		d.Target = "uri"
 	}
 	// 生成 Suricata 与 OpenResty 虚拟补丁一键预览
 	buf := "http.uri"
 	switch d.Target {
-	case "body":
-		buf = "http.request_body"
 	case "ua":
 		buf = "http.user_agent"
 	case "referer":

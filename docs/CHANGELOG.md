@@ -4,6 +4,27 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 2.0.1
+
+全仓库深度代码复查、安全边界加固、前后端交互精修与部署文档全面升级：
+
+- **内联 AI 防火墙与 MCP 运行时护栏精准度与协议修复（`internal/aigw`）**：
+  - **消除 MCP 合法工具名误拦截**：`isBlockedMCPTool` 由子串匹配升级为分隔符归一化词元精确匹配，彻底杜绝 `refresh_cache`、`publish_doc`、`finish_task`、`push_event` 等良性工具被 `"sh"` 误杀，同时精准拦截 `run-command`、`delete-database` 及自定义禁用工具变体。
+  - **消除 18 位普通数字串身份证误报**：`RedactText` 改为仅在通过 GB 11643-1999 校验位核验后才置位 `HasPII`，防止普通 18 位订单号/流水号在 `block` 模式下误触发拦截。
+  - **Anthropic SSE 流式冲刷协议对齐与输出审计扩容**：`StreamRehydrator` 自动感知 OpenAI / Anthropic SSE 帧协议，流末尾冲刷输出原生 `content_block_delta` 帧；流式输出侧审计改为抽取纯 delta 文本（`ExtractSSEDeltaText`），审计有效窗口覆盖扩容至 16 KB 纯文本。
+  - **L2 语义护栏连接复用**：`EvaluateSemantic` 复用共享 `safe.HTTPClient` 并限制响应体读取上限，消除并发请求下的 Transport/FD 泄漏隐患。
+- **Agentic SOC、SOAR、MCP Server 与检测引擎稳定性加固**：
+  - **补齐 `create_suppression` 一键处置闭环与 IM 令牌防重放**：`POST /api/alert/action` 新增 `create_suppression`（自动创建 30 天误报抑制规则），所有写动作即时清理响应缓存避免大屏指标延迟，并为一次性签名 IM 令牌增加有界消费防重放校验（重复提交返回 HTTP 409）。
+  - **AI 规则工坊字段与上线闭环对齐**：统一 `ai/rulegen.go` 与前端 `#rfTarget` 为 `detect.Rule` 支持的 `uri/path/ua/referer/any` 枚举（自动归一化模型输出的 `body` 为 `any`），修复前端上线后未刷新规则列表的问题（`loadRuleOps`）。
+  - **SOAR K8s 标签清洗与自动封禁闭环**：`k8s_isolate` 对 `namespace` 与 `matchLabels` 执行 RFC 1123 标签清洗确保 `NetworkPolicy` 合法；非审批模式下自动封禁兼容双人复核约束避免静默停留在 `pending`。
+  - **防洪峰 OOM 硬上限与竞态修复**：为 `BOLATracker`、`UEBAEngine`、`SequenceEngine` 与 `ClickHouseArchive` 缓冲补充硬上限淘汰保护；补齐 MCP Server `netsa_hunt` 全作用域支持、真实错误审计与合规报告下载文件名白名单、消除 `s.basLast` 读竞态。
+- **Web 控制台交互缺陷修复与视觉对称性升级（`web/static`）**：
+  - **修复重复 DOM ID 碰撞**：将「系统管理 → 操作审计链」的搜索框与导出链接 ID 独立为 `#auditSearch` / `#auditExport`，彻底修复此前与「AI 安全治理」撞车导致审计链搜索与筛选导出失效的问题。
+  - **消除未登录 401 噪音与合规视图一致性**：`loadWarMode()` 改由 `app.js` 认证通过后统一调用；3 套合规检查框架统一渲染层面符合率芯片。
+  - **Micro-BAS 对称卡片布局 + SOAR/多租户快捷闭环**：将 Micro-BAS 指标区重构为“3 张核心总览卡 + 4 列分类进度卡”消除 7 卡孤儿排版；SOAR 编排与多租户列表新增一键「编辑」与「启停」，SOAR 弹窗根据主动作连接器动态显隐表单项大幅缩短操作路径。
+- **Docker Compose 与文档深度完善**：
+  - 强化 `docker-compose.yml`、`docker-compose.demo.yml`、`.env.example` 与 `configs/docker.yaml`：显式隔离网络、强密码校验、零噪声 `healthcheck`、新增可选 `--profile clickhouse` 亿级列式归档与内联 AI 防火墙端口/变量模板；同步全面升级 `README.md` 覆盖安装、配置、启动、6 步验收验证与 15 项生产排障手册。
+
 ## 2.0.0
 
 企业级多租户、亿级 ClickHouse 分层存储、OCSF / MCP 开放生态与多框架合规平台全面落成（Phase 4 全面落地，至此 4 阶段路线图全部交付）：

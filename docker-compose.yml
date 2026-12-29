@@ -1,21 +1,23 @@
 # ============================================================================
-# netsa 生产部署：直接使用华为云 SWR 上发布的镜像，服务器上不需要源码与编译环境。
+# NETSA v2.0 生产级容器编排（amd64 / arm64，开箱零外部依赖，按需通过 profile 扩展）
 #
-# 目录中需要：本文件、configs/docker.yaml（检测配置）、可选的 .env（部署参数，模板见 .env.example）
+# 目录必需文件：docker-compose.yml、configs/docker.yaml、可选 .env（模板见 .env.example）
 #
-#   安装：  cp .env.example .env              # 按注释固定版本、改端口、调内存（可选）
-#           docker compose pull && docker compose up -d
-#   验证：  docker compose ps                 # netsa 显示 healthy
-#           curl -s http://127.0.0.1:8080/healthz
-#           docker compose logs netsa | grep 初始密码    # 管理员 admin 的初始密码，首次登录后须修改
-#   日志：  docker compose logs -f netsa
-#   改配置：编辑 configs/docker.yaml 后 docker compose restart netsa
-#   升级：  修改 .env 中 NETSA_IMAGE 的版本号，docker compose pull && docker compose up -d
-#   回滚：  把 NETSA_IMAGE 改回原来的版本号，docker compose up -d
-#   备份：  docker compose exec netsa /app/netsa backup -c /app/configs/docker.yaml -o /app/state/backup.tar.gz
+#   1. 准备配置：cp .env.example .env                    # 建议固定 NETSA_IMAGE 版本、调整端口与内存
+#   2. 单机启动：docker compose pull && docker compose up -d
+#   3. 启用 PostgreSQL 长期归档（告警 + AI 会话）：
+#                docker compose --profile archive up -d
+#   4. 启用 ClickHouse 亿级列式归档（海量日志/AI 审计冷热分层）：
+#                docker compose --profile clickhouse up -d
+#   5. 健康验证：docker compose ps                        # netsa 显示 healthy
+#                curl -fsS http://127.0.0.1:8080/healthz
+#                docker compose logs netsa | grep 初始密码
+#   6. 改配置：  编辑 configs/docker.yaml 后执行 docker compose restart netsa
+#   7. 升级回滚：修改 .env 中 NETSA_IMAGE 版本号，执行 docker compose pull && docker compose up -d
+#   8. 热备份：  docker compose exec netsa /app/netsa backup -c /app/configs/docker.yaml -o /app/state/backup.tar.gz
 #
-# Windows PowerShell 5.1 不支持 &&，请逐行执行；grep 换成 Select-String。
-# 部署细节、内网离线安装与排障见 docs/deployment.md。
+# Windows PowerShell 5.1 请将 `&&` 拆行执行，`grep` 换为 `Select-String`。
+# 完整离线部署、源码构建与高可用方案见 docs/deployment.md。
 # ============================================================================
 name: netsa
 
@@ -27,64 +29,68 @@ x-logging: &logging
 
 services:
   netsa:
-    # 默认跟随最新发布版本；生产环境建议在 .env 中固定版本便于回滚，例如
-    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.24.1
-    # 内网环境改为私有仓库地址；从源码构建的镜像同样通过该变量指定（docs/deployment.md「从源码构建镜像」）
+    # 生产环境强烈建议在 .env 中固定明确版本标签，便于审计与一键回滚，例如：
+    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.0.1
     image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
     container_name: netsa
     restart: unless-stopped
     command: ["serve", "-c", "/app/configs/docker.yaml"]
-    # 停止时先写完告警归档、原始日志与快照再退出（各有超时，合计可能超过 30 秒）；Docker 默认只等 10 秒，
-    # 之后强制结束，最近一分钟的统计与读取断点会丢
+    # 优雅退出留足 60s：先排空日志队列、刷盘归档/原始日志/快照与读取断点，避免重启丢数据
     stop_grace_period: 60s
 
-    # ---- 容器加固：去掉全部 Linux 能力、禁止提权、根文件系统只读，只有状态卷和 /tmp 可写。
-    # 程序以 uid 10001 运行，监听的端口都高于 1024，不需要任何能力。需要写其他目录时请挂载卷，不要去掉 read_only
+    # ---- 安全加固：最小权限、禁止提权、根文件系统只读（uid 10001，全部端口 > 1024）----
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: ["/tmp:size=64m,mode=1777"]
 
-    # ---- 资源：内存随 storage.max_ips / max_alerts 增长（默认 20 万个 IP 时存活堆约 1.5 GB，峰值约两倍）。
-    # GOMEMLIMIT 让垃圾回收在接近上限时更积极，否则堆内存可能涨到存活数据的两倍被 OOM 杀掉：设为上限的 85% 左右
+    # ---- 资源配额：GOMEMLIMIT 设为 mem_limit 的 ~85%，防止高流量峰值触发容器 OOM ----
     mem_limit: ${NETSA_MEM_LIMIT:-4g}
     pids_limit: 512
 
-    environment:
-      TZ: Asia/Shanghai
-      GOMEMLIMIT: ${NETSA_GOMEMLIMIT:-3400MiB}
-      # 首次启动时管理员 admin 的初始密码；不设置则随机生成并输出在日志中（推荐）
-      NETSA_ADMIN_PASSWORD: ${NETSA_ADMIN_PASSWORD:-}
-      # 告警归档连接串（未设置时不启用归档，不需要数据库），见下方 postgres 服务
-      NETSA_ARCHIVE_DSN: ${NETSA_ARCHIVE_DSN:-}
-      # 周报月报发信口令；NETSA_AI_API_KEY 仅兼容旧部署，模型密钥请在页面「自学习 → 外部模型」中配置
-      NETSA_AI_API_KEY: ${NETSA_AI_API_KEY:-}
-      NETSA_SMTP_PASSWORD: ${NETSA_SMTP_PASSWORD:-} # 仅兼容旧部署：发信服务器与口令请在页面「告警推送 → 推送与报告设置」中填写
+    networks:
+      - netsa-net
 
-    # ---- 端口：冒号左侧是宿主机端口，可在 .env 中修改；右侧固定为 8080 / 5514，与 configs/docker.yaml 一致。
-    #  - 放在 HTTPS 反向代理（nginx、1Panel、宝塔）之后时，建议 NETSA_HTTP_PORT=127.0.0.1:8080，只允许本机代理访问；
-    #  - Docker 发布的端口会绕过 ufw / firewalld：syslog 端口对外可达时，请在页面“数据源 → Syslog 发送端”中开启白名单，
-    #    或设置 NETSA_SYSLOG_PORT=127.0.0.1:5514 只接收本机日志
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      GOMEMLIMIT: ${NETSA_GOMEMLIMIT:-3400MiB}
+      # 首次启动管理员 admin 的初始密码；留空时自动生成高强度随机密码并打印在日志中（推荐）
+      NETSA_ADMIN_PASSWORD: ${NETSA_ADMIN_PASSWORD:-}
+      # 可选：PostgreSQL 归档库 DSN（配合 --profile archive 或外部已有 PostgreSQL）
+      NETSA_ARCHIVE_DSN: ${NETSA_ARCHIVE_DSN:-}
+      # 可选：ClickHouse 亿级列式归档地址与密码（配合 --profile clickhouse 或外部集群）
+      NETSA_CLICKHOUSE_URL: ${NETSA_CLICKHOUSE_URL:-}
+      NETSA_CLICKHOUSE_PASSWORD: ${NETSA_CLICKHOUSE_PASSWORD:-}
+      # 可选：企业授权 License（也可直接在控制台 /upgrade 页面在线激活或上传 .lic）
+      NETSA_LICENSE: ${NETSA_LICENSE:-}
+      NETSA_LICENSE_FILE: ${NETSA_LICENSE_FILE:-}
+      # 可选：多云队列 / 旧部署兼容密钥（推荐直接在页面配置，0600 落盘且永不回显）
+      NETSA_AI_API_KEY: ${NETSA_AI_API_KEY:-}
+      NETSA_SMTP_PASSWORD: ${NETSA_SMTP_PASSWORD:-}
+
+    # ---- 端口映射 ----
+    # - 置于 HTTPS 反向代理（Nginx / 1Panel / 宝塔 / Caddy）之后时，强烈建议设置：
+    #     NETSA_HTTP_PORT=127.0.0.1:8080
+    # - Docker 端口映射会绕过宿主机 ufw/firewalld；Syslog 对外暴露时务必在控制台开启发送端白名单，
+    #   或设为 NETSA_SYSLOG_PORT=127.0.0.1:5514 仅接收本机日志。
+    # - 如在控制台启用内置「内联 AI 安全防火墙」（ai_gateway.listen 需设为 :18090），取消下方 18090 注释。
     ports:
       - "${NETSA_HTTP_PORT:-8080}:8080"
       - "${NETSA_SYSLOG_PORT:-5514}:5514/udp"
       - "${NETSA_SYSLOG_PORT:-5514}:5514/tcp"
+      # - "${NETSA_AIGW_PORT:-127.0.0.1:18090}:18090"
 
-    # 读取 /var/log 下的日志通常需要 adm 组（Debian/Ubuntu 上 gid=4）
+    # 读取 Debian/Ubuntu 宿主机 /var/log 下的只读日志通常需要 adm 组（gid=4）
     group_add:
       - "4"
 
     volumes:
-      # 检测配置（只读）：数据源、对外发布服务清单 exposure、内网网段 geo.intranet、原始日志留存 rawlog 等。
-      # 必须存在：缺少该文件时 Docker 会创建同名空目录，容器无法启动
+      # 检测主配置（只读；文件必须提前存在，否则 Docker 会自动建同名目录导致启动报错）
       - ./configs/docker.yaml:/app/configs/docker.yaml:ro
-      # 宿主机日志（只读）。必须挂载目录而不是单个文件：logrotate 轮转会创建新文件，单文件挂载会一直指向旧文件。
-      # 宿主机没有 /var/log/nginx 时 Docker 会创建一个空目录，不影响运行；不需要时可删掉这一行
+      # 宿主机日志目录（只读；必须挂载目录而非单文件，兼容 logrotate 日志轮转）
       - /var/log/nginx:/logs/nginx:ro
       - /var/log:/logs/host:ro
-      # 可选：自动接入网站日志（configs/docker.yaml 中的 discover 数据源）。按宿主机原路径只读挂载，只挂载用到的面板；
-      # 容器以 uid 10001 运行，文件需要可读（读不到站点配置时按日志文件名推断站点名）。
-      # 已挂载目录中的其他日志，也可以在页面“数据源 → 添加数据源”中直接添加（先试读再添加，不用重启）
+      # 可选：面板自动发现全部网站日志（配合 configs/docker.yaml 中 discover: auto）
       # 1Panel：
       # - /opt/1panel/apps/openresty/openresty/www/sites:/opt/1panel/apps/openresty/openresty/www/sites:ro
       # 宝塔：
@@ -95,26 +101,24 @@ services:
       # - /etc/nginx:/etc/nginx:ro
       # - /var/log/nginx:/var/log/nginx:ro
       # - /usr/local/etc/nginx-ui:/usr/local/etc/nginx-ui:ro
-      # 可选：MaxMind GeoLite2 数据库（获得精确经纬度与 ASN）
+      # 可选：离线 MaxMind GeoLite2 精确经纬度与 ASN 库（镜像已内置 ip2region）
       # - ./data/GeoLite2-City.mmdb:/app/data/GeoLite2-City.mmdb:ro
       # - ./data/GeoLite2-ASN.mmdb:/app/data/GeoLite2-ASN.mmdb:ro
-      # 状态卷：账号、快照、原始日志留存、审计链，以及页面上的配置（机器人、数据源、白名单……）
+      # 持久化状态卷：账号、快照、原始日志、防篡改审计链、AI 会话、SOAR 剧本、多租户与页面配置
       - netsa-state:/app/state
 
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       start_period: 30s
       retries: 3
     logging: *logging
 
-  # ---- 可选：告警归档数据库（PostgreSQL 18，pgvector 镜像），默认不启动。启用方法：
-  #   1. 在 .env 中写入（两处密码相同，使用强密码；含 @ : / ? # 时连接串中需 URL 编码）：
-  #        POSTGRES_PASSWORD=强密码
-  #        NETSA_ARCHIVE_DSN=postgres://netsa:强密码@postgres:5432/netsa?sslmode=disable
-  #   2. docker compose --profile archive up -d
-  # 已有 PostgreSQL 时不需要这个服务，把 NETSA_ARCHIVE_DSN 指向现有数据库即可。
+  # ---- 可选 Profile [archive]：PostgreSQL 18 长期归档（告警历史 + AI 推理会话）----
+  # 启用步骤：
+  #   1. 在 .env 设置 POSTGRES_PASSWORD 与 NETSA_ARCHIVE_DSN（特殊字符需 URL 编码）
+  #   2. 执行：docker compose --profile archive up -d
   postgres:
     image: ${PG_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18}
     container_name: netsa-postgres
@@ -122,14 +126,16 @@ services:
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     mem_limit: ${PG_MEM_LIMIT:-2g}
+    pids_limit: 256
+    networks:
+      - netsa-net
     environment:
       POSTGRES_USER: netsa
       POSTGRES_DB: netsa
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-      TZ: Asia/Shanghai
-    # 不映射端口，只允许同一 compose 网络中的 netsa 访问；需要用外部工具连接时可加 "127.0.0.1:5432:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请先在 .env 中设置强密码 POSTGRES_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    # 默认不暴露端口至宿主机，仅 netsa-net 内网互通；如需运维直连请限定 127.0.0.1:5432:5432
     volumes:
-      # PostgreSQL 18 镜像的数据目录为 /var/lib/postgresql/18/docker，数据卷须挂载到 /var/lib/postgresql
       - netsa-pg18:/var/lib/postgresql
     shm_size: 256mb
     healthcheck:
@@ -139,6 +145,46 @@ services:
       retries: 5
     logging: *logging
 
+  # ---- 可选 Profile [clickhouse]：ClickHouse 亿级/日列式冷热分层归档 ----
+  # 启用步骤：
+  #   1. 在 .env 设置 CLICKHOUSE_PASSWORD、NETSA_CLICKHOUSE_URL=http://clickhouse:8123 与 NETSA_CLICKHOUSE_PASSWORD
+  #   2. 执行：docker compose --profile clickhouse up -d
+  clickhouse:
+    image: ${CH_IMAGE:-clickhouse/clickhouse-server:24.8-alpine}
+    container_name: netsa-clickhouse
+    profiles: ["clickhouse"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${CH_MEM_LIMIT:-2g}
+    pids_limit: 512
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    networks:
+      - netsa-net
+    environment:
+      CLICKHOUSE_DB: netsa
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-netsa}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请先在 .env 中设置强密码 CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      TZ: ${TZ:-Asia/Shanghai}
+    # 仅 netsa-net 内部 8123 通信，不向公网暴露
+    volumes:
+      - netsa-clickhouse:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8123/ping"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    logging: *logging
+
+networks:
+  netsa-net:
+    driver: bridge
+
 volumes:
   netsa-state:
   netsa-pg18:
+  netsa-clickhouse:

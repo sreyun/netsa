@@ -257,6 +257,10 @@ func (c *ClickHouseArchive) loop(ctx context.Context) {
 		}
 	}
 
+	maxBuf := c.opt.BatchSize * 4
+	if maxBuf < 4000 {
+		maxBuf = 4000
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -265,11 +269,22 @@ func (c *ClickHouseArchive) loop(ctx context.Context) {
 			cancel()
 			return
 		case a := <-c.q:
+			if len(alertBuf) >= maxBuf {
+				// ClickHouse 持续不可用时丢弃最老批次，确保内存绝对有界
+				drop := len(alertBuf) / 2
+				alertBuf = append(alertBuf[:0], alertBuf[drop:]...)
+				c.dropped.Add(int64(drop))
+			}
 			alertBuf = append(alertBuf, a)
 			if len(alertBuf) >= c.opt.BatchSize {
 				flush(ctx)
 			}
 		case s := <-c.aiq:
+			if len(aiBuf) >= maxBuf {
+				drop := len(aiBuf) / 2
+				aiBuf = append(aiBuf[:0], aiBuf[drop:]...)
+				c.dropped.Add(int64(drop))
+			}
 			aiBuf = append(aiBuf, s)
 			if len(aiBuf) >= c.opt.BatchSize {
 				flush(ctx)

@@ -1003,6 +1003,7 @@ async function loadCompliance(force) {
   if (!force && Date.now() - cpLoaded < 60000) return; // 合规检查包含完整性校验，1 分钟内不重复计算
   const r = await api('/api/compliance/mlps');
   cpLoaded = Date.now();
+  if ($('#cpStdTitle')) $('#cpStdTitle').textContent = r.standard || '等保 2.0 三级';
   $('#cpTime').textContent = `检查时间 ${fmtTime(r.generated)}`;
   $('#cpSummary').innerHTML = `<div class="cp-rate"><b>${pctText(r.rate)}</b><span>技术项符合率</span></div>
     <div class="cp-counts"><span class="nt-on">符合 ${r.pass}</span><span class="nt-warn">部分符合 ${r.partial}</span><span class="lv-critical">不符合 ${r.fail}</span><span class="muted">不适用 ${r.na}</span></div>
@@ -1164,9 +1165,9 @@ $('#tokTable').addEventListener('click', async (e) => {
 // ---------------- 操作审计 ----------------
 function auditQS(limit) {
   const p = new URLSearchParams({ limit });
-  if ($('#auSearch').value.trim()) p.set('q', $('#auSearch').value.trim());
-  if ($('#auAction').value) p.set('action', $('#auAction').value);
-  if ($('#auFailed').checked) p.set('failed', '1');
+  if ($('#auditSearch')?.value.trim()) p.set('q', $('#auditSearch').value.trim());
+  if ($('#auAction')?.value) p.set('action', $('#auAction').value);
+  if ($('#auFailed')?.checked) p.set('failed', '1');
   return p;
 }
 async function loadAudit() {
@@ -1177,20 +1178,20 @@ async function loadAudit() {
     list = r.entries;
     const st = r.stats || {};
     $('#auditInfo').textContent = `共 ${num(st.entries)} 条，留存 ${st.retention_days ? st.retention_days + ' 天' : '永久'}${zero(st.oldest) ? '' : `，最早 ${fmtShort(st.oldest)}`}；以 SHA-256 哈希链防篡改，最多显示 300 条`;
-    $('#auExport').href = '/api/audit/export?' + auditQS(100000) + '&format=csv';
+    if ($('#auditExport')) $('#auditExport').href = '/api/audit/export?' + auditQS(100000) + '&format=csv';
   } else {
     list = await api('/api/auth/audit?limit=100');
     $('#auVerify').hidden = true;
-    $('#auExport').hidden = true;
+    if ($('#auditExport')) $('#auditExport').hidden = true;
   }
-  $('#auditTable').innerHTML = `<thead><tr>${meta.audit ? '<th class="num">序号</th>' : ''}<th>时间</th><th>账号</th><th>来源 IP</th><th>操作</th><th>结果</th><th>详情 / 客户端</th></tr></thead><tbody>${list.map((a) => `<tr>
-    ${meta.audit ? `<td class="num muted" title="${esc(a.hash || '')}">${a.seq}</td>` : ''}<td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${esc(a.user)}</td><td class="mono">${esc(a.ip)}</td>
+  $('#auditTable').innerHTML = `<thead><tr>${meta.audit ? '<th class="num nowrap">序号</th>' : ''}<th class="nowrap">时间</th><th class="nowrap">账号</th><th class="nowrap">来源 IP</th><th class="nowrap">操作</th><th class="nowrap">结果</th><th>详情 / 客户端</th></tr></thead><tbody>${list.map((a) => `<tr>
+    ${meta.audit ? `<td class="num nowrap muted" title="${esc(a.hash || '')}">${a.seq}</td>` : ''}<td class="nowrap muted">${esc(fmtShort(a.time))}</td><td class="nowrap">${esc(a.user)}</td><td class="mono nowrap">${esc(a.ip)}</td>
     <td class="nowrap">${esc(a.action || '登录')}</td>
-    <td>${a.ok ? '<span class="nt-on">成功</span>' : `<span class="nt-err-inline">失败</span> <span class="muted">${esc(a.reason || '')}</span>`}</td>
+    <td class="nowrap">${a.ok ? '<span class="nt-on">成功</span>' : `<span class="nt-err-inline">失败</span> <span class="muted">${esc(a.reason || '')}</span>`}</td>
     <td class="muted evidence">${esc(a.detail || (a.ok ? a.reason : '') || a.agent || '')}</td></tr>`).join('') || empty(7, '暂无记录')}</tbody>`;
 }
 let auDebounce;
-$('#auSearch').addEventListener('input', () => { clearTimeout(auDebounce); auDebounce = setTimeout(() => loadAudit().catch(console.error), 300); });
+$('#auditSearch')?.addEventListener('input', () => { clearTimeout(auDebounce); auDebounce = setTimeout(() => loadAudit().catch(console.error), 300); });
 ['#auAction', '#auFailed'].forEach((s) => $(s).addEventListener('change', () => loadAudit().catch(console.error)));
 $('#auVerify').addEventListener('click', () => ntBusy($('#auVerify'), async () => {
   $('#auVerifyMsg').textContent = '校验中…';
@@ -1237,11 +1238,11 @@ async function loadLearn() {
     ['研判样本', num(r.cases), `确认攻击 ${num(r.tp)} · 误报 ${num(r.fp)}`, '#3a8bff'],
     // 不需要人工结论、直接从原始日志与 AI 研判学到的内容
     ['日志自动学习', num(nets.length + atk.auto_total + atk.campaigns.length + atk.learned_rules.length + prof.mature + products),
-      `内网段 ${num(nets.length)} · 攻击源 ${num(atk.auto_total)} · 活动 ${num(atk.campaigns.length)} · 观察规则 ${num(atk.learned_rules.length)} · 参数 ${num(prof.mature)}`, 'var(--accent)'],
+      `内网 ${num(nets.length)} · 攻击源 ${num(atk.auto_total)} · 规则 ${num(atk.learned_rules.length)} · 参数 ${num(prof.mature)}`, 'var(--accent)'],
     ['自动生效校准', num(r.applied.rule + r.applied.target + (r.applied.feed || 0) + r.applied.escalated),
       enabled ? `下调 ${num(r.applied.rule + r.applied.target + (r.applied.feed || 0))} · 升级 ${num(r.applied.escalated)} 次` : '未启用自学习', '#52c41a'],
     ['自我纠错 / 归档', num(loop.revoked + loop.rules_off + loop.retracted + (loop.nets_off || 0) + loop.archived),
-      `撤销 ${num(loop.revoked)} · 停用规则 ${num(loop.rules_off)} · 自动归档 ${num(loop.archived)}`, '#b37feb'],
+      `撤销 ${num(loop.revoked)} · 停用 ${num(loop.rules_off)} · 归档 ${num(loop.archived)}`, '#b37feb'],
     ['待确认建议', num(r.suggestions.length), '采纳后创建误报抑制', r.suggestions.length ? '#faad14' : '#52c41a'],
     ['平台安全异常', num(r.anomalies.length), r.options.sentinel ? '最近 100 条监测' : '已关闭', r.anomalies.length ? 'var(--critical)' : '#52c41a'],
     ['合规符合率', lastComp ? Math.round(lastComp.rate * 100) + '%' : '—', lastComp ? `不符合 ${num(lastComp.fail)} 项 · ${esc(fmtShort(lastComp.time))}` : (r.options.compliance ? '启动约 30 分钟后首检' : '已关闭'), lastComp && lastComp.fail ? '#faad14' : '#52c41a'],

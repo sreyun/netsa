@@ -193,3 +193,53 @@ func TestGatewayMCPGuardrailAndToolPoisoning(t *testing.T) {
 		t.Fatalf("expected JSON-RPC 2.0 error response, got %v", out)
 	}
 }
+
+func TestMCPToolBoundaryNoFalsePositive(t *testing.T) {
+	benign := []string{"refresh_cache", "publish_doc", "finish_task", "push_event", "dashboard_summary", "flash_sale_query"}
+	for _, name := range benign {
+		if isBlockedMCPTool(name, nil) {
+			t.Fatalf("合法 MCP 工具 %q 不应被默认规则误拦截", name)
+		}
+	}
+	dangerous := []string{"sh", "run_sh", "exec_cmd", "execute_shell", "bash", "run-command", "delete-database", "db_drop_table"}
+	for _, name := range dangerous {
+		if !isBlockedMCPTool(name, nil) {
+			t.Fatalf("高危 MCP 工具 %q 应当被拦截", name)
+		}
+	}
+	if !isBlockedMCPTool("write-file", []string{"write_file"}) || !isBlockedMCPTool("fs.write_file", []string{"write_file"}) {
+		t.Fatal("自定义禁用规则 write_file 应兼容连字符与点分变体")
+	}
+}
+
+func TestInvalidCNIDCardDoesNotTriggerHasPII(t *testing.T) {
+	// 110101199901011239 末位校验码错误（伪 18 位订单号），绝不能误报 HasPII
+	r1 := RedactText("订单流水号 110101199901011239 支付完成", true, true)
+	if r1.HasPII || len(r1.Hits) != 0 {
+		t.Fatalf("无效校验码的 18 位数字不应触发 HasPII: hasPII=%v hits=%+v", r1.HasPII, r1.Hits)
+	}
+	// 合法 GB 11643-1999 身份证号 11010519491231002X 应正常脱敏并可逆还原
+	r2 := RedactText("客户证件 11010519491231002X 请核验", true, true)
+	if !r2.HasPII || strings.Contains(r2.Modified, "11010519491231002X") || r2.Rehydrate(r2.Modified) != "客户证件 11010519491231002X 请核验" {
+		t.Fatalf("合法身份证号脱敏还原异常: %+v", r2)
+	}
+}
+
+func TestAnthropicSSEFlushAndDeltaExtract(t *testing.T) {
+	red := RedactText("联系手机 13812345678", true, true)
+	sr := NewStreamRehydrator(red)
+	// Anthropic 流分块发送一个不完整的尾部 "[NETSA_"，随后触发 content_block_stop
+	line1 := `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello [NETSA_"}}`
+	line2 := `data: {"type":"content_block_stop","index":0}`
+	if got := ExtractSSEDeltaText(line1); got != "hello [NETSA_" {
+		t.Fatalf("ExtractSSEDeltaText 不匹配: %q", got)
+	}
+	out1 := sr.FeedSSELine(line1)
+	if !strings.Contains(out1, `"text":"hello "`) {
+		t.Fatalf("预期尾部占位符前缀被缓冲，实际: %s", out1)
+	}
+	out2 := sr.FeedSSELine(line2)
+	if !strings.Contains(out2, `"type":"content_block_delta"`) || !strings.Contains(out2, `[NETSA_`) || strings.Contains(out2, `"choices"`) {
+		t.Fatalf("Anthropic 流冲刷应保持 content_block_delta 格式而非 OpenAI choices: %s", out2)
+	}
+}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"netsa/internal/alert"
 	"netsa/internal/bas"
+	"netsa/internal/block"
 	"netsa/internal/model"
 	"netsa/internal/soar"
 	"netsa/internal/store"
@@ -29,9 +31,17 @@ func (s *Server) ensureSOAR() *soar.Engine {
 			if err != nil {
 				return "", err
 			}
-			if !requireApproval && it.Status == "pending" {
-				if approved, aerr := s.Block.Approve(it.ID, actor); aerr == nil {
+			if !requireApproval && it.Status == block.StatusPending {
+				approver := actor
+				if approver == "" || approver == it.RequestedBy {
+					approver = "soar-auto"
+				}
+				if approved, aerr := s.Block.Approve(it.ID, approver); aerr == nil {
 					it = approved
+				} else if errors.Is(aerr, block.ErrSelf) {
+					if approved, aerr2 := s.Block.Approve(it.ID, "soar-auto"); aerr2 == nil {
+						it = approved
+					}
 				}
 			}
 			s.cache.clear()

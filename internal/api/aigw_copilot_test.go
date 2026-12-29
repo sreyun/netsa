@@ -70,12 +70,35 @@ func TestAIGatewayHuntRuleForgeAndWarRoom(t *testing.T) {
 		t.Fatalf("unexpected war brief DOC: code=%d ct=%s", rec.Code, rec.Header().Get("Content-Disposition"))
 	}
 
-	// 5. IM 快捷审批令牌签名与防伪造校验
+	// 5. IM 快捷审批令牌签名、防伪造与防重放校验 + create_suppression 动作闭环
 	tok := s.SignIMAction("mark_fp", "203.0.113.5", 999)
 	if _, err := alert.VerifyActionToken(s.actionSecret(), tok, time.Now()); err != nil {
 		t.Fatalf("VerifyActionToken failed: %v", err)
 	}
 	if _, err := alert.VerifyActionToken(s.actionSecret(), tok+"tampered", time.Now()); err == nil {
 		t.Fatal("expected tampered token rejection")
+	}
+
+	// create_suppression 动作执行
+	if s.Suppress != nil {
+		supBody := `{"action":"create_suppression","rule_id":"sqli-union","target":"/api/search","reason":"AI 深度调查确认为搜索关键字误报"}`
+		rec = do(h, http.MethodPost, "/api/alert/action", supBody, admin)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("create_suppression action failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// 一次性令牌消费后再次提交必须返回 409 Conflict 防重放
+	supTok := s.SignIMAction("create_suppression", "/healthz", 0)
+	tokReq, _ := json.Marshal(map[string]any{"token": supTok, "rule_id": "xss-script", "reason": "健康检查误报"})
+	if s.Suppress != nil {
+		rec1 := do(h, http.MethodPost, "/api/alert/action", string(tokReq), admin)
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("first token action expected 200, got %d %s", rec1.Code, rec1.Body.String())
+		}
+		rec2 := do(h, http.MethodPost, "/api/alert/action", string(tokReq), admin)
+		if rec2.Code != http.StatusConflict {
+			t.Fatalf("replayed token expected 409 Conflict, got %d %s", rec2.Code, rec2.Body.String())
+		}
 	}
 }

@@ -291,13 +291,11 @@ $('#rfForm')?.addEventListener('submit', (e) => {
         phase: $('#rfPhase').value,
         target: $('#rfTarget').value,
         pattern,
-        keywords: splitCSV($('#rfKeywords').value),
         shadow: $('#rfShadow').checked,
-        enabled: true,
       });
       closeModal('rfModal');
       ui.toast(`规则 ${id} 已${$('#rfShadow').checked ? '以影子模式' : ''}热加载上线`, 'ok');
-      if (typeof loadManagedRules === 'function') loadManagedRules().catch(console.error);
+      if (typeof loadRuleOps === 'function') loadRuleOps().catch(console.error);
     } catch (err) { setMsg('#rfMsg', err.message); }
   });
 });
@@ -358,8 +356,7 @@ $('#warForm')?.addEventListener('submit', (e) => {
   });
 });
 
-// 启动初始化时拉取重保战情状态
-setTimeout(() => { loadWarMode().catch(() => {}); }, 250);
+// 重保战情状态由 app.js init() 认证完成后统一触发 loadWarMode()，避免未登录时产生 401 噪音
 
 // ---------------- 6. Phase 2: UEBA 实体基线与全品类 Sigma AST / 时序 / API 引擎观测 ----------------
 async function loadUEBA() {
@@ -426,12 +423,12 @@ async function loadSOAR() {
       if (tr.only_ai_risk) conds.push('仅 AI 风险');
       if ((tr.categories || []).length) conds.push(tr.categories.join('/'));
       const acts = (b.actions || []).map((a) => `<span class="chip">${esc(SOAR_ACT_LABEL[a.type] || a.type)}${a.vendor ? `·${esc(a.vendor)}` : ''}</span>`).join('');
-      return `<tr><td><b>${esc(b.name)}</b><div class="mono muted">${esc(b.id)}</div></td>
-        <td><span class="badge ${b.enabled ? 'lv-low bg-low' : 'lv-info bg-info'}">${b.enabled ? '已启用' : '停用'}</span></td>
+      return `<tr${b.enabled ? '' : ' class="muted"'}><td><b>${esc(b.name)}</b><div class="mono muted">${esc(b.id)}</div></td>
+        <td><span class="badge ${b.enabled ? 'lv-low bg-low' : 'lv-info bg-info'}">${b.enabled ? '已启用' : '已停用'}</span></td>
         <td class="muted">${esc(conds.join(' · '))}</td>
         <td><div class="cell-chips">${acts}</div></td>
         <td class="muted">${b.require_approval ? '需审批' : '自动执行'} · ${num(b.cooldown_minutes || 30)}m</td>
-        <td class="nowrap"><button type="button" class="btn sm" data-soar-dry="${esc(b.id)}">模拟演练</button>${isAdmin() ? ` <button type="button" class="btn sm danger" data-soar-del="${esc(b.id)}">删除</button>` : ''}</td></tr>`;
+        <td class="nowrap"><button type="button" class="btn sm" data-soar-dry="${esc(b.id)}">演练</button>${isAdmin() ? ` <button type="button" class="btn sm" data-soar-toggle="${esc(b.id)}">${b.enabled ? '停用' : '启用'}</button> <button type="button" class="btn sm" data-soar-edit="${esc(b.id)}">编辑</button> <button type="button" class="btn sm danger" data-soar-del="${esc(b.id)}">删除</button>` : ''}</td></tr>`;
     }).join('') || empty(6, '尚未配置动态 SOAR 剧本：点击右上角「新建 SOAR 剧本」编排云防火墙、身份熔断、K8s 隔离与 IPS 联动')
   }</tbody>`;
   $('#soarRunInfo').textContent = runs.length ? `最近 ${num(Math.min(runs.length, 15))} 条` : '';
@@ -451,27 +448,73 @@ if (typeof loaders === 'object' && loaders.protect) {
   loaders.protect = () => Promise.allSettled([Promise.resolve(_origProt()), loadSOAR()]);
 }
 
-$('#soarAddBtn')?.addEventListener('click', () => {
-  $('#soarID').value = '';
-  $('#soarName').value = '';
-  $('#soarCats').value = '';
-  $('#soarTarget').value = '24';
-  $('#soarEndpoint').value = '';
+function syncSoarFields() {
+  const t = $('#soarActType')?.value || 'block_ip';
+  const ext = t === 'cloud_waf_block' || t === 'identity_revoke' || t === 'k8s_isolate';
+  if ($('#soarVendorRow')) $('#soarVendorRow').hidden = !ext;
+  if ($('#soarEndpointRow')) $('#soarEndpointRow').hidden = !ext;
+  if ($('#soarSecretRow')) $('#soarSecretRow').hidden = !ext;
+  if ($('#soarAlsoIMRow')) $('#soarAlsoIMRow').hidden = t === 'im_notify';
+  const lbl = $('#soarTargetLabel'), inp = $('#soarTarget'), row = $('#soarTargetRow');
+  if (row && lbl && inp) {
+    if (t === 'im_notify' || t === 'identity_revoke') {
+      row.hidden = true;
+    } else {
+      row.hidden = false;
+      if (t === 'block_ip' || t === 'cloud_waf_block') {
+        lbl.textContent = '封禁时长（小时）';
+        inp.placeholder = '24';
+      } else if (t === 'k8s_isolate') {
+        lbl.textContent = 'K8s 命名空间';
+        inp.placeholder = 'default';
+      } else if (t === 'assign_incident') {
+        lbl.textContent = '指派负责人';
+        inp.placeholder = '留空不改负责人';
+      }
+    }
+  }
+}
+$('#soarActType')?.addEventListener('change', syncSoarFields);
+
+function openSoarModal(pb) {
+  const editing = !!pb;
+  if ($('#soarModalTitle')) $('#soarModalTitle').textContent = editing ? `编辑 SOAR 剧本 · ${pb.id}` : '新建 SOAR 自动化响应剧本';
+  $('#soarID').value = editing ? pb.id : '';
+  $('#soarID').readOnly = editing;
+  $('#soarName').value = editing ? pb.name : '';
+  const tr = (editing && pb.trigger) || {};
+  $('#soarSev').value = tr.min_severity || 'high';
+  $('#soarCD').value = (editing && pb.cooldown_minutes) || 30;
+  $('#soarCats').value = (tr.categories || []).join(', ');
+  $('#soarEnabled').checked = editing ? !!pb.enabled : true;
+  $('#soarProven').checked = editing ? !!tr.only_proven : true;
+  $('#soarAIRisk').checked = editing ? !!tr.only_ai_risk : false;
+  $('#soarApproval').checked = editing ? !!pb.require_approval : true;
+  const acts = (editing && pb.actions) || [];
+  const mainAct = acts[0] || { type: 'block_ip', vendor: 'generic', ttl_hours: 24 };
+  $('#soarActType').value = mainAct.type || 'block_ip';
+  $('#soarVendor').value = mainAct.vendor || 'generic';
+  $('#soarTarget').value = mainAct.target || (mainAct.ttl_hours ? String(mainAct.ttl_hours) : '24');
+  $('#soarEndpoint').value = mainAct.endpoint || '';
   $('#soarSecret').value = '';
-  setMsg('#soarMsg', '');
+  $('#soarAlsoIM').checked = editing ? acts.slice(1).some((a) => a.type === 'im_notify') : true;
+  syncSoarFields();
+  setMsg('#soarMsg', editing && mainAct.has_secret ? '提示：已保存鉴权密钥，留空提交将保留原密钥' : '', editing && mainAct.has_secret);
   openModal('soarModal');
-});
+}
+$('#soarAddBtn')?.addEventListener('click', () => openSoarModal(null));
 $('#soarForm')?.addEventListener('submit', (e) => {
   e.preventDefault();
   const type = $('#soarActType').value;
+  const ext = type === 'cloud_waf_block' || type === 'identity_revoke' || type === 'k8s_isolate';
   const targetVal = $('#soarTarget').value.trim();
   const primary = {
     type,
-    vendor: $('#soarVendor').value,
-    endpoint: $('#soarEndpoint').value.trim(),
-    secret: $('#soarSecret').value.trim(),
+    vendor: ext ? $('#soarVendor').value : '',
+    endpoint: ext ? $('#soarEndpoint').value.trim() : '',
+    secret: ext ? $('#soarSecret').value.trim() : '',
     target: targetVal,
-    ttl_hours: Number(targetVal) || 24,
+    ttl_hours: (type === 'block_ip' || type === 'cloud_waf_block') ? (Number(targetVal) || 24) : 0,
   };
   const actions = [primary];
   if ($('#soarAlsoIM').checked && type !== 'im_notify') actions.push({ type: 'im_notify' });
@@ -499,12 +542,27 @@ $('#soarForm')?.addEventListener('submit', (e) => {
 });
 $('#soarTable')?.addEventListener('click', async (e) => {
   const dry = e.target.closest('[data-soar-dry]');
+  const ed = e.target.closest('[data-soar-edit]');
+  const tog = e.target.closest('[data-soar-toggle]');
   const del = e.target.closest('[data-soar-del]');
   if (dry) {
     ntBusy(dry, async () => {
       try {
         const res = await api(`/api/soar/playbooks/${encodeURIComponent(dry.dataset.soarDry)}/run`, 'POST', { ip: '198.51.100.88', dry_run: true });
         ui.toast(`演练完成：${res.steps ? res.steps.length : 0} 个节点验证通过`, 'ok');
+        await loadSOAR();
+      } catch (err) { ui.toast(err.message, 'err'); }
+    });
+  } else if (ed) {
+    const pb = (soarState.playbooks || []).find((x) => x.id === ed.dataset.soarEdit);
+    if (pb) openSoarModal(pb);
+  } else if (tog) {
+    const pb = (soarState.playbooks || []).find((x) => x.id === tog.dataset.soarToggle);
+    if (!pb) return;
+    ntBusy(tog, async () => {
+      try {
+        await api('/api/soar/playbooks', 'POST', { ...pb, enabled: !pb.enabled });
+        ui.toast(`剧本「${pb.name}」已${pb.enabled ? '停用' : '启用'}`, 'ok');
         await loadSOAR();
       } catch (err) { ui.toast(err.message, 'err'); }
     });
@@ -522,16 +580,20 @@ function renderBAS(rep) {
   if (!rep) return;
   $('#basSummary').textContent = `${rep.summary}（耗时 ${num(rep.duration_ms || 0)}ms · ${fmtShort(rep.run_at)}）`;
   const gradeClr = rep.score >= 90 ? 'var(--low)' : rep.score >= 75 ? 'var(--accent)' : 'var(--high)';
-  $('#basMetrics').innerHTML = [
-    ['综合防护评分', `${num(rep.score)} 分 · ${rep.grade} 级`, gradeClr],
-    ['攻击检出率', `${num(rep.detected)} / ${num(rep.total)}`, 'var(--hl)'],
-    ['主动阻断/护栏就绪', `${num(rep.blocked)} 项`, 'var(--accent)'],
-    ...(rep.by_category || []).map((c) => [c.category, `${c.detected}/${c.total} (${c.rate}%)`, c.rate === 100 ? 'var(--low)' : 'var(--medium)']),
-  ].map(([l, v, c]) => `<div class="aigw-m"><span>${esc(l)}</span><b style="color:${c}">${esc(v)}</b></div>`).join('');
-  $('#basTable').innerHTML = `<thead><tr><th>维度</th><th>攻防仿真向量</th><th>技术编号</th><th>检出状态</th><th>阻断/护栏</th><th>命中规则与详情</th><th>改进建议</th></tr></thead><tbody>${
-    (rep.results || []).map((x) => `<tr><td><span class="chip">${esc(x.category)}</span></td><td><b>${esc(x.name)}</b></td><td class="mono muted">${esc(x.technique)}</td>
-      <td><span class="badge ${x.detected ? 'lv-low bg-low' : 'lv-critical bg-critical'}">${x.detected ? '已检出' : '漏报'}</span></td>
-      <td><span class="badge ${x.blocked ? 'lv-low bg-low' : 'lv-info bg-info'}">${x.blocked ? '已阻断' : '仅检测'}</span></td>
+  const topCards = [
+    ['综合防护评分', `${num(rep.score)} 分 · ${rep.grade} 级`, `检测覆盖 70% + 阻断护栏 30%`, gradeClr],
+    ['攻击向量检出率', `${num(rep.detected)} / ${num(rep.total)}`, `覆盖率 ${rep.total ? Math.round((rep.detected * 100) / rep.total) : 0}%（零侵入纯内存）`, 'var(--hl)'],
+    ['主动阻断与护栏就绪', `${num(rep.blocked)} / ${num(rep.total)}`, `虚拟补丁：${rep.shield_mode || 'observe'} · AI 防火墙：${rep.ai_enforce_mode || 'off'}`, 'var(--accent)'],
+  ].map(([l, v, sub, c]) => `<div class="aigw-m bas-hero"><span>${esc(l)}</span><b style="color:${c}">${esc(v)}</b><small class="muted">${esc(sub)}</small></div>`).join('');
+  const catCards = (rep.by_category || []).map((c) => {
+    const clr = c.rate === 100 ? 'var(--ok)' : c.rate >= 75 ? 'var(--accent)' : 'var(--high)';
+    return `<div class="aigw-m bas-cat"><div class="bas-cat-head"><span>${esc(c.category)}</span><b style="color:${clr}">${c.detected}/${c.total} · ${c.rate}%</b></div><div class="bas-bar"><i style="width:${Math.min(100, c.rate)}%;background:${clr}"></i></div></div>`;
+  }).join('');
+  $('#basMetrics').innerHTML = `<div class="bas-summary">${topCards}</div>${catCards ? `<div class="bas-cats">${catCards}</div>` : ''}`;
+  $('#basTable').innerHTML = `<thead><tr><th class="nowrap">维度</th><th>攻防仿真向量</th><th class="nowrap">技术编号</th><th class="nowrap">检出状态</th><th class="nowrap">阻断/护栏</th><th>命中规则与详情</th><th>改进建议</th></tr></thead><tbody>${
+    (rep.results || []).map((x) => `<tr><td class="nowrap"><span class="chip">${esc(x.category)}</span></td><td><b>${esc(x.name)}</b></td><td class="mono nowrap muted">${esc(x.technique)}</td>
+      <td class="nowrap"><span class="badge ${x.detected ? 'lv-low bg-low' : 'lv-critical bg-critical'}">${x.detected ? '已检出' : '漏报'}</span></td>
+      <td class="nowrap"><span class="badge ${x.blocked ? 'lv-low bg-low' : 'lv-info bg-info'}">${x.blocked ? '已阻断' : '仅检测'}</span></td>
       <td class="muted">${esc(x.detail)}</td><td class="muted">${esc(x.remediation || '—')}</td></tr>`).join('')
   }</tbody>`;
 }
@@ -567,26 +629,28 @@ let curCompFW = 'mlps';
 async function loadComplianceFramework(fw) {
   curCompFW = fw || curCompFW || 'mlps';
   $$('#cpFramework button').forEach((b) => b.classList.toggle('active', b.dataset.fw === curCompFW));
-  const url = curCompFW === 'mlps' ? '/api/compliance/mlps' : `/api/compliance/frameworks?framework=${encodeURIComponent(curCompFW)}`;
+  if (curCompFW === 'mlps' && typeof loadCompliance === 'function') {
+    await loadCompliance(true);
+    return;
+  }
+  const url = `/api/compliance/frameworks?framework=${encodeURIComponent(curCompFW)}`;
   let r;
   try { r = await api(url); } catch (err) { ui.toast(err.message, 'err'); return; }
   if ($('#cpStdTitle')) $('#cpStdTitle').textContent = r.standard || '';
-  if ($('#cpTime')) $('#cpTime').textContent = `检查于 ${fmtShort(r.generated)}`;
-  const rate = r.rate >= 0 ? `${Math.round(r.rate * 100)}%` : '—';
+  if ($('#cpTime')) $('#cpTime').textContent = `检查时间 ${fmtTime(r.generated)}`;
+  const pct = (v) => (v < 0 ? '-' : Math.round(v * 100) + '%');
   if ($('#cpSummary')) {
-    $('#cpSummary').innerHTML = `<div class="cp-kpi"><b>${rate}</b><span>技术项符合率</span></div>
-      <div class="cp-kpi"><b class="nt-on">${num(r.pass)}</b><span>符合</span></div>
-      <div class="cp-kpi"><b class="lv-medium">${num(r.partial)}</b><span>部分符合</span></div>
-      <div class="cp-kpi"><b class="lv-critical">${num(r.fail)}</b><span>不符合</span></div>`;
+    const layers = (r.layers || []).map((l) => `<span class="chip">${esc(l.name)} ${pct(l.rate)}</span>`).join('');
+    $('#cpSummary').innerHTML = `<div class="cp-rate"><b>${pct(r.rate)}</b><span>技术项符合率</span></div>
+      <div class="cp-counts"><span class="nt-on">符合 ${num(r.pass)}</span><span class="nt-warn">部分符合 ${num(r.partial)}</span><span class="lv-critical">不符合 ${num(r.fail)}</span><span class="muted">不适用 ${num(r.na || 0)}</span></div>
+      ${layers ? `<div class="cp-layers">${layers}</div>` : ''}`;
   }
   if ($('#cpTable')) {
-    $('#cpTable').innerHTML = `<thead><tr><th>层面 / 控制点</th><th>合规要求</th><th>结果</th><th>技术证据与整改建议</th></tr></thead><tbody>${
-      (r.items || []).map((x) => {
-        const cls = x.status === 'pass' ? 'lv-low bg-low' : x.status === 'partial' ? 'lv-medium bg-medium' : x.status === 'fail' ? 'lv-critical bg-critical' : 'lv-info bg-info';
-        return `<tr><td><div class="muted">${esc(x.layer)}</div><b>${esc(x.control)}</b></td><td>${esc(x.require)}</td>
-          <td class="nowrap"><span class="badge ${cls}">${esc(x.label)}</span></td>
-          <td><div>${esc(x.evidence)}</div>${x.advice ? `<div class="lv-medium" style="margin-top:3px">建议：${esc(x.advice)}</div>` : ''}</td></tr>`;
-      }).join('')
+    const CP_CLS = { pass: 'nt-on', partial: 'nt-warn', fail: 'lv-critical', na: 'muted' };
+    $('#cpTable').innerHTML = `<thead><tr><th>控制点</th><th>结果</th><th>证据 / 整改建议</th></tr></thead><tbody>${
+      (r.items || []).map((x) => `<tr><td><span class="muted">${esc(x.layer)}</span><br><b>${esc(x.control)}</b><div class="muted cp-req">${esc(x.require)}</div></td>
+        <td class="nowrap"><b class="${CP_CLS[x.status] || ''}">${esc(x.label)}</b></td>
+        <td>${esc(x.evidence)}${x.advice ? `<div class="cp-adv">整改：${esc(x.advice)}</div>` : ''}</td></tr>`).join('')
     }</tbody>`;
   }
 }
@@ -608,20 +672,22 @@ $('#cpRefresh')?.addEventListener('click', (e) => {
 }, true);
 
 // ---------------- 10. Phase 4: 企业多租户联邦空间管理 ----------------
+let tenantCache = [];
 async function loadTenants() {
   const tbl = $('#tenantTable');
   if (!tbl) return;
   let r;
   try { r = await api('/api/tenants'); } catch (_) { return; }
   const list = r.tenants || [];
+  tenantCache = list;
   $('#tenantInfo').textContent = list.length ? `已配置 ${num(list.length)} 个独立租户空间 · 集团联邦视图` : '尚未划分租户空间（默认单租户全局模式）';
-  tbl.innerHTML = `<thead><tr><th>租户 ID / 名称</th><th>归属数据源</th><th>归属域名 / 网段</th><th>授权成员</th><th class="num">24h 告警（高危+）</th><th></th></tr></thead><tbody>${
+  tbl.innerHTML = `<thead><tr><th>租户 ID / 名称</th><th>归属数据源</th><th>归属域名 / 网段</th><th>授权成员</th><th class="num nowrap">24h 告警（高危+）</th><th></th></tr></thead><tbody>${
     list.map((t) => `<tr><td><b>${esc(t.name)}</b><div class="mono muted">${esc(t.id)}</div></td>
       <td class="mono">${esc((t.sources || []).join(', ') || '—')}</td>
       <td class="mono">${esc((t.hosts || []).join(', ') || '—')}</td>
       <td>${esc((t.members || []).join(', ') || '共享可见')}</td>
-      <td class="num"><b>${num(t.alerts_24h || 0)}</b>${t.high_24h ? ` <span class="lv-high">(${num(t.high_24h)})</span>` : ''}</td>
-      <td class="nowrap">${isAdmin() ? `<button type="button" class="btn sm danger" data-tn-del="${esc(t.id)}">删除</button>` : ''}</td></tr>`).join('')
+      <td class="num nowrap"><b>${num(t.alerts_24h || 0)}</b>${t.high_24h ? ` <span class="lv-high">(${num(t.high_24h)})</span>` : ''}</td>
+      <td class="nowrap">${isAdmin() ? `<button type="button" class="btn sm" data-tn-edit="${esc(t.id)}">编辑</button> <button type="button" class="btn sm danger" data-tn-del="${esc(t.id)}">删除</button>` : ''}</td></tr>`).join('')
     || empty(6, '尚未创建多租户空间：集团或 MSSP 托管运营可点击右上角「新建租户空间」按数据源/域名/成员实现工作空间隔离')
   }</tbody>`;
 }
@@ -629,11 +695,20 @@ if (typeof loaders === 'object' && loaders.system) {
   const _origSys = loaders.system;
   loaders.system = () => Promise.allSettled([Promise.resolve(_origSys()), loadTenants()]);
 }
-$('#tenantAdd')?.addEventListener('click', () => {
-  ['#tnID', '#tnName', '#tnSources', '#tnHosts', '#tnMembers', '#tnNote'].forEach((s) => { if ($(s)) $(s).value = ''; });
+function openTenantModal(t) {
+  const editing = !!t;
+  if ($('#tenantModalTitle')) $('#tenantModalTitle').textContent = editing ? `编辑多租户空间 · ${t.id}` : '新建多租户空间';
+  $('#tnID').value = editing ? t.id : '';
+  $('#tnID').readOnly = editing;
+  $('#tnName').value = editing ? t.name : '';
+  $('#tnSources').value = editing ? (t.sources || []).join(', ') : '';
+  $('#tnHosts').value = editing ? (t.hosts || []).join(', ') : '';
+  $('#tnMembers').value = editing ? (t.members || []).join(', ') : '';
+  $('#tnNote').value = editing ? (t.note || '') : '';
   setMsg('#tnMsg', '');
   openModal('tenantModal');
-});
+}
+$('#tenantAdd')?.addEventListener('click', () => openTenantModal(null));
 $('#tenantForm')?.addEventListener('submit', (e) => {
   e.preventDefault();
   ntBusy($('#tnSave'), async () => {
@@ -653,10 +728,16 @@ $('#tenantForm')?.addEventListener('submit', (e) => {
   });
 });
 $('#tenantTable')?.addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-tn-del]');
-  if (!b || !(await ui.confirm(`删除多租户空间「${b.dataset.tnDel}」？不会删除底层日志数据。`, { danger: true, ok: '删除' }))) return;
+  const ed = e.target.closest('[data-tn-edit]');
+  const del = e.target.closest('[data-tn-del]');
+  if (ed) {
+    const t = tenantCache.find((x) => x.id === ed.dataset.tnEdit);
+    if (t) openTenantModal(t);
+    return;
+  }
+  if (!del || !(await ui.confirm(`删除多租户空间「${del.dataset.tnDel}」？不会删除底层日志数据。`, { danger: true, ok: '删除' }))) return;
   try {
-    await api(`/api/admin/tenants/${encodeURIComponent(b.dataset.tnDel)}`, 'DELETE');
+    await api(`/api/admin/tenants/${encodeURIComponent(del.dataset.tnDel)}`, 'DELETE');
     ui.toast('租户空间已删除', 'ok');
     await loadTenants();
   } catch (err) { ui.toast(err.message, 'err'); }

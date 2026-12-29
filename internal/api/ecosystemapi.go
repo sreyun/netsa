@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"netsa/internal/aigw"
+	"netsa/internal/aiuse"
 	"netsa/internal/auth"
 	"netsa/internal/bas"
 	"netsa/internal/mcpserver"
@@ -57,17 +58,37 @@ func (s *Server) ensureMCP() *mcpserver.Handler {
 			plan := s.AI.CompileHunt(ctx, question)
 			now := s.now()
 			from := now.Add(-time.Duration(plan.Hours) * time.Hour)
-			if plan.Scope == "incidents" {
+			switch plan.Scope {
+			case "incidents":
 				items, total, _ := s.Store.Incidents(store.IncidentQuery{
-					Status: "active", MinSeverity: model.ParseSeverity(plan.Severity), Search: plan.Query, Limit: 20,
+					Status: "active", MinSeverity: model.ParseSeverity(plan.Severity), Search: firstNonEmpty(plan.IP, plan.Query, plan.Category), Limit: 20,
 				})
 				return map[string]any{"plan": plan, "total": total, "items": items}, nil
+			case "attackers":
+				items, total := s.Store.Attackers(store.AttackerQuery{
+					MinLevel: model.ParseSeverity(plan.Severity), Search: firstNonEmpty(plan.IP, plan.Query), Category: plan.Category, Sort: "score", Limit: 20,
+				})
+				return map[string]any{"plan": plan, "total": total, "items": items}, nil
+			case "chains":
+				res := s.Store.ChainList(store.ChainQuery{
+					Search: firstNonEmpty(plan.IP, plan.Query), Compromised: strings.Contains(question, "失陷"), Limit: 20,
+				})
+				return map[string]any{"plan": plan, "total": res.Total, "items": res.Chains}, nil
+			case "ai_sessions":
+				if s.AIUse == nil {
+					return map[string]any{"plan": plan, "total": 0, "items": []any{}}, nil
+				}
+				items, total := s.AIUse.QuerySessions(aiuse.SessionQuery{
+					From: from, To: now, Risk: plan.Risk, Q: firstNonEmpty(plan.IP, plan.Query), Limit: 20,
+				})
+				return map[string]any{"plan": plan, "total": total, "items": items}, nil
+			default:
+				alerts := s.Store.Alerts(store.AlertQuery{
+					MinSeverity: model.ParseSeverity(plan.Severity), Category: plan.Category, IP: plan.IP,
+					Result: plan.Result, Search: plan.Query, From: from, To: now, Limit: 20,
+				})
+				return map[string]any{"plan": plan, "total": len(alerts), "items": alerts}, nil
 			}
-			alerts := s.Store.Alerts(store.AlertQuery{
-				MinSeverity: model.ParseSeverity(plan.Severity), Category: plan.Category, IP: plan.IP,
-				Result: plan.Result, Search: plan.Query, From: from, To: now, Limit: 20,
-			})
-			return map[string]any{"plan": plan, "total": len(alerts), "items": alerts}, nil
 		},
 		GetAIGWStatus: func(ctx context.Context, limit int) (any, error) {
 			if s.AIGateway == nil {
@@ -112,7 +133,15 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		} `json:"params"`
 	}
 	if json.Unmarshal(body, &peek) == nil && peek.Method == "tools/call" {
-		s.audit(r, "MCP 工具调用", peek.Params.Name, nil)
+		var auditErr error
+		if resp.Error != nil {
+			auditErr = fmt.Errorf("%s", resp.Error.Message)
+		} else if rm, ok := resp.Result.(map[string]any); ok {
+			if isErr, _ := rm["isError"].(bool); isErr {
+				auditErr = fmt.Errorf("tool execution failed")
+			}
+		}
+		s.audit(r, "MCP 工具调用", peek.Params.Name, auditErr)
 	}
 	writeJSON(w, resp)
 }
@@ -193,21 +222,24 @@ func (s *Server) tenantDelete(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) complianceFramework(w http.ResponseWriter, r *http.Request) {
 	fw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("framework")))
+	canonFW := "mlps"
 	var rep *ComplianceReport
 	switch fw {
 	case "genai", "ai":
+		canonFW = "genai"
 		rep = s.buildGenAICompliance(r)
 	case "dsl", "pipl", "data":
+		canonFW = "dsl"
 		rep = s.buildDSLCompliance(r)
 	default:
 		rep = s.BuildCompliance(r)
 	}
-	s.audit(r, "生成专项合规报告", fmt.Sprintf("%s：符合 %d、部分符合 %d、不符合 %d", fw, rep.Pass, rep.Partial, rep.Fail), nil)
+	s.audit(r, "生成专项合规报告", fmt.Sprintf("%s：符合 %d、部分符合 %d、不符合 %d", canonFW, rep.Pass, rep.Partial, rep.Fail), nil)
 	if r.URL.Query().Get("format") == "html" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Query().Get("download") == "1" {
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="netsa-compliance-%s-%s.html"`, fw, rep.Generated.Format("20060102")))
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="netsa-compliance-%s-%s.html"`, canonFW, rep.Generated.Format("20060102")))
 		}
 		_ = compTpl.Execute(w, map[string]any{"R": rep, "Print": true})
 		return
@@ -316,9 +348,15 @@ func (s *Server) buildDSLCompliance(req *http.Request) *ComplianceReport {
 		fmt.Sprintf("原始日志留存=%d 天，PostgreSQL 归档=%v，ClickHouse 归档=%v，防篡改审计链=%v", v.RawLogDays, v.Archive, s.ClickHouse != nil, hasAudit),
 		"配置 rawlog.retention_days ≥ 180 或启用 PostgreSQL / ClickHouse 归档库")
 
+	s.basMu.RLock()
+	hasBAS := s.basLast != nil
+	s.basMu.RUnlock()
+	s.soarMu.Lock()
+	hasSOAR := s.SOAR != nil
+	s.soarMu.Unlock()
 	add("安全事件应急与验证", "数据安全法 第二十九条", "应建立自动化应急响应编排并定期开展防护有效性验证",
-		pick3(s.basLast != nil || (s.SOAR != nil), true),
-		fmt.Sprintf("支持动态 SOAR 编排与一键 Micro-BAS 18 项自验证（最近自测记录=%v）", s.basLast != nil),
+		pick3(hasBAS || hasSOAR, true),
+		fmt.Sprintf("支持动态 SOAR 编排与一键 Micro-BAS 18 项自验证（最近自测记录=%v）", hasBAS),
 		"在「安全评估」运行 Micro-BAS 自测并在「主动防护 IPS」配置至少一条高危响应剧本")
 
 	finalizeCompliance(r)

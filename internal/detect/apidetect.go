@@ -217,14 +217,25 @@ func (b *BOLATracker) Observe(ev *model.Event) *model.Hit {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.wins) >= maxBOLAKeys {
-		for k, w := range b.wins {
-			if now.Sub(w.start) > 3*time.Minute {
+	w := b.wins[key]
+	if w == nil && len(b.wins) >= maxBOLAKeys {
+		for k, item := range b.wins {
+			if now.Sub(item.start) > 3*time.Minute {
 				delete(b.wins, k)
 			}
 		}
+		// 泛洪兜底：若清理过期后仍达硬上限，批量淘汰部分旧槽位防止无界内存增长
+		if len(b.wins) >= maxBOLAKeys {
+			evict := maxBOLAKeys / 8
+			for k := range b.wins {
+				delete(b.wins, k)
+				evict--
+				if evict <= 0 {
+					break
+				}
+			}
+		}
 	}
-	w := b.wins[key]
 	if w == nil || now.Sub(w.start) > 2*time.Minute {
 		w = &bolaWindow{start: now, ids: map[string]struct{}{}}
 		b.wins[key] = w

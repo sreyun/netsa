@@ -126,10 +126,11 @@ type Server struct {
 	opsCur    OpsSettings
 	opsLoaded bool
 
-	warMu     sync.RWMutex // 护网重保模式与 IM 快捷处置签名密钥（见 warroomapi.go）
-	warCur    WarModeSettings
-	warLoaded bool
-	actSecret []byte
+	warMu      sync.RWMutex // 护网重保模式与 IM 快捷处置签名密钥（见 warroomapi.go）
+	warCur     WarModeSettings
+	warLoaded  bool
+	actSecret  []byte
+	usedTokens map[string]time.Time // 已消费的一次性 IM 快捷处置令牌防重放表
 
 	started    time.Time
 	rdapSem    chan struct{}

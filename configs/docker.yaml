@@ -1,9 +1,9 @@
-# netsa 容器部署配置（配合 docker-compose.yml 使用）
+# NETSA v2.0 容器部署配置（配合 docker-compose.yml 使用）
 # 容器内路径约定：
 #   /logs/nginx   ← 宿主机 /var/log/nginx（只读）
-#   /logs/host    ← 宿主机 /var/log（只读，用于 ufw.log / kern.log 等防火墙日志）
+#   /logs/host    ← 宿主机 /var/log（只读，用于 ufw.log / kern.log / auth.log 等）
 #   /app/data     ← 离线定位库（镜像内置 ip2region；MaxMind 可挂载到此目录）
-#   /app/state    ← 态势快照（数据卷持久化）
+#   /app/state    ← 态势快照、原始日志、防篡改审计链、AI 会话、SOAR 剧本与页面配置（数据卷持久化）
 timezone: Asia/Shanghai   # 不带时区的日志（syslog、防火墙）按此时区解析，需与日志产生方一致
 
 # 实时日志与实际时间相差整时区时自动校正（例如服务器 / 设备按 UTC 记录，而 timezone 为 Asia/Shanghai，
@@ -132,7 +132,7 @@ geo:
 detect:
   rules_file: ""
   # 全局白名单：名单内的来源只统计流量、不做检测、不能封禁。IP、网段、地址范围或 IPv4 通配，IPv4 / IPv6、内网与公网均可；
-  # 也可在大屏“平台配置 → 白名单”中由管理员登记（立即生效）。例如 ["10.10.0.5", "198.51.100.0/24", "192.168.1.10-50", "2001:db8::/32"]
+  # 也可在大屏「接入与策略 → 全局白名单」中由管理员登记（立即生效）。例如 ["10.10.0.5", "198.51.100.0/24", "192.168.1.10-50", "2001:db8::/32"]
   whitelist: []
 
 # 威胁情报：默认拉取两份免费、无需注册、持续更新的名单：Feodo Tracker 的远控地址（内网主机连接即为失陷迹象），
@@ -194,11 +194,42 @@ storage:
   max_alerts: 20000
   retention: 168h
 
-# 可选：告警归档到 PostgreSQL。使用 docker compose --profile archive up -d 同时启动自带的 PostgreSQL，
-# 连接串由 docker-compose.yml 中的环境变量 NETSA_ARCHIVE_DSN 提供（优先于此处的 dsn）。不启用时无需任何数据库。
+# 可选：告警与 AI 会话归档（PostgreSQL / ClickHouse 亿级列式归档）。
+# - PostgreSQL：使用 docker compose --profile archive up -d，环境变量 NETSA_ARCHIVE_DSN 优先于下方 dsn。
+# - ClickHouse：使用 docker compose --profile clickhouse up -d，环境变量 NETSA_CLICKHOUSE_URL 优先于下方 clickhouse_url。
+# 两者均不配置时完全零数据库运行（状态与 AI 会话自动滚动落盘至 /app/state）。
 archive:
   dsn: ""
-  retention_years: 0            # 保留周期（年）：0 表示永久保留（默认）；N 表示至少保留最近 N 年
+  retention_years: 0            # 保留周期（年）：0 表示永久保留（默认）
+  clickhouse_url: ""            # 例如 http://clickhouse:8123（零重型驱动依赖，原生 HTTP JSONEachRow 异步批写）
+  clickhouse_db: "netsa"
+  clickhouse_user: "netsa"
+  clickhouse_password_env: "NETSA_CLICKHOUSE_PASSWORD"
+  clickhouse_retention_days: 180
+
+# 内联 AI 安全防火墙与 MCP 运行时护栏（推荐直接在控制台「AI 安全治理 → 配置防火墙」热启停）
+# 容器内对外暴露监听时将 listen 设为 ":18090" 并取消 docker-compose.yml 中 18090 端口注释；
+# 也可独立在业务侧运行 `netsa ai-gateway` 旁挂部署。
+ai_gateway:
+  enabled: false
+  listen: "127.0.0.1:18090"
+  mode: "redact"                # observe（审计放行）| redact（动态脱敏与 SSE 流式还原）| block（严格阻断）
+  default_upstream: ""          # 如 https://dashscope.aliyuncs.com/compatible-mode 或 http://10.0.0.20:11434
+  block_prompt_inject: true
+  block_secret_leak: true
+  redact_pii: true
+  block_mcp_dangerous: true
+  inspect_output: true
+  semantic_enabled: true        # L2 本地零依赖混合语义护栏（可叠加 semantic_guard_url 指向本地安全小模型 Sidecar）
+  max_rpm: 120
+
+# 可选：SIEM / 安全数据湖实时转发（支持 syslog_cef / syslog_leef / json / ocsf 四种格式）
+# forward:
+#   - name: security-lake-ocsf
+#     protocol: tcp
+#     address: 10.0.0.60:5140
+#     format: ocsf              # OCSF v1.1.0 Security Finding (class_uid: 2001)
+#     min_severity: medium
 
 # 原始日志留存（日志检索、取证导出，带防篡改哈希链）。存放在数据卷 /app/state/rawlog 中，留意磁盘容量。
 rawlog:
@@ -218,8 +249,8 @@ exposure:
   # 精确映射（可选）：公网 IP:端口 → 内网 IP:端口，写法见 configs/config.yaml 中 exposure 段的示例
   services: []
 
-# 联动防护：请在页面“事件响应 → 联动防护”中启用并设置（立即生效，不需要重启），这里只是第一次启动的默认值。
-# 名单由执行代理 netsa guard 同步到服务器的 nftables / nginx，或由防火墙拉取 /api/block/edl。
+# 联动防护：请在控制台「主动防护 IPS → IPS 联动封禁设置」中启用并设置（立即生效，无需重启），这里只是首次启动的默认值。
+# 名单由执行代理 netsa guard 同步到 Linux（nftables / ipset / nginx）或 Windows Server（winfw），或由防火墙拉取 /api/block/edl。
 # 说明见 docs/integrations.md「联动封禁」。
 block:
   enabled: false

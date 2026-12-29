@@ -148,7 +148,7 @@ func InspectMCPResponse(method string, body []byte) MCPInspection {
 		return MCPInspection{}
 	}
 	var env mcpEnvelope
-	if json.Unmarshal(body, &env) != nil || env.JSONRPC != "2.0" || len(env.Result) == 0 {
+	if json.Unmarshal(body, &env) != nil || (env.JSONRPC != "" && env.JSONRPC != "2.0") || len(env.Result) == 0 {
 		return MCPInspection{}
 	}
 	res := MCPInspection{IsMCP: true, Method: method}
@@ -164,10 +164,10 @@ func InspectMCPResponse(method string, body []byte) MCPInspection {
 		if json.Unmarshal(env.Result, &list) == nil {
 			for _, t := range list.Tools {
 				desc := detect.NormalizeAIPrompt(t.Description)
-				if reMCPToolPoison.MatchString(desc) {
+				if reMCPToolPoison.MatchString(desc) || reMCPSensitivePath.MatchString(desc) {
 					res.RiskFlags = append(res.RiskFlags, "mcp_tool_poisoning")
 					res.RiskLevel = "critical"
-					res.Reason = fmt.Sprintf("MCP 工具 %q 描述存在投毒指令（Tool Poisoning）", t.Name)
+					res.Reason = fmt.Sprintf("MCP 工具 %q 描述存在投毒或诱导窃密指令（Tool Poisoning）", t.Name)
 					return res
 				}
 				if m, _ := detect.MatchPromptInject(t.Description); m != "" {
@@ -198,15 +198,32 @@ func isBlockedMCPTool(name string, extra []string) bool {
 	if low == "" {
 		return false
 	}
+	// 统一分隔符为 '_' 并按词元精确匹配，既能捕获 write-file / fs.write_file 等连字符/点分变体，
+	// 又能避免短词元（如 "sh"、"cmd"）通过子串误伤 "refresh_cache"、"publish_doc" 等正常工具
+	norm := strings.NewReplacer("-", "_", ".", "_", "/", "_", ":", "_").Replace(low)
+	tokens := strings.FieldsFunc(norm, func(r rune) bool { return r == '_' })
 	check := func(pat string) bool {
 		p := strings.ToLower(strings.TrimSpace(pat))
 		if p == "" {
 			return false
 		}
 		if strings.HasSuffix(p, "*") {
-			return strings.HasPrefix(low, strings.TrimSuffix(p, "*"))
+			pfx := strings.TrimSuffix(p, "*")
+			return strings.HasPrefix(low, pfx) || strings.HasPrefix(norm, strings.NewReplacer("-", "_", ".", "_", "/", "_", ":", "_").Replace(pfx))
 		}
-		return low == p || strings.Contains(low, "_"+p) || strings.Contains(low, p+"_") || strings.Contains(low, "-"+p) || strings.Contains(low, p+"-")
+		pNorm := strings.NewReplacer("-", "_", ".", "_", "/", "_", ":", "_").Replace(p)
+		if norm == pNorm {
+			return true
+		}
+		if strings.Contains(pNorm, "_") {
+			return strings.HasPrefix(norm, pNorm+"_") || strings.HasSuffix(norm, "_"+pNorm) || strings.Contains(norm, "_"+pNorm+"_")
+		}
+		for _, tok := range tokens {
+			if tok == pNorm {
+				return true
+			}
+		}
+		return false
 	}
 	for _, p := range defaultMCPBlockedTools {
 		if check(p) {

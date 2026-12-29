@@ -95,3 +95,13 @@ func TestSOARPlaybookLifecycleAndConnectors(t *testing.T) {
 		t.Fatalf("删除剧本失败: %v", err)
 	}
 }
+
+func TestSanitizeK8sLabel(t *testing.T) {
+	got := sanitizeK8sLabel("https://Api.Corp:8443/v1/Orders?id=1", "unknown")
+	if strings.ContainsAny(got, ":/?A ") || len(got) > 63 || got == "" {
+		t.Fatalf("K8s 标签清洗不合法: %q", got)
+	}
+	if empty := sanitizeK8sLabel("///:::", "fallback-val"); empty != "fallback-val" {
+		t.Fatalf("全非法字符应回退默认值: %q", empty)
+	}
+}

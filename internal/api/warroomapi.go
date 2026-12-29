@@ -2,10 +2,13 @@ package api
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,8 +18,8 @@ import (
 	"netsa/internal/alert"
 	"netsa/internal/auth"
 	"netsa/internal/block"
-	"netsa/internal/model"
 	"netsa/internal/store"
+	"netsa/internal/suppress"
 )
 
 func actorOf(r *http.Request) string {
@@ -291,11 +294,39 @@ func (s *Server) SignIMAction(action, target string, incID uint64) string {
 
 type quickActionForm struct {
 	Token  string `json:"token,omitempty"`
-	Action string `json:"action,omitempty"` // block_ip | mark_fp | resolve | enable_vpatch
+	Action string `json:"action,omitempty"` // block_ip | mark_fp | resolve | enable_vpatch | create_suppression
 	Target string `json:"target,omitempty"`
 	IncID  uint64 `json:"incident_id,omitempty"`
 	RuleID string `json:"rule_id,omitempty"`
 	Reason string `json:"reason,omitempty"`
+}
+
+// consumeActionToken 校验一次性 IM 快捷处置令牌尚未被消费，防止同一签名链接被重放提交。
+func (s *Server) consumeActionToken(tok string, expUnix int64) bool {
+	sum := sha256.Sum256([]byte(tok))
+	key := hex.EncodeToString(sum[:16])
+	now := time.Now()
+	exp := time.Unix(expUnix, 0)
+	if exp.Before(now) {
+		exp = now.Add(2 * time.Hour)
+	}
+	s.warMu.Lock()
+	defer s.warMu.Unlock()
+	if s.usedTokens == nil {
+		s.usedTokens = map[string]time.Time{}
+	}
+	if len(s.usedTokens) > 4096 {
+		for k, t := range s.usedTokens {
+			if now.After(t) {
+				delete(s.usedTokens, k)
+			}
+		}
+	}
+	if _, used := s.usedTokens[key]; used {
+		return false
+	}
+	s.usedTokens[key] = exp
+	return true
 }
 
 // alertQuickAction 执行来自 IM 审批卡片（校验签名令牌）或 AI 深度调查建议的一键联动处置（POST /api/alert/action）。
@@ -308,6 +339,10 @@ func (s *Server) alertQuickAction(w http.ResponseWriter, r *http.Request) {
 		p, err := alert.VerifyActionToken(s.actionSecret(), f.Token, time.Now())
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !s.consumeActionToken(f.Token, p.Exp) {
+			writeError(w, http.StatusConflict, "该快捷处置令牌已使用，请勿重复提交")
 			return
 		}
 		f.Action, f.Target, f.IncID = p.Action, p.Target, p.IncID
@@ -335,6 +370,7 @@ func (s *Server) alertQuickAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		s.cache.clear()
 		writeJSON(w, map[string]any{"ok": true, "message": "已提交封禁申请：" + ip, "record": rec})
 
 	case "mark_fp", "mark_false_positive":
@@ -350,6 +386,7 @@ func (s *Server) alertQuickAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		s.cache.clear()
 		writeJSON(w, map[string]any{"ok": true, "message": "已将事件 #" + strconv.FormatUint(f.IncID, 10) + " 标记为误报", "incidents": res})
 
 	case "resolve", "resolve_incident":
@@ -365,7 +402,37 @@ func (s *Server) alertQuickAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		s.cache.clear()
 		writeJSON(w, map[string]any{"ok": true, "message": "已将事件 #" + strconv.FormatUint(f.IncID, 10) + " 标记为已处置", "incidents": res})
+
+	case "create_suppression":
+		if s.Suppress == nil {
+			writeError(w, http.StatusBadRequest, "误报抑制模块未初始化")
+			return
+		}
+		sr := suppress.Rule{
+			RuleID:  strings.TrimSpace(f.RuleID),
+			Reason:  clipRunes(reason, 180),
+			Creator: actor,
+		}
+		tgt := strings.TrimSpace(f.Target)
+		if tgt != "" {
+			if _, err := netip.ParseAddr(tgt); err == nil {
+				sr.IP = tgt
+			} else if _, err := netip.ParsePrefix(tgt); err == nil {
+				sr.IP = tgt
+			} else {
+				sr.Target = tgt
+			}
+		}
+		created, err := s.Suppress.Add(sr, 30)
+		s.audit(r, "快捷创建误报抑制", fmt.Sprintf("rule=%s ip=%s target=%s", sr.RuleID, sr.IP, sr.Target), err)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.cache.clear()
+		writeJSON(w, map[string]any{"ok": true, "message": "已创建 30 天误报抑制规则（#" + created.ID + "）", "rule": created})
 
 	case "enable_vpatch":
 		if sess := sessionOf(r); sess != nil && !auth.RoleAtLeast(sess.Role, auth.RoleAdmin) {
@@ -381,6 +448,7 @@ func (s *Server) alertQuickAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.audit(r, "快捷启用虚拟补丁拦截", f.RuleID, nil)
+		s.cache.clear()
 		writeJSON(w, map[string]any{"ok": true, "message": "已将虚拟补丁 " + f.RuleID + " 切为拦截模式"})
 
 	default:
@@ -401,6 +469,3 @@ func colorIf(cond bool, a, b string) string {
 	}
 	return b
 }
-
-// suppress unused model import if needed
-var _ = model.SevInfo

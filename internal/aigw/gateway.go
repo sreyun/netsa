@@ -829,9 +829,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sc.Buffer(make([]byte, 0, 64<<10), 2<<20)
 		for sc.Scan() {
 			line := sc.Text()
-			if cfg.InspectOutput && outSample.Len() < 8192 {
-				outSample.WriteString(line)
-				outSample.WriteByte('\n')
+			if cfg.InspectOutput && outSample.Len() < 16384 {
+				if dt := ExtractSSEDeltaText(line); dt != "" {
+					outSample.WriteString(dt)
+				}
 			}
 			if pt, ct2, tt := extractSSEUsage(line); tt > 0 {
 				pTok, cTok, tTok = pt, ct2, tt
@@ -844,11 +845,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if tail := rehydrator.Flush(); tail != "" {
-			chunk, _ := json.Marshal(map[string]any{
-				"choices": []map[string]any{{"delta": map[string]any{"content": tail}}},
-			})
-			_, _ = io.WriteString(w, "data: "+string(chunk)+"\n\n")
+		if frame := rehydrator.FlushSSEFrame(); frame != "" {
+			_, _ = io.WriteString(w, frame)
 			if flusher != nil {
 				flusher.Flush()
 			}

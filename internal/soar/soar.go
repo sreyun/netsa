@@ -596,10 +596,8 @@ func buildConnectorPayload(pb Playbook, a Action, ev EventContext) map[string]an
 		"ttl_hours":   max(a.TTLHours, 24),
 	}
 	if a.Type == "k8s_isolate" {
-		ns := a.Target
-		if ns == "" {
-			ns = "default"
-		}
+		ns := sanitizeK8sLabel(a.Target, "default")
+		lbl := sanitizeK8sLabel(ev.Target, sanitizeK8sLabel(ev.IP, "unknown"))
 		base["network_policy"] = map[string]any{
 			"apiVersion": "networking.k8s.io/v1",
 			"kind":       "NetworkPolicy",
@@ -609,13 +607,29 @@ func buildConnectorPayload(pb Playbook, a Action, ev EventContext) map[string]an
 			},
 			"spec": map[string]any{
 				"podSelector": map[string]any{
-					"matchLabels": map[string]any{"netsa.isolate.target": ev.Target},
+					"matchLabels": map[string]any{"netsa.isolate.target": lbl},
 				},
 				"policyTypes": []string{"Ingress", "Egress"},
 			},
 		}
 	}
 	return base
+}
+
+var k8sLabelInvalidRe = regexp.MustCompile(`[^a-z0-9.-]+`)
+
+// sanitizeK8sLabel 将任意主机名/路径/IP 清洗为严格符合 Kubernetes RFC 1123 规范的标签值（[a-z0-9][a-z0-9.-]{0,61}[a-z0-9]）。
+func sanitizeK8sLabel(raw, fallback string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = k8sLabelInvalidRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-.")
+	if len(s) > 63 {
+		s = strings.Trim(s[:63], "-.")
+	}
+	if s == "" {
+		return fallback
+	}
+	return s
 }
 
 func (e *Engine) postConnector(ctx context.Context, endpoint, secret string, payload map[string]any) (int, error) {
@@ -625,7 +639,7 @@ func (e *Engine) postConnector(ctx context.Context, endpoint, secret string, pay
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "NETSA-SOAR/1.29")
+	req.Header.Set("User-Agent", "NETSA-SOAR/2.0")
 	if secret != "" {
 		req.Header.Set("Authorization", "Bearer "+secret)
 		mac := hmac.New(sha256.New, []byte(secret))

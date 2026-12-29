@@ -63,14 +63,25 @@ func (se *SequenceEngine) Observe(ev *model.Event, hits []model.Hit) []model.Hit
 
 	se.mu.Lock()
 	defer se.mu.Unlock()
-	if len(se.states) >= maxSeqEntities {
+	st := se.states[key]
+	if st == nil && len(se.states) >= maxSeqEntities {
 		for k, s := range se.states {
 			if now.Sub(s.updated) > seqStateTTL {
 				delete(se.states, k)
 			}
 		}
+		// 泛洪兜底：清理过期后仍满时批量淘汰部分槽位，防止伪造源 IP 耗尽内存
+		if len(se.states) >= maxSeqEntities {
+			evict := maxSeqEntities / 8
+			for k := range se.states {
+				delete(se.states, k)
+				evict--
+				if evict <= 0 {
+					break
+				}
+			}
+		}
 	}
-	st := se.states[key]
 	if st == nil || now.Sub(st.updated) > seqStateTTL {
 		st = &seqState{fired: map[string]time.Time{}}
 		se.states[key] = st

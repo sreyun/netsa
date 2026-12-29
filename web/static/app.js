@@ -1706,11 +1706,11 @@ function renderAlertRows() {
     const fpTitle = succ ? '创建误报抑制规则（之后同类不再告警），并同步消减匹配的疑似成功计数' : '生成误报抑制规则，之后同类命中不再告警';
     return `<tr class="${handled ? 'al-handled' : ''}">
     ${hasSucc ? `<td class="chk">${succ ? `<input type="checkbox" data-al-sel="${a.id}" ${alSel.has(a.id) ? 'checked' : ''} aria-label="选择告警 #${a.id}">` : ''}</td>` : ''}
-    <td class="nowrap muted">${esc(fmtShort(a.time))}</td><td>${badge(a.severity)}</td>
-    <td><b>${esc(a.name)}</b><div class="muted">${esc(a.category)} · ${esc(PHASE[a.phase] || a.phase)}</div></td>
-    <td>${ipLink(a.src_ip)}<div class="muted">${esc(a.location || '')}</div></td>
-    <td class="mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${a.status ? ` <span class="muted">[${a.status}]</span>` : ''}${assetLine(a)}</td>
-    <td>${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}${reviewMeta}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
+    <td class="nowrap muted">${esc(fmtShort(a.time))}</td><td class="nowrap">${badge(a.severity)}</td>
+    <td class="al-type"><b>${esc(a.name)}</b><div class="muted">${esc(a.category)} · ${esc(PHASE[a.phase] || a.phase)}</div></td>
+    <td class="al-src nowrap">${ipLink(a.src_ip)}<div class="muted">${esc(a.location || '')}</div></td>
+    <td class="al-target mono">${a.method ? esc(a.method) + ' ' : ''}${esc(a.target)}${a.status ? ` <span class="muted">[${a.status}]</span>` : ''}${assetLine(a)}</td>
+    <td class="al-res nowrap">${resTag(a.result, a.proven)}${alertReviewTag(a)}${a.retracted ? ` <span class="chip" title="${esc(a.retracted)}">已撤销</span>` : ''}${reviewMeta}</td><td class="evidence"><div class="ev-clamp" title="${esc(a.evidence)}">${esc(a.evidence)}</div></td>
     <td class="nowrap">${reviewBtn}${a.incident_id ? `<button type="button" class="btn link" data-al="inc" data-i="${i}" title="打开所属的安全事件">事件 #${a.incident_id}</button>` : ''}
       ${ops ? `<button type="button" class="btn" data-al="fp" data-i="${i}" title="${fpTitle}">${fpLabel}</button>` : ''}
       ${ops && meta.rawlog ? `<button type="button" class="btn" data-al="raw" data-i="${i}" title="检索该来源前后 5 分钟的原始日志">原始日志</button>` : ''}</td></tr>`;
@@ -3412,6 +3412,7 @@ document.addEventListener('fullscreenchange', () => setTimeout(resizeCharts, 200
   $('#clock').title = meta.timezone ? `时区：${meta.timezone}（与服务端配置一致）` : '时区：浏览器本地时区';
   initMapEvents();
   loaders.overview();
+  if (typeof loadWarMode === 'function') loadWarMode().catch(console.error);
   streamEnabled = true;
   syncStream();
   openFromHash();

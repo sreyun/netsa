@@ -102,14 +102,30 @@ func (u *UEBAEngine) Observe(ev *model.Event) []model.Hit {
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if len(u.entities) >= maxUEBAEntities {
+	ep := u.entities[key]
+	if ep == nil && len(u.entities) >= maxUEBAEntities {
 		for k, e := range u.entities {
 			if now.Sub(e.LastSeen) > 7*24*time.Hour {
 				delete(u.entities, k)
 			}
 		}
+		// 泛洪兜底：优先淘汰尚未成熟的冷启动实体，保证内存绝对有界
+		if len(u.entities) >= maxUEBAEntities {
+			evict := maxUEBAEntities / 8
+			for k, e := range u.entities {
+				if e.Samples < uebaMinSamples && e.Anomalies == 0 {
+					delete(u.entities, k)
+					evict--
+					if evict <= 0 {
+						break
+					}
+				}
+			}
+			if len(u.entities) >= maxUEBAEntities {
+				return nil
+			}
+		}
 	}
-	ep := u.entities[key]
 	if ep == nil {
 		ep = &entityProfile{
 			Key:         key,

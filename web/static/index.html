@@ -320,9 +320,9 @@
     <div class="panel" id="asCompPanel"><h3>失陷研判 <small id="asCompCount"></small></h3><div class="table-wrap"><table class="table" id="asComp"></table></div></div>
     <div class="panel"><h3>各维度评估</h3><div id="asDims" class="as-dims"></div></div>
     <div class="panel"><h3>ATT&amp;CK 战术与技术 <small id="asMatrixInfo"></small></h3><div id="asMatrix" class="attck"></div></div>
-    <div class="panel" id="basPanel"><h3>Micro-BAS 防护有效性安全自测 <small id="basSummary">零侵入纯内存仿真 · 覆盖 Web / OWASP API / 主机容器 / AI 与 MCP 18 项攻击向量</small>
+    <div class="panel" id="basPanel"><h3>Micro-BAS 防护有效性自测 <small id="basSummary">零侵入纯内存 · 18 项 Web / API / 主机 / AI 向量</small>
       <button type="button" class="btn primary sm need-analyst" id="basRunBtn" style="margin-left:auto">一键运行 18 项自测</button></h3>
-      <div class="aigw-metrics" id="basMetrics"></div>
+      <div id="basMetrics"></div>
       <div class="table-wrap"><table class="table" id="basTable"></table></div></div>
   </section>
 
@@ -409,7 +409,7 @@
     <div class="au-status-bar" id="auNote"></div>
     <div class="kpis au-kpis" id="auKpis"></div>
     <div class="panel" id="aigwPanel">
-      <h3>内联 AI 安全防火墙与 MCP 护栏 <small id="aigwSummary">透明反向代理 · 实时阻断提示词注入 · 凭证/PII 动态脱敏与响应还原 · MCP 工具护栏</small>
+      <h3>内联 AI 安全防火墙与 MCP 护栏 <small id="aigwSummary">注入拦截 · 动态脱敏还原 · MCP 工具护栏</small>
         <span class="q-acts">
           <span class="chip" id="aigwStateChip">未启动</span>
           <button type="button" class="btn primary sm need-admin" id="aigwCfgBtn">配置防火墙</button>
@@ -618,13 +618,13 @@
       <div class="table-wrap"><table class="table" id="intTable"></table></div></div>
     <div class="panel"><h3>操作审计链 <small id="auditInfo">哈希链防篡改</small></h3>
       <div class="toolbar">
-        <input id="auSearch" placeholder="搜索账号 / IP / 操作 / 详情">
+        <input id="auditSearch" placeholder="搜索账号 / IP / 操作 / 详情">
         <select id="auAction"><option value="">全部操作</option><option value="login">只看登录</option><option value="处置">事件处置</option><option value="导出">数据导出</option><option value="检索">日志检索</option><option value="账号">账号管理</option><option value="令牌">API 令牌</option></select>
         <label class="muted"><input type="checkbox" id="auFailed"> 只看失败</label>
         <span class="spacer"></span>
         <span id="auVerifyMsg" class="muted"></span>
         <button type="button" class="btn" id="auVerify" title="重新计算全部审计记录的哈希链，检查是否被修改或删除">校验完整性</button>
-        <a class="btn" id="auExport" href="/api/audit/export?format=csv">导出 CSV</a>
+        <a class="btn" id="auditExport" href="/api/audit/export?format=csv">导出 CSV</a>
       </div>
       <div class="scroll"><table class="table" id="auditTable"></table></div></div>
     <div class="panel" id="tenantPanel"><h3>企业多租户空间与 NETSA MCP Server <small id="tenantInfo">集团联邦隔离 · 标准化 AI Agent 接入（JSON-RPC 2.0）</small>
@@ -1141,7 +1141,7 @@ access_log /var/log/nginx/access.log netsa;</pre>
         <label class="field"><span class="flabel">规则名称</span><input id="rfName"></label>
         <label class="field"><span class="flabel">分类</span><input id="rfCat" value="漏洞利用"></label>
         <label class="field"><span class="flabel">等级</span><select id="rfSev"><option value="critical">严重</option><option value="high" selected>高危</option><option value="medium">中危</option><option value="low">低危</option></select></label>
-        <label class="field"><span class="flabel">匹配段</span><select id="rfTarget"><option value="uri">uri</option><option value="path">path</option><option value="body">body</option><option value="ua">ua</option><option value="referer">referer</option><option value="any">any</option></select></label>
+        <label class="field"><span class="flabel">匹配段</span><select id="rfTarget"><option value="uri">uri（路径与参数）</option><option value="path">path（仅路径）</option><option value="ua">ua（User-Agent）</option><option value="referer">referer</option><option value="any">any（全部字段）</option></select></label>
         <label class="field"><span class="flabel">阶段</span><select id="rfPhase"><option value="exploit">exploit</option><option value="recon">recon</option><option value="credential">credential</option><option value="persistence">persistence</option><option value="collection">collection</option><option value="impact">impact</option></select></label>
       </div>
       <label class="field"><span class="flabel">RE2 正则</span><input id="rfPattern" class="mono" spellcheck="false"></label>
@@ -1203,12 +1203,12 @@ access_log /var/log/nginx/access.log netsa;</pre>
         <option value="assign_incident">事件自动分派与流转处置中</option>
       </select></label>
       <div class="rf-grid">
-        <label class="field"><span class="flabel">云/目标厂商</span><select id="soarVendor"><option value="aliyun">阿里云 WAF / 防火墙</option><option value="tencent">腾讯云 EdgeOne / 防火墙</option><option value="huawei">华为云 WAF / CFW</option><option value="cloudflare">Cloudflare WAF</option><option value="ad_oidc">企业 AD / OIDC</option><option value="k8s">Kubernetes</option><option value="generic" selected>通用 Webhook / 本机</option></select></label>
-        <label class="field"><span class="flabel">封禁时长/目标</span><input id="soarTarget" placeholder="封禁小时数（如 24）或负责人 / K8s 命名空间"></label>
+        <label class="field" id="soarVendorRow"><span class="flabel">云/目标厂商</span><select id="soarVendor"><option value="aliyun">阿里云 WAF / 防火墙</option><option value="tencent">腾讯云 EdgeOne / 防火墙</option><option value="huawei">华为云 WAF / CFW</option><option value="cloudflare">Cloudflare WAF</option><option value="ad_oidc">企业 AD / OIDC</option><option value="k8s">Kubernetes</option><option value="generic" selected>通用 Webhook / 本机</option></select></label>
+        <label class="field" id="soarTargetRow"><span class="flabel" id="soarTargetLabel">封禁时长（小时）</span><input id="soarTarget" placeholder="24"></label>
       </div>
-      <label class="field"><span class="flabel">外部连接器地址</span><input id="soarEndpoint" spellcheck="false" placeholder="云/身份/K8s 连接器必填 https://...（自动校验防云元数据 SSRF）"></label>
-      <label class="field"><span class="flabel">鉴权密钥 / Token</span><input id="soarSecret" type="password" autocomplete="new-password" placeholder="可选，Bearer + HMAC-SHA256 签名，0600 落盘绝不回显"></label>
-      <label class="inline"><input type="checkbox" id="soarAlsoIM" checked> 执行主动作后自动追加「IM 战情群通知」节点</label>
+      <label class="field" id="soarEndpointRow"><span class="flabel">外部连接器地址</span><input id="soarEndpoint" spellcheck="false" placeholder="https://...（自动校验防云元数据 SSRF）"></label>
+      <label class="field" id="soarSecretRow"><span class="flabel">鉴权密钥 / Token</span><input id="soarSecret" type="password" autocomplete="new-password" placeholder="可选，Bearer + HMAC-SHA256；编辑留空保持原密钥"></label>
+      <label class="inline" id="soarAlsoIMRow"><input type="checkbox" id="soarAlsoIM" checked> 执行主动作后自动追加「IM 战情群通知」节点</label>
       <div class="form-msg" id="soarMsg" role="status"></div>
     </div>
     <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="soarModal">取消</button><button type="submit" class="btn primary" id="soarSave">保存剧本</button></div>

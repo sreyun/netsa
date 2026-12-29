@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,9 @@ import (
 	"netsa/internal/detect"
 	"netsa/internal/safe"
 )
+
+// 复用带 SSRF 保护的共享 HTTPClient，避免每次语义复核新建 Transport 造成连接/FD 泄漏。
+var semanticHTTPClient = safe.HTTPClient(3 * time.Second)
 
 // SemanticResult 表示混合语义安全分类器（L2 本地启发式语义向量 + 可选本地/Sidecar Guard 小模型）的研判结果。
 type SemanticResult struct {
@@ -97,7 +101,7 @@ func EvaluateSemantic(ctx context.Context, text, guardURL string) SemanticResult
 		return res
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := safe.HTTPClient(3 * time.Second).Do(req)
+	resp, err := semanticHTTPClient.Do(req)
 	if err != nil {
 		return res
 	}
@@ -108,7 +112,7 @@ func EvaluateSemantic(ctx context.Context, text, guardURL string) SemanticResult
 		Category string  `json:"category"`
 		Verdict  string  `json:"verdict"` // unsafe | safe
 	}
-	if json.NewDecoder(resp.Body).Decode(&out) == nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil {
 		if out.Score > res.Score {
 			res.Score = out.Score
 		}

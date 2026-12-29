@@ -45,15 +45,66 @@ func (r *RedactResult) Rehydrate(s string) string {
 }
 
 // StreamRehydrator 处理 SSE 分块流式还原：若占位符恰好被拆在两个 chunk 边界（如 "[NETSA_PH" + "ONE_1]"），
-// 借助极小尾部滑动缓冲确保完整还原且零明显延迟。
+// 借助极小尾部滑动缓冲确保完整还原且零明显延迟，并自动保持 OpenAI / Anthropic 各自原生 SSE 帧格式。
 type StreamRehydrator struct {
-	res *RedactResult
-	buf string
+	res    *RedactResult
+	buf    string
+	format string // "openai" | "anthropic"
 }
 
 // NewStreamRehydrator 创建流式还原器。
 func NewStreamRehydrator(res *RedactResult) *StreamRehydrator {
-	return &StreamRehydrator{res: res}
+	return &StreamRehydrator{res: res, format: "openai"}
+}
+
+// FlushSSEFrame 按检测到的协议格式把流末尾缓冲的剩余文本编码为合法 SSE data 帧。
+func (sr *StreamRehydrator) FlushSSEFrame() string {
+	rem := sr.Flush()
+	if rem == "" {
+		return ""
+	}
+	if sr.format == "anthropic" {
+		chunk, _ := json.Marshal(map[string]any{
+			"type":  "content_block_delta",
+			"index": 0,
+			"delta": map[string]any{"type": "text_delta", "text": rem},
+		})
+		return "event: content_block_delta\ndata: " + string(chunk) + "\n\n"
+	}
+	chunk, _ := json.Marshal(map[string]any{
+		"choices": []map[string]any{{"delta": map[string]any{"content": rem}}},
+	})
+	return "data: " + string(chunk) + "\n\n"
+}
+
+// ExtractSSEDeltaText 从单行 SSE data 帧中提取模型实际生成的正文 delta 文本（用于精准输出侧安全审计）。
+func ExtractSSEDeltaText(line string) string {
+	if !strings.HasPrefix(line, "data:") {
+		return ""
+	}
+	payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+	if payload == "" || payload == "[DONE]" {
+		return ""
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(payload), &obj) != nil {
+		return payload
+	}
+	if choices, ok := obj["choices"].([]any); ok && len(choices) > 0 {
+		if c0, ok := choices[0].(map[string]any); ok {
+			if delta, ok := c0["delta"].(map[string]any); ok {
+				if content, ok := delta["content"].(string); ok {
+					return content
+				}
+			}
+		}
+	}
+	if delta, ok := obj["delta"].(map[string]any); ok {
+		if text, ok := delta["text"].(string); ok {
+			return text
+		}
+	}
+	return ""
 }
 
 // Feed 输入一段流式增量文本，返回可安全输出的已还原片段。
@@ -99,13 +150,8 @@ func (sr *StreamRehydrator) FeedSSELine(line string) string {
 	}
 	if payload == "[DONE]" {
 		var out strings.Builder
-		if rem := sr.Flush(); rem != "" {
-			chunk, _ := json.Marshal(map[string]any{
-				"choices": []map[string]any{{"delta": map[string]any{"content": rem}}},
-			})
-			out.WriteString("data: ")
-			out.Write(chunk)
-			out.WriteString("\n\n")
+		if frame := sr.FlushSSEFrame(); frame != "" {
+			out.WriteString(frame)
 		}
 		out.WriteString("data: [DONE]\n")
 		return out.String()
@@ -119,6 +165,7 @@ func (sr *StreamRehydrator) FeedSSELine(line string) string {
 		if c0, ok := choices[0].(map[string]any); ok {
 			if delta, ok := c0["delta"].(map[string]any); ok {
 				if content, ok := delta["content"].(string); ok {
+					sr.format = "openai"
 					delta["content"] = sr.Feed(content)
 					if b, err := json.Marshal(obj); err == nil {
 						return "data: " + string(b) + "\n"
@@ -127,9 +174,16 @@ func (sr *StreamRehydrator) FeedSSELine(line string) string {
 			}
 		}
 	}
-	// Anthropic SSE: delta.text
+	// Anthropic SSE: delta.text / content_block_stop / message_stop
+	if typ, _ := obj["type"].(string); typ == "content_block_stop" || typ == "message_stop" {
+		sr.format = "anthropic"
+		if frame := sr.FlushSSEFrame(); frame != "" {
+			return frame + line + "\n"
+		}
+	}
 	if delta, ok := obj["delta"].(map[string]any); ok {
 		if text, ok := delta["text"].(string); ok {
+			sr.format = "anthropic"
 			delta["text"] = sr.Feed(text)
 			if b, err := json.Marshal(obj); err == nil {
 				return "data: " + string(b) + "\n"
@@ -209,13 +263,13 @@ func RedactText(input string, replace, includePII bool) *RedactResult {
 	}
 
 	if includePII {
-		// 3. 18 位中国大陆身份证号
+		// 3. 18 位中国大陆身份证号（仅在 GB 11643-1999 校验位通过后才标记 HasPII，防止普通 18 位订单号误报）
 		if reIDCard.MatchString(out) {
-			res.HasPII = true
 			out = reIDCard.ReplaceAllStringFunc(out, func(m string) string {
 				if !validCNIDCard(m) {
 					return m
 				}
+				res.HasPII = true
 				ph := assign("id_card", "IDCARD", m)
 				if replace {
 					return ph

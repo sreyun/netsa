@@ -32,13 +32,13 @@ func TestMicroBASRun(t *testing.T) {
 	if rep.Total != 18 {
 		t.Fatalf("期望 18 项自测向量，实际 %d", rep.Total)
 	}
-	if rep.Detected < 17 {
+	if rep.Detected != 18 {
 		for _, r := range rep.Results {
 			if !r.Detected {
 				t.Errorf("未检出向量 %s (%s): %s", r.ID, r.Name, r.Detail)
 			}
 		}
-		t.Fatalf("检出率偏低：%d/%d", rep.Detected, rep.Total)
+		t.Fatalf("期望 18/18 全检出，实际：%d/%d", rep.Detected, rep.Total)
 	}
 	if rep.Score < 85 || rep.Grade == "D" || rep.Grade == "E" {
 		t.Fatalf("全量防护开启时评分偏低: score=%d grade=%s blocked=%d", rep.Score, rep.Grade, rep.Blocked)
