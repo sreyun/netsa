@@ -335,15 +335,15 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
       <a class="btn btn-primary btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-year&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
     </div>
     <div class="plan">
-      <div class="plan-name">规则与情报订阅 · 年付</div>
-      <div class="plan-sub">面向企业 SOC 团队，持续获取高危规则与情报更新</div>
-      <div class="price">¥6,800<small>/ 年</small></div>
+      <div class="plan-name">Pro 专业版 · 永久买断</div>
+      <div class="plan-sub">按 3 年订阅费一次性买断，含 12 个月升级维护（企业定制版按需报价）</div>
+      <div class="price">¥2,097<small>/ 买断</small></div>
       <ul class="feat">
-        <li>包含 netsa Pro 全部商业能力</li>
-        <li>商业检测规则包与威胁情报持续订阅更新</li>
-        <li>内网安全中心离线规则包与专属技术支持</li>
+        <li>包含 netsa Pro 全部商业能力，不限日志数据源与多云队列</li>
+        <li>永久有效 Ed25519 商业授权，解锁 AI 威胁研判、自动封禁与 OIDC/SSO</li>
+        <li>支持纯内网离线 .lic 验签与移动端 App 接入能力</li>
       </ul>
-      <a class="btn btn-soft btn-full" href="%s/portal/checkout?product=netsa&amp;plan=rules-year&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
+      <a class="btn btn-soft btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-perpetual&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
     </div>
   </section>
 
