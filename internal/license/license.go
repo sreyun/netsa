@@ -1,12 +1,22 @@
 // Package license verifies LicenseHub (https://store.sreyun.com) Ed25519
 // licenses for netsa and enforces Community Edition boundaries gracefully.
+//
+// v1.21.0 financial hardening:
+//   - Device-scoped verify_token (lhd_) persisted atomically (0600)
+//   - Signed Ed25519 online verify receipts (nonce + server_time + key_id + proof)
+//   - Automatic replaced_by upgrade chain traversal
+//   - Multi-key KID routing + revoked key rejection (/public-keys)
+//   - Monotonic clock high-watermark rollback & future issued_at defense
+//   - Negative expires_at rejection & hardened TLS 1.2+ no-redirect HTTP client
 package license
 
 import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,19 +26,42 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	ProductCode   = "netsa"
-	DefaultHubURL = "https://store.sreyun.com"
-	DefaultPubKey = "Bk1hRbMVY4ePh8y0MUV41OvcTD+bIR6JzKCc5w9x0nk="
+	ProductCode        = "netsa"
+	DefaultHubURL      = "https://store.sreyun.com"
+	DefaultPubKey      = "Bk1hRbMVY4ePh8y0MUV41OvcTD+bIR6JzKCc5w9x0nk="
+	clockSkewTolerance = 5 * time.Minute
+	maxVerifyHops      = 4
+)
+
+var (
+	ErrKeyRevoked     = errors.New("签发该 License 的密钥已被吊销，请重新获取有效 License")
+	ErrInvalidReceipt = errors.New("思锐云在线校验回执签名无效或已过期")
 )
 
 // EnforceInTest is set to true only in license unit tests so existing API tests stay untouched.
 var EnforceInTest bool
+
+type PublicKeyEntry struct {
+	KID       string `json:"kid"`
+	PublicKey string `json:"public_key"`
+	Status    string `json:"status"` // active | verify_only | revoked
+}
+
+type PersistedState struct {
+	HighWatermarkUnix int64            `json:"high_watermark_unix,omitempty"`
+	VerifyToken       string           `json:"verify_token,omitempty"`
+	CachedKeys        []PublicKeyEntry `json:"cached_keys,omitempty"`
+	RevokedSerial     string           `json:"revoked_serial,omitempty"`
+	RevokedReason     string           `json:"revoked_reason,omitempty"`
+	LastVerifiedAt    int64            `json:"last_verified_at,omitempty"`
+}
 
 type Limits struct {
 	MaxSources       int  `json:"max_sources"` // 0 = unlimited
@@ -49,32 +82,39 @@ var (
 )
 
 type Claims struct {
-	ID        string          `json:"id,omitempty"`
-	Customer  string          `json:"customer"`
-	Product   string          `json:"product,omitempty"`
-	Serial    string          `json:"serial,omitempty"`
-	Edition   string          `json:"edition,omitempty"`
-	Plan      string          `json:"plan,omitempty"`
-	Alg       string          `json:"alg,omitempty"`
-	ExpiresAt json.RawMessage `json:"expires_at,omitempty"`
-	Expires   string          `json:"expires,omitempty"`
-	GraceDays int             `json:"grace_days,omitempty"`
-	Perpetual bool            `json:"perpetual,omitempty"`
-	Limits    map[string]int  `json:"limits,omitempty"`
+	ID          string          `json:"id,omitempty"`
+	Customer    string          `json:"customer"`
+	Product     string          `json:"product,omitempty"`
+	Serial      string          `json:"serial,omitempty"`
+	KeyID       string          `json:"kid,omitempty"`
+	Edition     string          `json:"edition,omitempty"`
+	Plan        string          `json:"plan,omitempty"`
+	Alg         string          `json:"alg,omitempty"`
+	InstallID   string          `json:"install_id,omitempty"`
+	MachineCode string          `json:"machine_code,omitempty"`
+	IssuedAt    int64           `json:"issued_at,omitempty"`
+	ExpiresAt   json.RawMessage `json:"expires_at,omitempty"`
+	Expires     string          `json:"expires,omitempty"`
+	GraceDays   int             `json:"grace_days,omitempty"`
+	CheckAfter  int64           `json:"check_after,omitempty"`
+	Perpetual   bool            `json:"perpetual,omitempty"`
+	Limits      map[string]int  `json:"limits,omitempty"`
 }
 
 type Status struct {
-	Edition     string `json:"edition"`
-	State       string `json:"state"`
-	Reason      string `json:"reason,omitempty"`
-	Serial      string `json:"serial,omitempty"`
-	Customer    string `json:"customer,omitempty"`
-	ExpiresAt   string `json:"expires_at,omitempty"`
-	Perpetual   bool   `json:"perpetual,omitempty"`
-	Limits      Limits `json:"limits"`
-	MachineCode string `json:"machine_code"`
-	BuyURL      string `json:"buy_url"`
-	UpgradePath string `json:"upgrade_path"`
+	Edition        string `json:"edition"`
+	State          string `json:"state"`
+	Reason         string `json:"reason,omitempty"`
+	Serial         string `json:"serial,omitempty"`
+	Customer       string `json:"customer,omitempty"`
+	ExpiresAt      string `json:"expires_at,omitempty"`
+	Perpetual      bool   `json:"perpetual,omitempty"`
+	Limits         Limits `json:"limits"`
+	MachineCode    string `json:"machine_code"`
+	BuyURL         string `json:"buy_url"`
+	UpgradePath    string `json:"upgrade_path"`
+	ClockTampered  bool   `json:"clock_tampered,omitempty"`
+	HasDeviceToken bool   `json:"has_device_token,omitempty"`
 }
 
 func HubURL() string {
@@ -109,6 +149,8 @@ func MachineCode(seed string) string {
 	return "MC-" + strings.ToUpper(hex.EncodeToString(sum[:12]))
 }
 
+func normalizeMC(s string) string { return strings.ToUpper(strings.TrimSpace(s)) }
+
 func parseTime(s string) (time.Time, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -127,23 +169,34 @@ func parseTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func parseTimeRaw(raw json.RawMessage, fallback string) (time.Time, bool) {
+func parseTimeRaw(raw json.RawMessage, fallback string) (time.Time, bool, bool) {
 	if len(raw) > 0 {
 		var unix int64
-		if json.Unmarshal(raw, &unix) == nil && unix > 0 {
-			return time.Unix(unix, 0).UTC(), true
+		if json.Unmarshal(raw, &unix) == nil {
+			if unix < 0 {
+				return time.Time{}, false, true
+			}
+			if unix > 0 {
+				return time.Unix(unix, 0).UTC(), true, false
+			}
+			return time.Time{}, false, false
 		}
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
 			if t, ok := parseTime(s); ok {
-				return t, true
+				return t, true, false
 			}
 		}
 	}
-	return parseTime(fallback)
+	t, ok := parseTime(fallback)
+	return t, ok, false
 }
 
 func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
+	return VerifyWithOptions(keys, nil, token, "", now, 0)
+}
+
+func VerifyWithOptions(keys []ed25519.PublicKey, entries []PublicKeyEntry, token, machineCode string, now time.Time, hwmUnix int64) Status {
 	buyBase := HubURL()
 	if buyBase == "" {
 		buyBase = DefaultHubURL
@@ -184,10 +237,42 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 		return st
 	}
 	verified := false
-	for _, k := range keys {
-		if ed25519.Verify(k, body, sig) || ed25519.Verify(k, []byte(payloadStr), sig) {
-			verified = true
-			break
+	if kid := strings.TrimSpace(c.KeyID); kid != "" && len(entries) > 0 {
+		for _, e := range entries {
+			if strings.TrimSpace(e.KID) != kid {
+				continue
+			}
+			if strings.TrimSpace(e.Status) == "revoked" {
+				st.State, st.Reason = "invalid", ErrKeyRevoked.Error()
+				return st
+			}
+			pub, perr := base64.StdEncoding.DecodeString(strings.TrimSpace(e.PublicKey))
+			if perr == nil && len(pub) == ed25519.PublicKeySize && (ed25519.Verify(pub, body, sig) || ed25519.Verify(pub, []byte(payloadStr), sig)) {
+				verified = true
+				break
+			}
+			st.State, st.Reason = "invalid", "签名无效或不是思锐云官方公钥签发的 License"
+			return st
+		}
+	}
+	if !verified {
+		for _, k := range keys {
+			if ed25519.Verify(k, body, sig) || ed25519.Verify(k, []byte(payloadStr), sig) {
+				verified = true
+				break
+			}
+		}
+	}
+	if !verified {
+		for _, e := range entries {
+			if strings.TrimSpace(e.Status) == "revoked" {
+				continue
+			}
+			pub, perr := base64.StdEncoding.DecodeString(strings.TrimSpace(e.PublicKey))
+			if perr == nil && len(pub) == ed25519.PublicKeySize && (ed25519.Verify(pub, body, sig) || ed25519.Verify(pub, []byte(payloadStr), sig)) {
+				verified = true
+				break
+			}
 		}
 	}
 	if !verified {
@@ -196,6 +281,21 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	}
 	if c.Product != "" && !strings.EqualFold(c.Product, ProductCode) {
 		st.State, st.Reason = "invalid", "该 License 属于其他产品（"+c.Product+"）"
+		return st
+	}
+	boundMC := strings.TrimSpace(c.InstallID)
+	if boundMC == "" {
+		boundMC = strings.TrimSpace(c.MachineCode)
+	}
+	if boundMC != "" && strings.TrimSpace(machineCode) != "" && normalizeMC(boundMC) != normalizeMC(machineCode) {
+		st.State, st.Reason = "invalid", "该 License 绑定的机器码与本机不一致"
+		return st
+	}
+	if (hwmUnix > 0 && now.Unix()+int64(clockSkewTolerance.Seconds()) < hwmUnix) ||
+		(c.IssuedAt > 0 && c.IssuedAt > now.Unix()+int64(clockSkewTolerance.Seconds())) {
+		st.State = "clock_tampered"
+		st.ClockTampered = true
+		st.Reason = "检测到系统时钟异常回拨或偏移，已平滑回退至开源社区版，请校准服务器时间"
 		return st
 	}
 	rawEd := strings.ToLower(strings.TrimSpace(c.Edition))
@@ -217,7 +317,11 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	st.Serial = c.Serial
 	st.Customer = c.Customer
 
-	exp, hasExp := parseTimeRaw(c.ExpiresAt, c.Expires)
+	exp, hasExp, negExp := parseTimeRaw(c.ExpiresAt, c.Expires)
+	if negExp {
+		st.State, st.Reason = "invalid", "License 到期时间字段无效"
+		return st
+	}
 	perpetual := c.Perpetual || !hasExp
 	st.Perpetual = perpetual
 
@@ -249,6 +353,69 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	return st
 }
 
+func stateFilePath(stateDir string) string { return filepath.Join(stateDir, "license.state.json") }
+
+func ReadState(stateDir string) PersistedState {
+	var ps PersistedState
+	if stateDir == "" {
+		return ps
+	}
+	if b, err := os.ReadFile(stateFilePath(stateDir)); err == nil {
+		_ = json.Unmarshal(b, &ps)
+	}
+	return ps
+}
+
+func atomicWrite(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".lic-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(path)
+		if err2 := os.Rename(tmpName, path); err2 != nil {
+			return err
+		}
+	}
+	cleanup = false
+	return nil
+}
+
+func SaveState(stateDir string, ps PersistedState) {
+	if stateDir == "" {
+		return
+	}
+	if b, err := json.MarshalIndent(ps, "", "  "); err == nil {
+		_ = atomicWrite(stateFilePath(stateDir), b)
+	}
+}
+
 func Current(stateDir string, demoMode bool) Status {
 	mc := MachineCode(stateDir)
 	if demoMode || (testing.Testing() && !EnforceInTest) {
@@ -275,17 +442,49 @@ func Current(stateDir string, demoMode bool) Status {
 			tok = strings.TrimSpace(string(b))
 		}
 	}
-	st := Verify(TrustedKeys(), tok, time.Now())
+	ps := ReadState(stateDir)
+	now := time.Now()
+	if stateDir != "" && now.Unix() > ps.HighWatermarkUnix {
+		ps.HighWatermarkUnix = now.Unix()
+		SaveState(stateDir, ps)
+	}
+	st := VerifyWithOptions(TrustedKeys(), ps.CachedKeys, tok, mc, now, ps.HighWatermarkUnix)
+	if ps.RevokedSerial != "" && strings.EqualFold(ps.RevokedSerial, strings.TrimSpace(st.Serial)) {
+		st.Edition = "community"
+		st.State = "revoked"
+		st.Limits = CommunityLimits
+		st.Reason = ps.RevokedReason
+		if st.Reason == "" {
+			st.Reason = "License 已在思锐云授权中心吊销或解绑"
+		}
+	}
 	st.MachineCode = mc
+	st.HasDeviceToken = ps.VerifyToken != ""
 	return st
 }
 
 func Save(stateDir, token string) error {
+	return SaveWithToken(stateDir, token, "")
+}
+
+func SaveWithToken(stateDir, token, verifyToken string) error {
 	if stateDir == "" {
 		stateDir = "."
 	}
-	_ = os.MkdirAll(stateDir, 0o700)
-	return os.WriteFile(filepath.Join(stateDir, "license.key"), []byte(strings.TrimSpace(token)+"\n"), 0o600)
+	if err := atomicWrite(filepath.Join(stateDir, "license.key"), []byte(strings.TrimSpace(token)+"\n")); err != nil {
+		return err
+	}
+	ps := ReadState(stateDir)
+	if vt := strings.TrimSpace(verifyToken); vt != "" {
+		ps.VerifyToken = vt
+	}
+	ps.RevokedSerial = ""
+	ps.RevokedReason = ""
+	if now := time.Now().Unix(); now > ps.HighWatermarkUnix {
+		ps.HighWatermarkUnix = now
+	}
+	SaveState(stateDir, ps)
+	return nil
 }
 
 func Remove(stateDir string) error {
@@ -294,20 +493,62 @@ func Remove(stateDir string) error {
 	}
 	err := os.Remove(filepath.Join(stateDir, "license.key"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		err = nil
 	}
+	ps := ReadState(stateDir)
+	ps.VerifyToken = ""
+	ps.RevokedSerial = ""
+	ps.RevokedReason = ""
+	SaveState(stateDir, ps)
 	return err
 }
 
-func postHubJSON(ctx context.Context, baseURL, path, bearer string, in, out any) error {
-	hc := &http.Client{Timeout: 15 * time.Second}
-	b, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(b))
+func RemoveWithOnline(ctx context.Context, stateDir, baseURL string) error {
+	if stateDir != "" && baseURL != "" {
+		ps := ReadState(stateDir)
+		st := Current(stateDir, false)
+		if ps.VerifyToken != "" && st.Serial != "" {
+			dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			_ = DeactivateOnline(dctx, baseURL, ps.VerifyToken, st.Serial, MachineCode(stateDir))
+			cancel()
+		}
+	}
+	return Remove(stateDir)
+}
+
+func hubHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func randomNonce() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func doHubJSON(ctx context.Context, method, baseURL, path, bearer string, in, out any) error {
+	hc := hubHTTPClient()
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(baseURL, "/")+path, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", ProductCode+"-licclient/2")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("User-Agent", ProductCode+"-licclient/3")
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -329,16 +570,29 @@ func postHubJSON(ctx context.Context, baseURL, path, bearer string, in, out any)
 		}
 		return fmt.Errorf("思锐云授权服务请求失败（HTTP %d）", res.StatusCode)
 	}
-	return json.Unmarshal(raw, out)
+	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
 }
 
-func ActivateByCode(ctx context.Context, baseURL, code, machineCode string) (string, error) {
+func postHubJSON(ctx context.Context, baseURL, path, bearer string, in, out any) error {
+	return doHubJSON(ctx, http.MethodPost, baseURL, path, bearer, in, out)
+}
+
+func FetchPublicKeys(ctx context.Context, baseURL string) ([]PublicKeyEntry, error) {
+	var out []PublicKeyEntry
+	return out, doHubJSON(ctx, http.MethodGet, baseURL, "/api/v1/products/"+ProductCode+"/public-keys", "", nil, &out)
+}
+
+func ActivateByCodeWithToken(ctx context.Context, baseURL, code, machineCode string) (string, string, error) {
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "netsa"
 	}
 	var actOut struct {
-		File string `json:"file"`
+		File        string `json:"file"`
+		VerifyToken string `json:"verify_token"`
 	}
 	if err := postHubJSON(ctx, baseURL, "/api/v1/client/activate-code", "", map[string]string{
 		"product":         ProductCode,
@@ -346,33 +600,156 @@ func ActivateByCode(ctx context.Context, baseURL, code, machineCode string) (str
 		"machine_code":    machineCode,
 		"machine_name":    host,
 	}, &actOut); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if strings.TrimSpace(actOut.File) == "" {
-		return "", errors.New("思锐云商店未返回有效的 License 文件")
+		return "", "", errors.New("思锐云商店未返回有效的 License 文件")
 	}
-	return actOut.File, nil
+	return actOut.File, strings.TrimSpace(actOut.VerifyToken), nil
 }
 
-func ActivateOnline(ctx context.Context, baseURL, email, password, totp, code, machineCode string) (string, error) {
+func ActivateByCode(ctx context.Context, baseURL, code, machineCode string) (string, error) {
+	f, _, err := ActivateByCodeWithToken(ctx, baseURL, code, machineCode)
+	return f, err
+}
+
+func ActivateOnlineWithToken(ctx context.Context, baseURL, email, password, totp, code, machineCode string) (string, string, error) {
 	var loginOut struct {
 		Token string `json:"token"`
 	}
 	if err := postHubJSON(ctx, baseURL, "/api/v1/client/login", "", map[string]string{
 		"email": email, "password": password, "totp_code": totp, "label": "netsa",
 	}, &loginOut); err != nil {
-		return "", err
+		return "", "", err
 	}
 	var actOut struct {
-		File string `json:"file"`
+		File        string `json:"file"`
+		VerifyToken string `json:"verify_token"`
 	}
 	if err := postHubJSON(ctx, baseURL, "/api/v1/client/activate", loginOut.Token, map[string]string{
 		"product": ProductCode, "activation_code": code, "machine_code": machineCode, "machine_name": "netsa",
 	}, &actOut); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if strings.TrimSpace(actOut.File) == "" {
-		return "", errors.New("思锐云商店未返回有效的 License 文件")
+		return "", "", errors.New("思锐云商店未返回有效的 License 文件")
 	}
-	return actOut.File, nil
+	vt := strings.TrimSpace(actOut.VerifyToken)
+	if vt == "" {
+		vt = strings.TrimSpace(loginOut.Token)
+	}
+	return actOut.File, vt, nil
+}
+
+func ActivateOnline(ctx context.Context, baseURL, email, password, totp, code, machineCode string) (string, error) {
+	f, _, err := ActivateOnlineWithToken(ctx, baseURL, email, password, totp, code, machineCode)
+	return f, err
+}
+
+type OnlineVerifyResult struct {
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitempty"`
+	ReplacedBy string `json:"replaced_by,omitempty"`
+	License    *struct {
+		Serial string `json:"serial"`
+		File   string `json:"file"`
+	} `json:"license,omitempty"`
+	ServerTime int64  `json:"server_time"`
+	KeyID      string `json:"key_id,omitempty"`
+	Nonce      string `json:"nonce,omitempty"`
+	Proof      string `json:"proof,omitempty"`
+}
+
+func VerifyReceiptMessage(serial, machineCode, status, replacedBy, nonce string, serverTime int64) []byte {
+	return []byte("verify|v1|" + ProductCode + "|" +
+		strings.ToUpper(strings.TrimSpace(serial)) + "|" +
+		normalizeMC(machineCode) + "|" +
+		status + "|" +
+		strings.ToUpper(strings.TrimSpace(replacedBy)) + "|" +
+		nonce + "|" +
+		strconv.FormatInt(serverTime, 10))
+}
+
+func VerifyReceipt(keys []ed25519.PublicKey, entries []PublicKeyEntry, serial, machineCode, expectedNonce string, res *OnlineVerifyResult, now time.Time) error {
+	if res == nil || strings.TrimSpace(res.Proof) == "" || res.ServerTime <= 0 || res.Nonce != expectedNonce {
+		return ErrInvalidReceipt
+	}
+	skew := now.Unix() - res.ServerTime
+	if skew < 0 {
+		skew = -skew
+	}
+	if time.Duration(skew)*time.Second > clockSkewTolerance {
+		return ErrInvalidReceipt
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(res.Proof))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return ErrInvalidReceipt
+	}
+	msg := VerifyReceiptMessage(serial, machineCode, res.Status, res.ReplacedBy, expectedNonce, res.ServerTime)
+	if kid := strings.TrimSpace(res.KeyID); kid != "" && len(entries) > 0 {
+		for _, e := range entries {
+			if strings.TrimSpace(e.KID) != kid {
+				continue
+			}
+			if strings.TrimSpace(e.Status) == "revoked" {
+				return ErrKeyRevoked
+			}
+			pub, perr := base64.StdEncoding.DecodeString(strings.TrimSpace(e.PublicKey))
+			if perr == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, msg, sig) {
+				return nil
+			}
+			return ErrInvalidReceipt
+		}
+	}
+	for _, k := range keys {
+		if ed25519.Verify(k, msg, sig) {
+			return nil
+		}
+	}
+	for _, e := range entries {
+		if strings.TrimSpace(e.Status) == "revoked" {
+			continue
+		}
+		pub, perr := base64.StdEncoding.DecodeString(strings.TrimSpace(e.PublicKey))
+		if perr == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, msg, sig) {
+			return nil
+		}
+	}
+	return ErrInvalidReceipt
+}
+
+func VerifyOnlineWithProof(ctx context.Context, baseURL, bearer, serial, machineCode string, keys []ed25519.PublicKey, entries []PublicKeyEntry, now time.Time) (*OnlineVerifyResult, error) {
+	if strings.TrimSpace(bearer) == "" {
+		return nil, errors.New("缺少设备验证令牌")
+	}
+	curSerial := strings.TrimSpace(serial)
+	for hop := 0; hop < maxVerifyHops; hop++ {
+		nonce := randomNonce()
+		var out OnlineVerifyResult
+		if err := postHubJSON(ctx, baseURL, "/api/v1/client/verify", bearer, map[string]string{
+			"product":      ProductCode,
+			"serial":       curSerial,
+			"machine_code": machineCode,
+			"nonce":        nonce,
+		}, &out); err != nil {
+			return nil, err
+		}
+		if err := VerifyReceipt(keys, entries, curSerial, machineCode, nonce, &out, now); err != nil {
+			return nil, err
+		}
+		if out.Status == "replaced" && strings.TrimSpace(out.ReplacedBy) != "" {
+			curSerial = strings.TrimSpace(out.ReplacedBy)
+			continue
+		}
+		return &out, nil
+	}
+	return nil, errors.New("授权替换链条过长")
+}
+
+func DeactivateOnline(ctx context.Context, baseURL, bearer, serial, machineCode string) error {
+	return postHubJSON(ctx, baseURL, "/api/v1/client/deactivate", bearer, map[string]string{
+		"product":      ProductCode,
+		"serial":       serial,
+		"machine_code": machineCode,
+	}, nil)
 }

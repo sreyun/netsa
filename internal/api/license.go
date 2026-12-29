@@ -128,28 +128,31 @@ func (s *Server) licenseActivate(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(body.Email)
 	var (
-		tok string
-		err error
+		tok         string
+		verifyToken string
+		err         error
 	)
+	mc := license.MachineCode(s.StateDir)
 	if email == "" && body.Password == "" {
-		tok, err = license.ActivateByCode(r.Context(), base, code, license.MachineCode(s.StateDir))
+		tok, verifyToken, err = license.ActivateByCodeWithToken(r.Context(), base, code, mc)
 	} else {
 		if email == "" || body.Password == "" {
 			writeLicErr(w, http.StatusBadRequest, "使用账号密码模式时，请同时填写思锐云商城邮箱与密码")
 			return
 		}
-		tok, err = license.ActivateOnline(r.Context(), base, email, body.Password, strings.TrimSpace(body.TOTP), code, license.MachineCode(s.StateDir))
+		tok, verifyToken, err = license.ActivateOnlineWithToken(r.Context(), base, email, body.Password, strings.TrimSpace(body.TOTP), code, mc)
 	}
 	if err != nil {
 		writeLicErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	chk := license.Verify(license.TrustedKeys(), tok, time.Now())
+	ps := license.ReadState(s.StateDir)
+	chk := license.VerifyWithOptions(license.TrustedKeys(), ps.CachedKeys, tok, mc, time.Now(), ps.HighWatermarkUnix)
 	if chk.State != "valid" && chk.State != "grace" {
 		writeLicErr(w, http.StatusBadRequest, chk.Reason)
 		return
 	}
-	if err := license.Save(s.StateDir, tok); err != nil {
+	if err := license.SaveWithToken(s.StateDir, tok, verifyToken); err != nil {
 		writeLicErr(w, http.StatusInternalServerError, "保存 License 失败")
 		return
 	}
@@ -157,7 +160,7 @@ func (s *Server) licenseActivate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) licenseRemove(w http.ResponseWriter, r *http.Request) {
-	_ = license.Remove(s.StateDir)
+	_ = license.RemoveWithOnline(r.Context(), s.StateDir, license.HubURL())
 	writeJSON(w, s.currentLicense())
 }
 
