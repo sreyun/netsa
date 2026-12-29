@@ -83,16 +83,16 @@ test('页面截图', async ({ browser }) => {
   fs.writeFileSync(path.join(OUT, 'errors.txt'), errors.join('\n'));
 });
 
-// README 截图：1600 宽，按页面内容裁取高度，保存到 OUT/readme（文件名与 docs/images 一致，可直接替换）
+// README 截图：1440 宽，按页面内容裁取高度，保存到 OUT/readme（文件名与 docs/images 一致，可直接替换）
 const README = [
-  ['overview', 'overview', 1000], ['assess', 'assess', 1000], ['surface', 'surface', 1000], ['incidents', 'incidents', 900],
-  ['learn', 'learn', 1000], ['campaigns', 'campaigns', 1000], ['chains', 'chains', 1000], ['protect', 'protect', 1000],
-  ['alerts', 'alerts', 1000], ['sources', 'sources', 1000],
+  ['overview', 'overview', 900], ['assess', 'assess', 900], ['surface', 'surface', 900], ['incidents', 'incidents', 900],
+  ['learn', 'learn', 900], ['campaigns', 'campaigns', 900], ['chains', 'chains', 900], ['protect', 'protect', 900],
+  ['aiuse', 'aiuse', 900], ['alerts', 'alerts', 900], ['sources', 'sources', 900],
 ];
 test('README 截图', async ({ browser }) => {
   const dir = path.join(OUT, 'readme');
   fs.mkdirSync(dir, { recursive: true });
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   await login(page);
@@ -101,8 +101,20 @@ test('README 截图', async ({ browser }) => {
     await page.evaluate((x) => { location.hash = `#tab=${x}`; }, tab);
     await page.waitForTimeout(4000);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: path.join(dir, name + '.png'), fullPage: true, clip: { x: 0, y: 0, width: 1600, height: h } });
+    await page.screenshot({ path: path.join(dir, name + '.png'), fullPage: true, clip: { x: 0, y: 0, width: 1440, height: h } });
   }
+  // 浅色航空玻璃模式与降噪漏斗视图
+  await page.evaluate(() => { location.hash = '#tab=overview'; window.scrollTo(0, 0); });
+  await page.waitForTimeout(2500);
+  await page.click('#themeToggle');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(dir, 'overview-light.png'), clip: { x: 0, y: 0, width: 1440, height: 900 } });
+  await page.click('#themeToggle');
+  await page.waitForTimeout(1000);
+  await page.click('[data-flow-view="funnel"]').catch(() => {});
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: path.join(dir, 'funnel.png'), clip: { x: 0, y: 0, width: 1440, height: 900 } });
+  await page.click('[data-flow-view="topo"]').catch(() => {});
   // 全局搜索
   await page.evaluate(() => { location.hash = '#tab=overview'; });
   await page.waitForTimeout(3000);

@@ -1,4 +1,4 @@
-# NETSA v2.0 容器部署配置（配合 docker-compose.yml 使用）
+# NETSA v2.1 容器部署配置（配合 docker-compose.yml 使用）
 # 容器内路径约定：
 #   /logs/nginx   ← 宿主机 /var/log/nginx（只读）
 #   /logs/host    ← 宿主机 /var/log（只读，用于 ufw.log / kern.log / auth.log 等）

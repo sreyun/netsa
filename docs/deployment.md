@@ -6,8 +6,9 @@
 
 | 镜像 | 用途 |
 |---|---|
-| `swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest` | netsa 主程序（默认）；也可使用版本号标签，如 `:1.24.1` |
-| `swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18` | 可选的告警归档数据库（PostgreSQL 18），只在启用归档时拉取 |
+| `swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest` | netsa 主程序与独立 AI 防火墙（默认）；生产建议使用明确版本号，如 `:2.1.0` |
+| `swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18` | 可选的 PostgreSQL 18 长期归档数据库（`--profile archive` 时拉取） |
+| `clickhouse/clickhouse-server:24.8-alpine` | 可选的 ClickHouse 亿级列式冷热归档（`--profile clickhouse` 时拉取） |
 
 ## 生产部署（Docker Compose）
 
@@ -31,19 +32,24 @@ docker compose logs -f netsa
 
 ### `.env` 变量
 
-均为可选，未设置时使用 `docker-compose.yml` 中的默认值：
+均为可选，未设置时使用 `docker-compose.yml` 中的默认值（通过 `.env` 覆盖后无需直接改写 `docker-compose.yml`，升级编排零冲突）：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `NETSA_IMAGE` | `…/sreyun/netsa:latest` | netsa 镜像；生产环境建议固定版本号，内网可改为私有仓库地址 |
-| `PG_IMAGE` | `…/sreyun/pgvector:pg18` | 告警归档数据库镜像 |
-| `NETSA_HTTP_PORT` | `8080` | 宿主机上的 Web 端口（容器内固定 8080）；在 HTTPS 反向代理之后建议 `127.0.0.1:8080` |
-| `NETSA_SYSLOG_PORT` | `5514` | 宿主机上的 syslog 端口，UDP 与 TCP 同时映射。Docker 发布的端口绕过 ufw / firewalld：对外可达时开启发送端白名单，只收本机日志时写 `127.0.0.1:5514` |
-| `PG_MEM_LIMIT` | `2g` | 自带 PostgreSQL 的内存上限 |
-| `NETSA_ADMIN_PASSWORD` | 随机生成 | 首次启动时管理员 `admin` 的初始密码 |
-| `POSTGRES_PASSWORD` | — | 自带 PostgreSQL 的密码（启用归档时必填） |
-| `NETSA_ARCHIVE_DSN` | — | 告警归档连接串，设置后启用归档 |
-| `NETSA_SMTP_PASSWORD` | — | 仅兼容旧部署：发信口令请在页面“告警推送 → 推送与报告设置”中填写 |
+| `NETSA_IMAGE` | `…/sreyun/netsa:latest` | netsa 镜像；生产环境建议固定版本号（如 `:2.1.0`），内网可改为私有仓库地址 |
+| `NETSA_CPU_LIMIT` / `NETSA_MEM_LIMIT` | `4` / `4g` | netsa 容器 CPU 与内存上限 |
+| `NETSA_GOMEMLIMIT` | `3400MiB` | Go 软内存上限，建议设为 `NETSA_MEM_LIMIT` 的约 85% |
+| `NETSA_HTTP_PORT` | `8080` | 宿主机 Web 端口（容器内固定 8080）；置于 HTTPS 反向代理之后建议 `127.0.0.1:8080` |
+| `NETSA_SYSLOG_PORT` | `5514` | 宿主机 Syslog 端口（UDP + TCP 同时映射）；对外可达时请开启发送端白名单，仅本机写 `127.0.0.1:5514` |
+| `NETSA_CONFIG_FILE` | `./configs/docker.yaml` | 主配置文件挂载路径（宿主机文件须提前存在） |
+| `NETSA_NGINX_LOG_DIR` / `NETSA_HOST_LOG_DIR` | `/var/log/nginx` / `/var/log` | 宿主机只读日志目录挂载路径，支持 1Panel / 宝塔 / 自定义路径零修改覆盖 |
+| `NETSA_LOG_GID` | `4` | 容器读取宿主机日志的附加组 GID（Debian/Ubuntu `adm=4`） |
+| `NETSA_ADMIN_PASSWORD` | 随机生成 | 首次启动时管理员 `admin` 的初始密码（留空推荐） |
+| `NETSA_LICENSE` / `NETSA_LICENSE_FILE` | — | 企业授权离线激活（也可在 `/upgrade` 页面在线激活或上传 `.lic`） |
+| `NETSA_AIGW_PORT` / `AIGW_UPSTREAM` / `AIGW_MODE` / `AIGW_TOKEN` | `127.0.0.1:18090` / — / `redact` / — | `--profile aigw` 独立内联 AI 安全防火墙与 MCP 护栏参数 |
+| `PG_IMAGE` / `PG_MEM_LIMIT` / `POSTGRES_PASSWORD` / `NETSA_ARCHIVE_DSN` | `pgvector:pg18` / `2g` / — / — | `--profile archive` PostgreSQL 18 长期归档参数（启用时密码必填） |
+| `CH_IMAGE` / `CH_MEM_LIMIT` / `CLICKHOUSE_PASSWORD` / `NETSA_CLICKHOUSE_URL` | `24.8-alpine` / `2g` / — / — | `--profile clickhouse` ClickHouse 亿级列式归档参数（启用时密码必填） |
+| `NETSA_AI_API_KEY` / `NETSA_SMTP_PASSWORD` | — | 仅兼容旧部署：新部署请在 Web 控制台直接加密配置（`0600` 落盘） |
 
 外部大模型的地址、名称与密钥在页面“自学习 → 外部模型”中配置，无需写入 `.env`。
 
@@ -85,14 +91,14 @@ docker compose up -d
 
 ```bash
 # 联网机器：按服务器架构拉取（arm64 服务器用 --platform linux/arm64），不启用归档可不拉取 pgvector
-docker pull --platform linux/amd64 swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.24.1
+docker pull --platform linux/amd64 swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.1.0
 docker pull --platform linux/amd64 swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18
-docker save -o netsa-images.tar swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.24.1 \
+docker save -o netsa-images.tar swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.1.0 \
   swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18
 
 # 服务器：导入后直接启动（不要执行 docker compose pull），.env 中写入相同的镜像标签
 docker load -i netsa-images.tar
-echo 'NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:1.24.1' >> .env
+echo 'NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.1.0' >> .env
 docker compose up -d
 ```
 

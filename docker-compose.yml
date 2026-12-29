@@ -1,23 +1,24 @@
 # ============================================================================
-# NETSA v2.0 生产级容器编排（amd64 / arm64，开箱零外部依赖，按需通过 profile 扩展）
+# NETSA v2.1 生产级容器编排（amd64 / arm64，开箱零外部依赖，按需通过 profile 扩展）
 #
 # 目录必需文件：docker-compose.yml、configs/docker.yaml、可选 .env（模板见 .env.example）
 #
-#   1. 准备配置：cp .env.example .env                    # 建议固定 NETSA_IMAGE 版本、调整端口与内存
+#   1. 准备参数：cp .env.example .env                    # 建议固定 NETSA_IMAGE 版本、调整端口、日志路径与内存
 #   2. 单机启动：docker compose pull && docker compose up -d
-#   3. 启用 PostgreSQL 长期归档（告警 + AI 会话）：
-#                docker compose --profile archive up -d
-#   4. 启用 ClickHouse 亿级列式归档（海量日志/AI 审计冷热分层）：
-#                docker compose --profile clickhouse up -d
-#   5. 健康验证：docker compose ps                        # netsa 显示 healthy
+#   3. 可选扩展（可自由组合，均支持平滑热接入，无需重建 netsa 状态卷）：
+#      - PostgreSQL 18 长期归档：   docker compose --profile archive up -d
+#      - ClickHouse 亿级列式归档：  docker compose --profile clickhouse up -d
+#      - 独立内联 AI 安全防火墙：   docker compose --profile aigw up -d
+#      - 全部组件联合启动：         docker compose --profile archive --profile clickhouse --profile aigw up -d
+#   4. 健康验证：docker compose ps                        # netsa 显示 Up (healthy)
 #                curl -fsS http://127.0.0.1:8080/healthz
 #                docker compose logs netsa | grep 初始密码
-#   6. 改配置：  编辑 configs/docker.yaml 后执行 docker compose restart netsa
-#   7. 升级回滚：修改 .env 中 NETSA_IMAGE 版本号，执行 docker compose pull && docker compose up -d
-#   8. 热备份：  docker compose exec netsa /app/netsa backup -c /app/configs/docker.yaml -o /app/state/backup.tar.gz
+#   5. 改配置：  编辑 configs/docker.yaml 后执行 docker compose restart netsa
+#   6. 升级回滚：修改 .env 中 NETSA_IMAGE 版本号，执行 docker compose pull && docker compose up -d
+#   7. 在线备份：docker compose exec netsa /app/netsa backup -c /app/configs/docker.yaml -o /app/state/backup.tar.gz
 #
 # Windows PowerShell 5.1 请将 `&&` 拆行执行，`grep` 换为 `Select-String`。
-# 完整离线部署、源码构建与高可用方案见 docs/deployment.md。
+# 完整离线部署、温备高可用与源码构建方案见 docs/deployment.md。
 # ============================================================================
 name: netsa
 
@@ -27,8 +28,20 @@ x-logging: &logging
     max-size: "20m"
     max-file: "3"
 
+# 容器最小权限与只读根文件系统基线（非 root uid 10001，全部监听端口 > 1024）
+x-hardening: &hardening
+  init: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+
 services:
+  # ---- 核心服务：NETSA XDR / IPS / SOAR / AI 治理一体化平台 ----
+  # 注：归档库（postgres / clickhouse）采用可选 profile，NETSA 内置自动重连与异步队列，
+  #     无需硬依赖 depends_on 即可在任意组合下无阻塞启动。
   netsa:
+    <<: *hardening
     # 生产环境强烈建议在 .env 中固定明确版本标签，便于审计与一键回滚，例如：
     #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.1.0
     image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
@@ -38,13 +51,8 @@ services:
     # 优雅退出留足 60s：先排空日志队列、刷盘归档/原始日志/快照与读取断点，避免重启丢数据
     stop_grace_period: 60s
 
-    # ---- 安全加固：最小权限、禁止提权、根文件系统只读（uid 10001，全部端口 > 1024）----
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    read_only: true
-    tmpfs: ["/tmp:size=64m,mode=1777"]
-
     # ---- 资源配额：GOMEMLIMIT 设为 mem_limit 的 ~85%，防止高流量峰值触发容器 OOM ----
+    cpus: ${NETSA_CPU_LIMIT:-4}
     mem_limit: ${NETSA_MEM_LIMIT:-4g}
     pids_limit: 512
 
@@ -64,7 +72,7 @@ services:
       # 可选：企业授权 License（也可直接在控制台 /upgrade 页面在线激活或上传 .lic）
       NETSA_LICENSE: ${NETSA_LICENSE:-}
       NETSA_LICENSE_FILE: ${NETSA_LICENSE_FILE:-}
-      # 可选：多云队列 / 旧部署兼容密钥（推荐直接在页面配置，0600 落盘且永不回显）
+      # 可选：旧部署兼容密钥（新部署推荐直接在控制台加密配置，0600 落盘且永不回显）
       NETSA_AI_API_KEY: ${NETSA_AI_API_KEY:-}
       NETSA_SMTP_PASSWORD: ${NETSA_SMTP_PASSWORD:-}
 
@@ -73,23 +81,24 @@ services:
     #     NETSA_HTTP_PORT=127.0.0.1:8080
     # - Docker 端口映射会绕过宿主机 ufw/firewalld；Syslog 对外暴露时务必在控制台开启发送端白名单，
     #   或设为 NETSA_SYSLOG_PORT=127.0.0.1:5514 仅接收本机日志。
-    # - 如在控制台启用内置「内联 AI 安全防火墙」（ai_gateway.listen 需设为 :18090），取消下方 18090 注释。
+    # - 单容器内置启用「内联 AI 安全防火墙」（ai_gateway.listen 设为 :18090）时取消 18090 注释；
+    #   若需要独立隔离扩缩容，推荐使用下方 `--profile aigw` 独立网关服务。
     ports:
       - "${NETSA_HTTP_PORT:-8080}:8080"
       - "${NETSA_SYSLOG_PORT:-5514}:5514/udp"
       - "${NETSA_SYSLOG_PORT:-5514}:5514/tcp"
       # - "${NETSA_AIGW_PORT:-127.0.0.1:18090}:18090"
 
-    # 读取 Debian/Ubuntu 宿主机 /var/log 下的只读日志通常需要 adm 组（gid=4）
+    # 读取宿主机 /var/log 只读日志所需附加组（Debian/Ubuntu adm=4；RHEL/自定义环境可在 .env 覆盖 NETSA_LOG_GID）
     group_add:
-      - "4"
+      - "${NETSA_LOG_GID:-4}"
 
     volumes:
-      # 检测主配置（只读；文件必须提前存在，否则 Docker 会自动建同名目录导致启动报错）
-      - ./configs/docker.yaml:/app/configs/docker.yaml:ro
-      # 宿主机日志目录（只读；必须挂载目录而非单文件，兼容 logrotate 日志轮转）
-      - /var/log/nginx:/logs/nginx:ro
-      - /var/log:/logs/host:ro
+      # 检测主配置（只读；文件必须提前存在，否则 Docker 会自动建同名空目录导致启动报错）
+      - ${NETSA_CONFIG_FILE:-./configs/docker.yaml}:/app/configs/docker.yaml:ro
+      # 宿主机日志目录（只读；必须挂载目录而非单文件，兼容 logrotate 日志轮转；可在 .env 零改动覆盖路径）
+      - ${NETSA_NGINX_LOG_DIR:-/var/log/nginx}:/logs/nginx:ro
+      - ${NETSA_HOST_LOG_DIR:-/var/log}:/logs/host:ro
       # 可选：面板自动发现全部网站日志（配合 configs/docker.yaml 中 discover: auto）
       # 1Panel：
       # - /opt/1panel/apps/openresty/openresty/www/sites:/opt/1panel/apps/openresty/openresty/www/sites:ro
@@ -115,16 +124,65 @@ services:
       retries: 3
     logging: *logging
 
+  # ---- 可选 Profile [aigw]：独立内联 AI 安全防火墙与 MCP 运行时护栏网关 ----
+  # 透明旁挂在业务应用 / Agent 与大模型 API / MCP Server 之间，实时执行：
+  #   - L1/L2 提示词注入与多轮越狱阻断、AK/凭证/PII 动态脱敏与 SSE 流式还原、MCP 高危工具与投毒拦截
+  #   - 审计事件自动回传至主平台 netsa（http://netsa:8080），在「AI 安全治理」工作区实时呈现
+  # 启用步骤：
+  #   1. 在 .env 设置 AIGW_UPSTREAM（如 https://dashscope.aliyuncs.com/compatible-mode）与可选 AIGW_TOKEN
+  #   2. 执行：docker compose --profile aigw up -d
+  ai-gateway:
+    <<: *hardening
+    image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
+    container_name: netsa-aigw
+    profiles: ["aigw"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command:
+      - "ai-gateway"
+      - "-listen"
+      - ":18090"
+      - "-upstream"
+      - "${AIGW_UPSTREAM:?请先在 .env 中设置 AIGW_UPSTREAM（如 https://dashscope.aliyuncs.com/compatible-mode）}"
+      - "-provider"
+      - "${AIGW_PROVIDER:-openai}"
+      - "-mode"
+      - "${AIGW_MODE:-redact}"
+      - "-netsa-server"
+      - "${AIGW_NETSA_SERVER:-http://netsa:8080}"
+    cpus: ${AIGW_CPU_LIMIT:-2}
+    mem_limit: ${AIGW_MEM_LIMIT:-1g}
+    pids_limit: 256
+    networks:
+      - netsa-net
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      GOMEMLIMIT: ${AIGW_GOMEMLIMIT:-850MiB}
+      # 可选：在控制台「系统管理 → API 令牌」创建的运营分析员令牌，用于回传 AI 审计与拦截事件
+      NETSA_TOKEN: ${AIGW_TOKEN:-}
+    # 默认仅监听本机回环；若供同网段业务调用请限定业务内网 IP（勿直接裸露公网）
+    ports:
+      - "${NETSA_AIGW_PORT:-127.0.0.1:18090}:18090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:18090/healthz"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging: *logging
+
   # ---- 可选 Profile [archive]：PostgreSQL 18 长期归档（告警历史 + AI 推理会话）----
   # 启用步骤：
-  #   1. 在 .env 设置 POSTGRES_PASSWORD 与 NETSA_ARCHIVE_DSN（特殊字符需 URL 编码）
+  #   1. 在 .env 设置 POSTGRES_PASSWORD 与 NETSA_ARCHIVE_DSN（特殊字符须 URL 编码）
   #   2. 执行：docker compose --profile archive up -d
   postgres:
     image: ${PG_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/pgvector:pg18}
     container_name: netsa-postgres
     profiles: ["archive"]
     restart: unless-stopped
+    stop_grace_period: 30s
     security_opt: ["no-new-privileges:true"]
+    cpus: ${PG_CPU_LIMIT:-2}
     mem_limit: ${PG_MEM_LIMIT:-2g}
     pids_limit: 256
     networks:
@@ -154,7 +212,9 @@ services:
     container_name: netsa-clickhouse
     profiles: ["clickhouse"]
     restart: unless-stopped
+    stop_grace_period: 30s
     security_opt: ["no-new-privileges:true"]
+    cpus: ${CH_CPU_LIMIT:-2}
     mem_limit: ${CH_MEM_LIMIT:-2g}
     pids_limit: 512
     ulimits:

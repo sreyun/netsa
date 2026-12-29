@@ -1,15 +1,15 @@
 # ============================================================================
-# NETSA v2.0 零配置体验环境：自带 6 小时历史日志 + 每 2 秒实时入侵模拟器
-# 仅用于产品体验、功能演示与培训，请勿接入生产真实日志。
+# NETSA v2.1 零配置全景体验环境：自带 6 小时多源入侵剧本 + 每 2 秒实时攻击模拟器
+# 仅用于产品体验、高管演示与培训，请勿接入生产真实日志。
 #
 #   启动：docker compose -f docker-compose.demo.yml up -d
-#   验证：docker compose -f docker-compose.demo.yml ps        # netsa 显示 healthy
+#   验证：docker compose -f docker-compose.demo.yml ps        # netsa 显示 Up (healthy)
 #         浏览器访问 http://localhost:8080
 #   日志：docker compose -f docker-compose.demo.yml logs -f netsa
-#   清理：docker compose -f docker-compose.demo.yml down -v   # 清除全部容器与演示数据
+#   清理：docker compose -f docker-compose.demo.yml down -v   # 彻底清除全部容器与演示数据
 #
 # 账号：
-#   - 只读体验账号：demo / Netsa@demo2026（登录页直接展示）
+#   - 只读体验账号：demo / Netsa@demo2026（登录页直接展示、一键填入）
 #   - 管理员账号：  admin / 见 NETSA_ADMIN_PASSWORD（本机默认 Netsa@demo2026；公网暴露务必修改！）
 # ============================================================================
 name: netsa-demo
@@ -17,6 +17,7 @@ name: netsa-demo
 x-netsa: &netsa
   image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
   restart: unless-stopped
+  init: true
   cap_drop: ["ALL"]
   security_opt: ["no-new-privileges:true"]
   read_only: true
@@ -33,22 +34,29 @@ x-netsa: &netsa
       max-file: "3"
 
 services:
-  # 模拟器：先生成 6 小时历史日志（Web/WAF/防火墙/SSH/DNS/进程/Zeek/AI 推理），再每 2 秒追加实时攻击日志
+  # 模拟器：先生成 6 小时多源历史日志（Web/WAF/防火墙/SSH/DNS/EDR 进程/Zeek TLS/AI 流量），再每 2 秒追加实时攻击
   simulator:
     <<: *netsa
     container_name: netsa-demo-sim
     command: ["simulate", "-o", "/app/demo-logs", "-hours", "6", "-live", "-interval", "2s"]
     volumes:
       - demo-logs:/app/demo-logs
+    cpus: 0.5
     mem_limit: 256m
+    # 待 6 小时历史日志落盘就绪后再启动 netsa，确保首屏打开即见完整全景光流链路与攻击地图
     healthcheck:
-      disable: true
+      test: ["CMD", "test", "-s", "/app/demo-logs/access.log"]
+      interval: 2s
+      timeout: 2s
+      start_period: 2s
+      retries: 30
 
   netsa:
     <<: *netsa
     container_name: netsa-demo
     depends_on:
-      - simulator
+      simulator:
+        condition: service_healthy
     command: ["serve", "-c", "/app/configs/demo.yaml"]
     environment:
       TZ: ${TZ:-Asia/Shanghai}
@@ -60,7 +68,8 @@ services:
     volumes:
       - demo-logs:/app/demo-logs:ro
       - demo-state:/app/state
-    mem_limit: 2g
+    cpus: ${NETSA_DEMO_CPU_LIMIT:-2}
+    mem_limit: ${NETSA_DEMO_MEM_LIMIT:-2g}
     stop_grace_period: 60s
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
