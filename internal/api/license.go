@@ -316,7 +316,7 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
       <div class="plan-sub">按月灵活订阅，随时可停，绝不自动扣款</div>
       <div class="price">¥69.9<small>/ 月</small></div>
       <ul class="feat">
-        <li>不限日志源，全量接入 65+ 安全设备与 Kafka/Redis</li>
+        <li>不限日志源，全量接入 75+ 种日志格式与多云队列（Kafka/Redis/SLS/CLS/LTS）</li>
         <li>解锁 AI 威胁研判与 IPS 自动封禁联动</li>
         <li>解锁企业级 OIDC/SSO 单点登录</li>
       </ul>

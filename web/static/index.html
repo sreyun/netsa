@@ -34,7 +34,6 @@
         <div class="nav-gt">配置与管理</div>
         <button data-tab="sources" data-subtabs="sources,tuning,whitelist,learn" data-label="接入与策略"><svg class="ni" aria-hidden="true"><use href="#i-sources"/></svg><b>接入与策略</b><span class="nd">数据接入、多云队列、检测调优、白名单与自学习</span></button>
         <button data-tab="system" data-subtabs="system,notify,setup" data-label="系统管理" id="tabSystem" class="need-admin" hidden><svg class="ni" aria-hidden="true"><use href="#i-system"/></svg><b>系统管理 <i class="nav-count" id="setupCount" hidden></i></b><span class="nd">账号令牌、规则运营、告警推送、审计链与上线检查</span></button>
-        <a href="/upgrade" class="nav-link" title="商业授权、20 位激活码与内网离线 .lic 导入"><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#i-assess"/></svg><b>授权与升级<i class="nav-ext" aria-hidden="true">↗</i></b></a>
       </div>
     </nav>
   <button type="button" class="side-collapse" id="sideCollapse" title="收起导航" aria-label="收起导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -558,7 +557,6 @@
 
   <!-- 系统管理（管理员） -->
   <section id="tab-system" class="tab">
-    <div class="panel"><h3 style="margin-bottom:0">商业授权与订阅 <small>Ed25519 正版验签 · 在线 20 位激活码与内网离线 .lic 导入</small><a class="btn primary" href="/upgrade" style="margin-left:auto;text-decoration:none">打开授权中心 ↗</a></h3></div>
     <div class="panel"><h3>登录账号 <small id="userCount"></small><button class="btn primary" id="userAdd" style="margin-left:auto">＋ 添加账号</button></h3><div class="table-wrap"><table class="table" id="userTable"></table></div></div>
     <div class="panel"><h3>API 令牌 <small id="tokCount">Bearer 认证集成</small>
       <button type="button" class="btn primary" id="tokAdd" style="margin-left:auto">＋ 创建令牌</button></h3>
@@ -583,6 +581,7 @@
         <a class="btn" id="auExport" href="/api/audit/export?format=csv">导出 CSV</a>
       </div>
       <div class="scroll"><table class="table" id="auditTable"></table></div></div>
+    <div class="panel"><h3 style="margin-bottom:0">软件授权 <small>Ed25519 正版验签 · 20 位激活码在线激活与内网离线 .lic 导入</small><a class="btn" href="/upgrade" style="margin-left:auto;text-decoration:none">管理授权 ↗</a></h3></div>
   </section>
 
   <!-- 联动防护（IDS / IPS 中心） -->
