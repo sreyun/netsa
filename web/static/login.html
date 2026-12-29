@@ -74,6 +74,10 @@
         </span>
       </label>
       <div class="caps-hint" id="capsHint" hidden>大写锁定已开启</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 6px;font-size:13px;color:#9eb7d8">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0"><input type="checkbox" id="rememberCred"><span>记住账号和密码</span></label>
+        <button type="button" id="clearCred" style="border:0;background:none;color:#7ca4d4;font-size:12px;cursor:pointer;padding:0" hidden>清除已保存</button>
+      </div>
       <div class="msg" id="loginMsg" role="alert"></div>
       <button type="submit" id="loginBtn" class="login-btn"><span>登 录</span></button>
       <a id="ssoBtn" class="login-btn sso-btn" href="/api/auth/oidc/start" hidden><span id="ssoName">单点登录</span></a>

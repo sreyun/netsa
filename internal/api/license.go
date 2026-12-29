@@ -167,14 +167,24 @@ func (s *Server) upgradePage(w http.ResponseWriter, r *http.Request) {
 	if hub == "" {
 		hub = license.DefaultHubURL
 	}
+	isActivated := st.Edition != "community" && (st.State == "valid" || st.State == "grace")
+	edLabel := strings.ToUpper(st.Edition)
+	switch strings.ToLower(st.Edition) {
+	case "pro":
+		edLabel = "Pro 专业版"
+	case "enterprise":
+		edLabel = "企业版"
+	case "standard":
+		edLabel = "标准版"
+	}
 	pillCls, pillText := "pill-comm", "开源社区版 · 免费"
 	switch {
 	case st.State == "demo":
 		pillCls, pillText = "pill-demo", "演示模式 · Pro 能力已开放"
 	case st.State == "grace":
-		pillCls, pillText = "pill-warn", strings.ToUpper(st.Edition)+" · 宽限期内（请尽快续费）"
-	case st.Edition != "community" && st.State == "valid":
-		pillCls, pillText = "pill-ok", strings.ToUpper(st.Edition)+" 商业版 · 已激活"
+		pillCls, pillText = "pill-warn", "已激活 · "+edLabel+"（宽限期内）"
+	case isActivated:
+		pillCls, pillText = "pill-ok", "已激活 · "+edLabel
 	case st.State == "expired":
 		pillCls, pillText = "pill-warn", "授权已过期 · 已平滑回退社区版"
 	}
@@ -211,6 +221,73 @@ func (s *Server) upgradePage(w http.ResponseWriter, r *http.Request) {
 	removeBtnHTML := ""
 	if st.Serial != "" || (st.Edition != "community" && st.State != "demo") {
 		removeBtnHTML = `<button type="button" class="btn btn-danger-ghost" id="btnRemove">移除当前授权</button>`
+	}
+	topStoreBtn := ""
+	heroTitle := "已激活 · " + edLabel
+	heroSubtitle := "当前实例已完成正版商业授权激活。"
+	plansBlock := ""
+	dualOpen := `<details class="card" style="margin-top:16px"><summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--muted)">更换或重新导入授权</summary><div style="margin-top:16px">`
+	dualClose := `</div></details>`
+	trustBlock := ""
+	mcDownloadLink := ""
+	heroRemoveAction := ""
+	if isActivated && removeBtnHTML != "" {
+		heroRemoveAction = `<div style="margin-top:16px">` + removeBtnHTML + `</div>`
+	}
+	if !isActivated {
+		topStoreBtn = fmt.Sprintf(`<a class="btn btn-soft btn-sm" href="%s/portal/products/netsa" target="_blank" rel="noopener">思锐云授权商城 ↗</a>`, hub)
+		heroTitle = "NETSA 安全态势感知商业授权"
+		heroSubtitle = "免登录直达微信 / 支付宝付款，付款后 3 秒认领获取 20 位激活码，或导出内网离线 .lic 授权文件。"
+		dualOpen = `<div class="sec-head"><div><h2>激活本机授权</h2><p>支持外网 3 秒一键激活，也支持纯内网环境离线导入 .lic 授权文件（需以管理员身份登录本平台）。</p></div></div>`
+		dualClose = ""
+		mcDownloadLink = fmt.Sprintf(`<a class="btn btn-outline btn-sm" href="%s/portal/licenses" target="_blank" rel="noopener">去下载 .lic ↗</a>`, hub)
+		plansBlock = fmt.Sprintf(`
+  <div class="sec-head">
+    <div><h2>选择版本并快速下单</h2><p>点击即可免登录直达微信 / 支付宝收银台，付款完成立即签发激活码与离线 .lic 文件。</p></div>
+    <a class="btn btn-outline btn-sm" href="%s/portal/products/netsa" target="_blank" rel="noopener">对比全部规格与企业定制 ↗</a>
+  </div>
+  <section class="plans">
+    <div class="plan">
+      <div class="plan-name">Pro 订阅版 · 月付</div>
+      <div class="plan-sub">按月灵活订阅，随时可停，绝不自动扣款</div>
+      <div class="price">¥69.9<small>/ 月</small></div>
+      <ul class="feat">
+        <li>不限日志源，全量接入 75+ 种日志格式与多云队列（Kafka/Redis/SLS/CLS/LTS）</li>
+        <li>解锁 AI 威胁研判与 IPS 自动封禁联动</li>
+        <li>解锁企业级 OIDC/SSO 单点登录</li>
+      </ul>
+      <a class="btn btn-outline btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-month&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
+    </div>
+    <div class="plan rec">
+      <span class="ribbon">推荐 · 省 2 个月</span>
+      <div class="plan-name">Pro 订阅版 · 年付</div>
+      <div class="plan-sub">立省 ¥139.8，支持开具企业增值税电子发票</div>
+      <div class="price">¥699<small>/ 年</small></div>
+      <ul class="feat">
+        <li>解除社区版 3 日志源上限，全量接入不限数量</li>
+        <li>全量解锁 AI 研判、自动封禁与 OIDC/SSO</li>
+        <li>支持内网离线 .lic 验签与 7 天续费宽限</li>
+      </ul>
+      <a class="btn btn-primary btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-year&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
+    </div>
+    <div class="plan">
+      <div class="plan-name">Pro 专业版 · 永久买断</div>
+      <div class="plan-sub">按 5 年订阅费一次性买断，含 12 个月升级维护（企业定制版按需报价）</div>
+      <div class="price">¥3,495<small>/ 买断</small></div>
+      <ul class="feat">
+        <li>包含 netsa Pro 全部商业能力，不限日志数据源与多云队列</li>
+        <li>永久有效 Ed25519 商业授权，解锁 AI 威胁研判、自动封禁与 OIDC/SSO</li>
+        <li>支持纯内网离线 .lic 验签与移动端 App 接入能力</li>
+      </ul>
+      <a class="btn btn-soft btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-perpetual&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
+    </div>
+  </section>`, hub, hub, hub, hub)
+		trustBlock = `
+  <section class="trust">
+    <div class="trust-item"><b>Ed25519 离线数字验签</b>签发后纯内网隔离环境稳定运行，零外网回调依赖。</div>
+    <div class="trust-item"><b>更换服务器自助迁移</b>在思锐云商城一键解绑旧设备即可释放名额，30 天内支持自助换绑 3 次。</div>
+    <div class="trust-item"><b>到期平滑回退不丢数据</b>订阅到期享有 7 天宽限期，超期后仅回退开源社区版，历史事件与配置完整保留。</div>
+  </section>`
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -281,10 +358,10 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
 @media(max-width:860px){.plans,.dual,.quota-grid,.trust{grid-template-columns:1fr}}
 </style></head><body>
 <header class="topbar"><div class="topbar-in">
-  <a class="brand" href="/"><span class="brand-dot">NS</span><span>NETSA · 思锐云授权中心</span></a>
+  <a class="brand" href="/"><span class="brand-dot">NS</span><span>NETSA · 授权中心</span></a>
   <div class="top-acts">
     <a class="btn btn-outline btn-sm" href="/">← 返回态势控制台</a>
-    <a class="btn btn-soft btn-sm" href="%s/portal/products/netsa" target="_blank" rel="noopener">思锐云授权商城 ↗</a>
+    %s
   </div>
 </div></header>
 <main class="wrap" id="upgradeApp"
@@ -295,76 +372,33 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
   data-login-url="/login.html">
   <section class="hero">
     <span class="pill %s">%s</span>
-    <h1>NETSA 安全态势感知商业授权</h1>
-    <p>免登录直达微信 / 支付宝付款，付款后 3 秒认领获取 20 位激活码，或导出内网离线 .lic 授权文件。</p>
+    <h1>%s</h1>
+    <p>%s</p>
     <div class="quota-grid">
       <div class="quota"><span>安全日志源接入</span><b>%s</b></div>
       <div class="quota"><span>AI 威胁研判分析</span><b>%s</b></div>
       <div class="quota"><span>IPS 自动封禁联动</span><b>%s</b></div>
       <div class="quota"><span>企业级 OIDC / SSO</span><b>%s</b></div>
     </div>
-    %s%s
+    %s%s%s
   </section>
-
-  <div class="sec-head">
-    <div><h2>选择版本并快速下单</h2><p>点击即可免登录直达微信 / 支付宝收银台，付款完成立即签发激活码与离线 .lic 文件。</p></div>
-    <a class="btn btn-outline btn-sm" href="%s/portal/products/netsa" target="_blank" rel="noopener">对比全部规格与企业定制 ↗</a>
-  </div>
-  <section class="plans">
-    <div class="plan">
-      <div class="plan-name">Pro 订阅版 · 月付</div>
-      <div class="plan-sub">按月灵活订阅，随时可停，绝不自动扣款</div>
-      <div class="price">¥69.9<small>/ 月</small></div>
-      <ul class="feat">
-        <li>不限日志源，全量接入 75+ 种日志格式与多云队列（Kafka/Redis/SLS/CLS/LTS）</li>
-        <li>解锁 AI 威胁研判与 IPS 自动封禁联动</li>
-        <li>解锁企业级 OIDC/SSO 单点登录</li>
-      </ul>
-      <a class="btn btn-outline btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-month&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
-    </div>
-    <div class="plan rec">
-      <span class="ribbon">推荐 · 省 2 个月</span>
-      <div class="plan-name">Pro 订阅版 · 年付</div>
-      <div class="plan-sub">立省 ¥139.8，支持开具企业增值税电子发票</div>
-      <div class="price">¥699<small>/ 年</small></div>
-      <ul class="feat">
-        <li>解除社区版 3 日志源上限，全量接入不限数量</li>
-        <li>全量解锁 AI 研判、自动封禁与 OIDC/SSO</li>
-        <li>支持内网离线 .lic 验签与 7 天续费宽限</li>
-      </ul>
-      <a class="btn btn-primary btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-year&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
-    </div>
-    <div class="plan">
-      <div class="plan-name">Pro 专业版 · 永久买断</div>
-      <div class="plan-sub">按 3 年订阅费一次性买断，含 12 个月升级维护（企业定制版按需报价）</div>
-      <div class="price">¥2,097<small>/ 买断</small></div>
-      <ul class="feat">
-        <li>包含 netsa Pro 全部商业能力，不限日志数据源与多云队列</li>
-        <li>永久有效 Ed25519 商业授权，解锁 AI 威胁研判、自动封禁与 OIDC/SSO</li>
-        <li>支持纯内网离线 .lic 验签与移动端 App 接入能力</li>
-      </ul>
-      <a class="btn btn-soft btn-full" href="%s/portal/checkout?product=netsa&amp;plan=pro-perpetual&amp;currency=CNY" target="_blank" rel="noopener">⚡ 免登录直接支付</a>
-    </div>
-  </section>
-
-  <div class="sec-head">
-    <div><h2>激活本机授权</h2><p>支持外网 3 秒一键激活，也支持纯内网环境离线导入 .lic 授权文件（需以管理员身份登录本平台）。</p></div>
-  </div>
+  %s
+  %s
   <section class="dual">
     <div class="card">
       <h3><span class="step-tag">方式一 · 推荐</span> 在线一键激活</h3>
-      <p class="muted">粘贴思锐云商城付款后获取的 20 位激活码即可自动绑定本机并生效（短信 / 微信 / 邮箱购买通用，无需商城密码）。</p>
+      <p class="muted">粘贴获取的 20 位激活码即可自动绑定本机并生效（无需额外密码）。</p>
       <label class="lbl" for="actCode">20 位授权激活码</label>
       <input id="actCode" class="code-inp" maxlength="29" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
       <div class="btn-row">
         <button type="button" class="btn btn-primary btn-full" id="btnOnline">⚡ 立即在线激活</button>
       </div>
       <details class="legacy">
-        <summary>旧版兼容：使用思锐云商城邮箱 + 密码激活</summary>
-        <label class="lbl" for="actEmail">思锐云商城邮箱</label>
+        <summary>旧版兼容：使用授权账号邮箱 + 密码激活</summary>
+        <label class="lbl" for="actEmail">授权账号邮箱</label>
         <input id="actEmail" type="email" placeholder="name@company.com">
-        <label class="lbl" for="actPwd">商城密码</label>
-        <input id="actPwd" type="password" placeholder="输入思锐云商城登录密码（不落盘）">
+        <label class="lbl" for="actPwd">账号密码</label>
+        <input id="actPwd" type="password" placeholder="输入登录密码（不落盘）">
         <label class="lbl" for="actTotp">两步验证码（未开启可留空）</label>
         <input id="actTotp" inputmode="numeric" maxlength="6" placeholder="6 位动态码（可选）">
       </details>
@@ -373,13 +407,13 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
 
     <div class="card">
       <h3><span class="step-tag">方式二 · 内网适用</span> 离线 .lic 文件导入</h3>
-      <p class="muted">纯内网环境请复制本机机器码，在思锐云商城 License 详情页输入机器码直接下载 .lic 文件，然后拖入下方即可生效。</p>
+      <p class="muted">纯内网环境请复制本机机器码，获取离线 .lic 授权文件后拖入下方即可生效。</p>
       <label class="lbl">本机机器码（Machine Code）</label>
       <div class="mc-box">
         <span class="mc-code" id="mcText">%s</span>
         <div style="display:flex;gap:6px;flex-shrink:0">
           <button type="button" class="btn btn-soft btn-sm" id="btnCopyMc">复制机器码</button>
-          <a class="btn btn-outline btn-sm" href="%s/portal/licenses" target="_blank" rel="noopener">去下载 .lic ↗</a>
+          %s
         </div>
       </div>
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="点击或拖拽上传 .lic 授权文件">
@@ -397,20 +431,17 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
       <div id="msgOffline" class="msg" role="status"></div>
     </div>
   </section>
-
-  <section class="trust">
-    <div class="trust-item"><b>Ed25519 离线数字验签</b>签发后纯内网隔离环境稳定运行，零外网回调依赖。</div>
-    <div class="trust-item"><b>更换服务器自助迁移</b>在思锐云商城一键解绑旧设备即可释放名额，30 天内支持自助换绑 3 次。</div>
-    <div class="trust-item"><b>到期平滑回退不丢数据</b>订阅到期享有 7 天宽限期，超期后仅回退开源社区版，历史事件与配置完整保留。</div>
-  </section>
+  %s
+  %s
 </main>
 <script src="/upgrade.js" defer></script>
 </body></html>`,
-		hub, pillCls, pillText,
+		topStoreBtn, pillCls, pillText, html.EscapeString(heroTitle), html.EscapeString(heroSubtitle),
 		srcQuota, bt(st.Limits.AllowAI), bt(st.Limits.AllowAutoBlock), bt(st.Limits.AllowSSO),
-		metaHTML, reasonHTML,
-		hub, hub, hub, hub,
-		html.EscapeString(st.MachineCode), hub, removeBtnHTML)
+		metaHTML, reasonHTML, heroRemoveAction,
+		plansBlock, dualOpen,
+		html.EscapeString(st.MachineCode), mcDownloadLink, removeBtnHTML,
+		dualClose, trustBlock)
 }
 
 func (s *Server) upgradeJS(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,65 @@ const btn = $('#loginBtn');
 const msg = $('#loginMsg');
 const pw = $('#password');
 
+// WebCrypto AES-256-GCM 记住账号和密码（密钥不可导出存 IndexedDB）
+const credStore = (function () {
+  const PREF = 'netsa.login.rem', DATA = 'netsa.login.cred', DB = 'netsa-secure-cred', ST = 'keys';
+  const canCrypt = () => !!(window.isSecureContext && window.crypto && window.crypto.subtle && window.indexedDB);
+  const b64 = (buf) => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); };
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const getKey = (create) => new Promise((res, rej) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(ST)) req.result.createObjectStore(ST); };
+    req.onerror = () => rej(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const q = db.transaction(ST, 'readonly').objectStore(ST).get('k');
+      q.onsuccess = () => {
+        if (q.result || !create) { db.close(); res(q.result || null); return; }
+        crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']).then((k) => {
+          const tx = db.transaction(ST, 'readwrite'); tx.objectStore(ST).put(k, 'k');
+          tx.oncomplete = () => { db.close(); res(k); }; tx.onerror = () => { db.close(); rej(tx.error); };
+        }, (err) => { db.close(); rej(err); });
+      };
+      q.onerror = () => { db.close(); rej(q.error); };
+    };
+  });
+  return {
+    async load() {
+      try {
+        if (localStorage.getItem(PREF) !== '1') return null;
+        const raw = localStorage.getItem(DATA); if (!raw) return null;
+        const o = JSON.parse(raw);
+        if (!o || !o.u || (o.exp && Date.now() > o.exp)) { this.clear(); return null; }
+        if (!o.iv || !o.ct || !canCrypt()) return { u: o.u, p: '' };
+        const k = await getKey(false); if (!k) return { u: o.u, p: '' };
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(o.iv) }, k, unb64(o.ct));
+        return { u: o.u, p: new TextDecoder().decode(pt) };
+      } catch (_) { return null; }
+    },
+    async save(rem, u, p) {
+      try {
+        localStorage.setItem(PREF, rem ? '1' : '0');
+        if (!rem || !u) { this.clear(); return; }
+        const exp = Date.now() + 30 * 86400000;
+        if (!canCrypt() || !p) { localStorage.setItem(DATA, JSON.stringify({ u, exp })); return; }
+        const k = await getKey(true), iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(p));
+        localStorage.setItem(DATA, JSON.stringify({ u, iv: b64(iv), ct: b64(ct), exp }));
+      } catch (_) {}
+    },
+    forgetPw(u) { try { if (localStorage.getItem(PREF) === '1' && u) localStorage.setItem(DATA, JSON.stringify({ u, exp: Date.now() + 30 * 86400000 })); } catch (_) {} },
+    clear() { try { localStorage.removeItem(DATA); localStorage.setItem(PREF, '0'); } catch (_) {} },
+  };
+})();
+(async () => {
+  const rem = $('#rememberCred'), clr = $('#clearCred'), u = $('#username');
+  if (!rem || !u) return;
+  if (clr) clr.addEventListener('click', () => { credStore.clear(); rem.checked = false; u.value = ''; pw.value = ''; clr.hidden = true; });
+  const c = await credStore.load();
+  if (c && c.u) { rem.checked = true; if (!u.value) u.value = c.u; if (!pw.value && c.p) pw.value = c.p; if (clr) clr.hidden = false; }
+})();
+
 // 登录成功后回到首页；保留告警消息链接中的 #ip=… 等页面内定位
 const home = () => location.replace('/' + (location.hash || ''));
 
@@ -80,10 +139,13 @@ form.addEventListener('submit', async (e) => {
     });
     if (r.ok) {
       const s = await r.json().catch(() => ({}));
+      const rem = $('#rememberCred');
+      await credStore.save(!!(rem && rem.checked), username, password);
       if (s.need_2fa) { showTwoFactor(s.challenge); return; } // 口令正确，还需第二因素
       home();
       return;
     }
+    if (r.status === 401) credStore.forgetPw(username);
     let text = '登录失败，请稍后重试';
     try { text = (await r.json()).error || text; } catch (_) { /* 非 JSON 响应 */ }
     msg.textContent = text;
