@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,7 @@ type AgentOptions struct {
 	Server   string        // 平台地址，如 https://soc.example.com
 	Token    string        // API 令牌（只读即可）
 	Name     string        // 代理名称（默认主机名）
+	Group    string        // 资产策略分组标签（如 prod-web / dmz-win）
 	Version  string        // 程序版本
 	Backends []Backend     // 执行方式
 	Interval time.Duration // 拉取间隔（默认 30 秒，平台可以建议更长）
@@ -103,6 +105,12 @@ func (a *Agent) Fetch(ctx context.Context) (*SyncResponse, error) {
 	q.Set("backends", a.backends())
 	q.Set("applied", strconv.Itoa(a.applied))
 	q.Set("list", a.version)
+	q.Set("os", runtime.GOOS)
+	q.Set("arch", runtime.GOARCH)
+	q.Set("cpus", strconv.Itoa(runtime.NumCPU()))
+	if a.opt.Group != "" {
+		q.Set("group", a.opt.Group)
+	}
 	if a.shield() != nil {
 		q.Set("shield", "1")
 	}

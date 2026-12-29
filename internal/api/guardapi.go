@@ -18,7 +18,9 @@ import (
 func (s *Server) guardSync(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	applied, _ := strconv.Atoi(q.Get("applied"))
-	st := guard.Status{Name: q.Get("name"), Version: q.Get("version"), Backends: q.Get("backends"), Applied: applied, List: q.Get("list"), Error: q.Get("error")}
+	cpus, _ := strconv.Atoi(q.Get("cpus"))
+	st := guard.Status{Name: q.Get("name"), Version: q.Get("version"), Backends: q.Get("backends"), Applied: applied, List: q.Get("list"),
+		OS: q.Get("os"), Arch: q.Get("arch"), Group: q.Get("group"), CPUCores: cpus, Error: q.Get("error")}
 	if err := s.Guard.Report(st, s.clientIP(r), s.user(r)); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

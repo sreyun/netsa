@@ -1698,10 +1698,12 @@ async function loadGuardAgents() {
   const rows = (r.agents || []).map((g) => {
     const age = (now - Date.parse(g.last)) / 1000;
     const state = age > 300 ? `<span class="lv-high">失联 ${esc(fmtShort(g.last))}</span>` : g.error ? `<span class="lv-medium" title="${esc(g.error)}">同步出错</span>` : g.list === r.version ? '<span class="nt-on">已同步</span>' : '<span class="lv-medium">名单未更新</span>';
-    return `<tr><td>${esc(g.name)}</td><td class="mono">${esc(g.addr)}</td><td>${esc(g.backends)}</td><td class="num">${num(g.applied)}</td><td>${state}${g.error ? `<div class="muted evidence">${esc(g.error)}</div>` : ''}</td>
+    const osTag = g.os ? `${g.os}/${g.arch || ''}${g.cpu_cores ? ` · ${g.cpu_cores}C` : ''}` : '—';
+    const grpTag = g.group ? `<span class="chip">${esc(g.group)}</span>` : '<span class="muted">—</span>';
+    return `<tr><td><b>${esc(g.name)}</b><div class="muted">${esc(osTag)}</div></td><td>${grpTag}</td><td class="mono">${esc(g.addr)}</td><td>${esc(g.backends)}</td><td class="num">${num(g.applied)}</td><td>${state}${g.error ? `<div class="muted evidence">${esc(g.error)}</div>` : ''}</td>
       <td class="nowrap muted">${esc(fmtShort(g.last))}</td><td>${esc(g.version)}</td><td>${isAdmin() ? `<button class="btn sm" data-gd="${esc(g.name)}">删除</button>` : ''}</td></tr>`;
   }).join('');
-  $('#gdTable').innerHTML = `<thead><tr><th>名称</th><th>地址</th><th>执行方式</th><th class="num">已下发</th><th>状态</th><th>最近同步</th><th>版本</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="muted">还没有执行代理。在被保护的服务器上运行 netsa guard -server 平台地址 -token-file 令牌文件 -backend nft（或 nginx），见文档“联动封禁”。</td></tr>'}</tbody>`;
+  $('#gdTable').innerHTML = `<thead><tr><th>代理 / 系统架构</th><th>策略分组</th><th>地址</th><th>执行方式</th><th class="num">已下发</th><th>状态</th><th>最近同步</th><th>版本</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted">还没有执行代理。在 Linux 运行 <code>netsa guard -backend nft</code>，或在 Windows Server 运行 <code>netsa guard -backend winfw</code>。</td></tr>'}</tbody>`;
 }
 $('#gdTable').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-gd]');

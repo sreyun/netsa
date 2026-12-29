@@ -4,6 +4,20 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 1.29.0
+
+主动云/身份/主机 SOAR 闭环、跨平台 Guard 2.0 与内置 Micro-BAS 安全自验证（Phase 3 全面落地）：
+
+- **动态可视化 SOAR 编排引擎与多云/身份/K8s 连接器（`internal/soar` + `/api/soar`）**：
+  - 在「主动防护 IPS」工作区新增可视化 SOAR 动态剧本编排与执行轨迹面板，支持按等级、攻击分类、实锤/疑似成功、AI 风险条件动态创建/启停/模拟演练剧本，持久化于 `soar-playbooks.json`（`0600` 权限，凭据严格不回显，所有外部连接器地址经 `internal/safe` 云元数据 SSRF 校验）。
+  - 内置 6 大原生动作连接器：`block_ip`（NETSA IPS 联动封禁）、`cloud_waf_block`（阿里云 WAF / 腾讯云 EdgeOne / 华为云 WAF / Cloudflare / 通用防火墙 Webhook + HMAC-SHA256 签名）、`identity_revoke`（AD / OIDC / IdP 会话与账号应急熔断）、`k8s_isolate`（自动生成默认拒绝 `NetworkPolicy` 隔离失陷 Pod）、`im_notify`（IM 战情群告警卡片）、`assign_incident`（事件自动分派）。
+- **跨平台 `netsa guard 2.0` 与增强主机 FIM 扫描（`internal/guard/winfw.go` + `fim.go`）**：
+  - 新增 **Windows 防火墙原生后端（`-backend winfw`）**：通过 `netsh advfirewall firewall` 按 200 条自动分片幂等下发 IPv4/IPv6 入站阻断规则并支持 `-remove` 一键清理，使 Windows Server 生产主机零依赖接入联动封禁。
+  - 新增主机机队遥测（操作系统、CPU 架构、核数与 `-group` 资产策略分组标签）并在控制台执行代理列表直观呈现。
+  - 强化 FIM 网站目录监控的 YARA-Lite 特征库，新增反弹 Shell 持久化脚本、XMRig/Stratum 挖矿木马与高频混淆字符串拼接后门检测。
+- **内置零侵入 Micro-BAS 安全防护有效性自测套件（`internal/bas` + `POST /api/bas/run`）**：
+  - 在「安全评估」工作区新增一键运行 18 项纯内存安全攻防仿真自测（覆盖 Web/CVE、OWASP API Top 10、主机/容器 Sigma AST、AI L1/L2 提示词注入与 DLP 脱敏还原及 MCP 护栏），自动输出 0–100 防护评分、A–E 等级、分维度覆盖率与整改建议，且绝不污染真实告警库。
+
 ## 1.28.0
 
 硬核检测引擎全面升级（Phase 2 全面落地）：

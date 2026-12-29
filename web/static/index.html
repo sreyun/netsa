@@ -320,6 +320,10 @@
     <div class="panel" id="asCompPanel"><h3>失陷研判 <small id="asCompCount"></small></h3><div class="table-wrap"><table class="table" id="asComp"></table></div></div>
     <div class="panel"><h3>各维度评估</h3><div id="asDims" class="as-dims"></div></div>
     <div class="panel"><h3>ATT&amp;CK 战术与技术 <small id="asMatrixInfo"></small></h3><div id="asMatrix" class="attck"></div></div>
+    <div class="panel" id="basPanel"><h3>Micro-BAS 防护有效性安全自测 <small id="basSummary">零侵入纯内存仿真 · 覆盖 Web / OWASP API / 主机容器 / AI 与 MCP 18 项攻击向量</small>
+      <button type="button" class="btn primary sm need-analyst" id="basRunBtn" style="margin-left:auto">一键运行 18 项自测</button></h3>
+      <div class="aigw-metrics" id="basMetrics"></div>
+      <div class="table-wrap"><table class="table" id="basTable"></table></div></div>
   </section>
 
   <!-- 事件处置 -->
@@ -665,13 +669,22 @@
         <a class="btn" id="shBundleLua" href="/api/ips/shield-bundle?file=lua&download=1">下载 netsa_shield.lua</a>
       </div>
       <pre class="mono ips-preview" id="suriPreview">加载中…</pre>
-      <details class="dq-fmt"><summary>自动同步部署命令（netsa guard）</summary>
+      <details class="dq-fmt"><summary>自动同步部署命令（Linux / Windows Server / Suricata）</summary>
         <pre class="mono"># 1. Linux 主机防火墙（nftables）+ OpenResty 虚拟补丁联动
-netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -backend nft,shield -shield-dir /etc/nginx/netsa
+netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -group prod-web -backend nft,shield -shield-dir /etc/nginx/netsa
 
-# 2. 网络探针 Suricata IDS / IPS 规则热同步（每 30 秒拉取最新封禁名单与规则）
-netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -backend suricata -suricata-file /etc/suricata/rules/netsa.rules</pre>
+# 2. Windows Server 原生防火墙（netsh advfirewall）+ 网站目录 FIM 监控
+netsa guard -server https://平台地址 -token-file C:\netsa\guard.token -group dmz-win -backend winfw -watch C:\inetpub\wwwroot
+
+# 3. 网络探针 Suricata IDS / IPS 规则热同步（每 30 秒拉取最新封禁名单与规则）
+netsa guard -server https://平台地址 -token-file /etc/netsa/guard.token -group ids-probe -backend suricata -suricata-rules /etc/suricata/rules/netsa.rules</pre>
       </details>
+    </div>
+    <div class="panel need-analyst" id="soarPanel"><h3>SOAR 自动化响应编排与连接器 <small id="soarSummary">云防火墙 · 身份熔断 · K8s 隔离 · IPS 联动 · 审批编排</small>
+      <button type="button" class="btn primary sm need-admin" id="soarAddBtn" style="margin-left:auto">＋ 新建 SOAR 剧本</button></h3>
+      <div class="table-wrap"><table class="table" id="soarTable"></table></div>
+      <h3 style="margin-top:14px">最近编排执行轨迹 <small id="soarRunInfo"></small></h3>
+      <div class="table-wrap"><table class="table" id="soarRunTable"></table></div>
     </div>
   </section>
 
@@ -1144,6 +1157,45 @@ access_log /var/log/nginx/access.log netsa;</pre>
       <button type="button" class="btn" data-close="warModal">关闭</button>
       <button type="submit" class="btn primary need-admin" id="warSave">保存</button>
     </div>
+  </form>
+</div>
+
+<!-- SOAR 动态响应剧本编排弹窗 -->
+<div class="modal-mask" id="soarModal" hidden>
+  <form class="modal wide" role="dialog" aria-modal="true" aria-labelledby="soarModalTitle" id="soarForm" autocomplete="off" novalidate>
+    <div class="modal-head"><b id="soarModalTitle">新建 SOAR 自动化响应剧本</b><button type="button" class="close" data-close="soarModal" aria-label="关闭">✕</button></div>
+    <div class="modal-body">
+      <div class="rf-grid">
+        <label class="field"><span class="flabel">剧本 ID</span><input id="soarID" spellcheck="false" placeholder="如 auto-waf-isolate"></label>
+        <label class="field"><span class="flabel">剧本名称</span><input id="soarName" placeholder="如：严重失陷云防火墙阻断与群告警"></label>
+        <label class="field"><span class="flabel">最低触发等级</span><select id="soarSev"><option value="critical">严重</option><option value="high" selected>高危及以上</option><option value="medium">中危及以上</option></select></label>
+        <label class="field"><span class="flabel">冷却窗口（分钟）</span><input id="soarCD" type="number" min="1" max="1440" value="30"></label>
+      </div>
+      <label class="field"><span class="flabel">限定攻击分类</span><input id="soarCats" placeholder="留空不限，多个逗号分隔，如 WebShell, 失陷组合攻击, AI复合攻击"></label>
+      <div style="display:flex;gap:14px;flex-wrap:wrap">
+        <label class="inline"><input type="checkbox" id="soarEnabled" checked> 启用剧本</label>
+        <label class="inline"><input type="checkbox" id="soarProven" checked> 仅命中实锤/疑似成功证据触发</label>
+        <label class="inline"><input type="checkbox" id="soarAIRisk"> 仅 AI 安全风险事件触发</label>
+        <label class="inline"><input type="checkbox" id="soarApproval" checked> IPS 封禁先提交待审批</label>
+      </div>
+      <label class="field"><span class="flabel">主动作连接器</span><select id="soarActType">
+        <option value="block_ip">NETSA 联动 IPS 封禁（nftables / winfw / OpenResty / EDL）</option>
+        <option value="cloud_waf_block">云防火墙 / 云 WAF 联动阻断（阿里 / 腾讯 / 华为 / Cloudflare）</option>
+        <option value="identity_revoke">身份与账号应急熔断（AD / OIDC / IdP Webhook）</option>
+        <option value="k8s_isolate">Kubernetes Pod 默认拒绝 NetworkPolicy 隔离</option>
+        <option value="im_notify">IM 战情群告警卡片</option>
+        <option value="assign_incident">事件自动分派与流转处置中</option>
+      </select></label>
+      <div class="rf-grid">
+        <label class="field"><span class="flabel">云/目标厂商</span><select id="soarVendor"><option value="aliyun">阿里云 WAF / 防火墙</option><option value="tencent">腾讯云 EdgeOne / 防火墙</option><option value="huawei">华为云 WAF / CFW</option><option value="cloudflare">Cloudflare WAF</option><option value="ad_oidc">企业 AD / OIDC</option><option value="k8s">Kubernetes</option><option value="generic" selected>通用 Webhook / 本机</option></select></label>
+        <label class="field"><span class="flabel">封禁时长/目标</span><input id="soarTarget" placeholder="封禁小时数（如 24）或负责人 / K8s 命名空间"></label>
+      </div>
+      <label class="field"><span class="flabel">外部连接器地址</span><input id="soarEndpoint" spellcheck="false" placeholder="云/身份/K8s 连接器必填 https://...（自动校验防云元数据 SSRF）"></label>
+      <label class="field"><span class="flabel">鉴权密钥 / Token</span><input id="soarSecret" type="password" autocomplete="new-password" placeholder="可选，Bearer + HMAC-SHA256 签名，0600 落盘绝不回显"></label>
+      <label class="inline"><input type="checkbox" id="soarAlsoIM" checked> 执行主动作后自动追加「IM 战情群通知」节点</label>
+      <div class="form-msg" id="soarMsg" role="status"></div>
+    </div>
+    <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="soarModal">取消</button><button type="submit" class="btn primary" id="soarSave">保存剧本</button></div>
   </form>
 </div>
 

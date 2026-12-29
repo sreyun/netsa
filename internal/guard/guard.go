@@ -39,9 +39,13 @@ type SyncResponse struct {
 type Status struct {
 	Name     string `json:"name"`
 	Version  string `json:"version"`  // 代理程序版本
-	Backends string `json:"backends"` // 使用的执行方式，如 nft,nginx
+	Backends string `json:"backends"` // 使用的执行方式，如 nft,nginx,winfw
 	Applied  int    `json:"applied"`  // 当前已下发的地址数
 	List     string `json:"list"`     // 当前已下发名单的版本
+	OS       string `json:"os,omitempty"`
+	Arch     string `json:"arch,omitempty"`
+	Group    string `json:"group,omitempty"`
+	CPUCores int    `json:"cpu_cores,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
 

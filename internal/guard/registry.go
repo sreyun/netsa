@@ -19,6 +19,10 @@ type AgentInfo struct {
 	Backends string    `json:"backends"` // 执行方式
 	Applied  int       `json:"applied"`  // 已下发的地址数
 	List     string    `json:"list"`     // 已下发名单的版本
+	OS       string    `json:"os,omitempty"`
+	Arch     string    `json:"arch,omitempty"`
+	Group    string    `json:"group,omitempty"`
+	CPUCores int       `json:"cpu_cores,omitempty"`
 	Error    string    `json:"error,omitempty"`
 	First    time.Time `json:"first"`
 	Last     time.Time `json:"last"`
@@ -80,6 +84,8 @@ func (r *Registry) Report(st Status, addr, user string) error {
 	}
 	a.Addr, a.User, a.Last = addr, user, now
 	a.Version, a.Backends = clean(st.Version, 40), clean(st.Backends, 80)
+	a.OS, a.Arch, a.Group = clean(st.OS, 20), clean(st.Arch, 20), clean(st.Group, 40)
+	a.CPUCores = max(st.CPUCores, 0)
 	a.Applied, a.List, a.Error = max(st.Applied, 0), clean(st.List, 20), clean(st.Error, 300)
 	if r.path != "" && now.Sub(r.save) > time.Minute { // 心跳很频繁，最多每分钟写一次
 		r.save = now

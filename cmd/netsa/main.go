@@ -531,6 +531,9 @@ func (a *app) onAlert(al *model.Alert) {
 	a.archive.Add(al)
 	a.forward.Send(al)
 	a.playbooks.OnAlert(al)
+	if a.api != nil {
+		a.api.OnAlertSOAR(al)
+	}
 	if cands := autoBlockTriggers(al); len(cands) > 0 {
 		if a.block.AutoBlockAny(al.SrcIP, cands, al.IncidentID) != nil {
 			return
@@ -772,6 +775,7 @@ func cmdServe(args []string) error {
 	go a.runBackups(ctx)
 	go a.block.Run(ctx)
 	go a.playbooks.Run(ctx)
+	a.api.StartSOAR(ctx)
 	go func() {
 		log.Printf("[web] 态势感知大屏: %s://%s", a.scheme(), displayAddr(cfg.Server.Listen))
 		if err := a.listen(srv); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -94,7 +94,7 @@ func requiredRole(r *http.Request) string {
 	if strings.HasPrefix(p, "/api/incidents/") && strings.HasSuffix(p, "/evidence") {
 		return auth.RoleAnalyst
 	}
-	if strings.HasPrefix(p, "/api/rawlog/search") || strings.HasPrefix(p, "/api/rawlog/export") || p == "/api/incidents/assignees" || strings.HasPrefix(p, "/api/learn") || p == "/api/ueba" || p == "/api/ips/suricata" || p == "/api/ips/shield-bundle" {
+	if strings.HasPrefix(p, "/api/rawlog/search") || strings.HasPrefix(p, "/api/rawlog/export") || p == "/api/incidents/assignees" || strings.HasPrefix(p, "/api/learn") || p == "/api/ueba" || p == "/api/soar" || p == "/api/ips/suricata" || p == "/api/ips/shield-bundle" {
 		return auth.RoleAnalyst
 	}
 	// AI 使用统计是员工的上网行为：查看与导出需要运营分析员权限；疑似域名的忽略由分析员处理；
@@ -108,7 +108,7 @@ func requiredRole(r *http.Request) string {
 	if selfService[p] {
 		return ""
 	}
-	if p == "/api/alerts/review" || p == "/api/alert/action" || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
+	if p == "/api/alerts/review" || p == "/api/alert/action" || p == "/api/bas/run" || (strings.HasPrefix(p, "/api/soar/playbooks/") && strings.HasSuffix(p, "/run")) || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
 		return auth.RoleAnalyst
 	}
 	return auth.RoleAdmin

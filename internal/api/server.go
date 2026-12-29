@@ -27,6 +27,7 @@ import (
 	"netsa/internal/audit"
 	"netsa/internal/auth"
 	"netsa/internal/authscan"
+	"netsa/internal/bas"
 	"netsa/internal/block"
 	"netsa/internal/config"
 	"netsa/internal/deception"
@@ -44,6 +45,7 @@ import (
 	"netsa/internal/rawlog"
 	"netsa/internal/rulemgr"
 	"netsa/internal/shield"
+	"netsa/internal/soar"
 	"netsa/internal/srcui"
 	"netsa/internal/sso"
 	"netsa/internal/store"
@@ -103,10 +105,15 @@ type Server struct {
 	Shield    *shield.Store      // 虚拟补丁（netsa shield）的模式设置，为 nil 表示不可用
 	Forward   *forward.Forwarder // SIEM 转发，未配置时为 nil
 	Playbooks *playbook.Engine   // 处置剧本，未配置时为 nil
+	SOAR      *soar.Engine       // 动态可视化 SOAR 编排与云/身份/K8s 连接器引擎
 	Intel     *intel.DB          // 情报库
 	AIUse     *aiuse.Manager     // AI 使用统计，未开启时为 nil
 	AIGateway *aigw.Gateway      // 内联 AI 安全防火墙与 MCP 护栏（可热启停）
 	StateDir  string             // 状态目录，用于下载备份
+
+	soarMu  sync.Mutex
+	basMu   sync.RWMutex
+	basLast *bas.Report
 
 	opsMu     sync.RWMutex // 推送与报告设置（页面修改，见 opsettings.go）
 	opsCur    OpsSettings
@@ -299,6 +306,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ips/summary", cached(2*time.Second, s.ipsSummary))
 	mux.HandleFunc("GET /api/ips/suricata", s.ipsSuricata)
 	mux.HandleFunc("GET /api/ips/shield-bundle", s.ipsShieldBundle)
+	mux.HandleFunc("GET /api/soar", s.soarList)
+	mux.HandleFunc("POST /api/soar/playbooks", s.soarUpsert)
+	mux.HandleFunc("DELETE /api/soar/playbooks/{id}", s.soarDelete)
+	mux.HandleFunc("POST /api/soar/playbooks/{id}/run", s.soarRun)
+	mux.HandleFunc("POST /api/bas/run", s.basRun)
+	mux.HandleFunc("GET /api/bas/last", s.basLastReport)
 	mux.HandleFunc("GET /api/integrations", s.integrations)
 	mux.HandleFunc("GET /api/admin/backup", s.adminBackup)
 	mux.HandleFunc("POST /api/incidents/bulk", s.incidentUpdate)

@@ -24,7 +24,8 @@ func cmdGuard(args []string) error {
 	server := fs.String("server", os.Getenv("NETSA_GUARD_SERVER"), "平台地址，如 https://soc.example.com（环境变量 NETSA_GUARD_SERVER）")
 	tokenFile := fs.String("token-file", "", "API 令牌文件（也可用环境变量 NETSA_GUARD_TOKEN；不要把令牌写在命令行上）")
 	name := fs.String("name", "", "代理名称，显示在平台上（默认主机名）")
-	backends := fs.String("backend", "nft", "执行方式，可多选、逗号分隔：nft（nftables）/ ipset（iptables + ipset）/ nginx（deny 文件）/ shield（OpenResty 虚拟补丁与名单）/ suricata（Suricata 规则）/ file（纯文本名单）")
+	group := fs.String("group", "", "主机策略分组标签，如 prod-web / dmz-win")
+	backends := fs.String("backend", "nft", "执行方式，可多选、逗号分隔：nft（nftables）/ ipset（iptables + ipset）/ winfw（Windows 防火墙）/ nginx（deny 文件）/ shield（OpenResty 虚拟补丁与名单）/ suricata（Suricata 规则）/ file（纯文本名单）")
 	nginxFile := fs.String("nginx-file", "/etc/nginx/conf.d/netsa-deny.conf", "nginx 执行方式写入的 deny 文件（在 http 段中 include）")
 	nginxReload := fs.String("nginx-reload", "nginx -s reload", "名单变化后重载 nginx 的命令；1Panel：docker exec openresty nginx -s reload")
 	shieldDir := fs.String("shield-dir", "/etc/nginx/netsa", "shield 执行方式（OpenResty 虚拟补丁）写入 netsa_shield.lua 与 netsa-shield.json 的目录")
@@ -50,6 +51,9 @@ func cmdGuard(args []string) error {
 	}
 
 	if *remove {
+		if strings.Contains(strings.ToLower(*backends), "winfw") {
+			return (&guard.WinFW{}).Remove(context.Background())
+		}
 		return (&guard.NFT{}).Remove(context.Background())
 	}
 	token := strings.TrimSpace(os.Getenv("NETSA_GUARD_TOKEN"))
@@ -68,6 +72,8 @@ func cmdGuard(args []string) error {
 			list = append(list, &guard.NFT{})
 		case "ipset", "iptables":
 			list = append(list, &guard.IPSet{Rules: *ipsetRules})
+		case "winfw", "windows":
+			list = append(list, &guard.WinFW{})
 		case "nginx", "openresty":
 			list = append(list, &guard.NginxDeny{Path: *nginxFile, Reload: strings.Fields(*nginxReload)})
 		case "file":
@@ -77,7 +83,7 @@ func cmdGuard(args []string) error {
 		case "suricata":
 			list = append(list, &guard.Suricata{Path: *suricataFile, Reload: strings.Fields(*suricataReload)})
 		default:
-			return fmt.Errorf("未知的执行方式 %q（可选 nft、ipset、nginx、shield、suricata、file）", b)
+			return fmt.Errorf("未知的执行方式 %q（可选 nft、ipset、winfw、nginx、shield、suricata、file）", b)
 		}
 	}
 	var fim *guard.FIM
@@ -104,7 +110,7 @@ func cmdGuard(args []string) error {
 	if len(list) == 0 && fim == nil {
 		return errors.New("至少指定一种执行方式（-backend nft、ipset、nginx、shield、suricata 或 file），或用 -watch 开启网站目录文件监控")
 	}
-	agent, err := guard.NewAgent(guard.AgentOptions{Server: *server, Token: token, Name: *name, Version: version, Backends: list, Interval: *interval, State: *state})
+	agent, err := guard.NewAgent(guard.AgentOptions{Server: *server, Token: token, Name: *name, Group: *group, Version: version, Backends: list, Interval: *interval, State: *state})
 	if err != nil {
 		return err
 	}

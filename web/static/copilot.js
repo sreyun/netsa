@@ -6,7 +6,7 @@
 // 4. AI 规则工坊（CVE/PoC 造规则 + 历史原始日志影子回放 + 一键上线）
 // 5. 护网重保战情模式与一键每日战报导出
 
-OPS_MODALS.push('aigwModal', 'rfModal', 'warModal');
+OPS_MODALS.push('aigwModal', 'rfModal', 'warModal', 'soarModal');
 
 // ---------------- 1. 内联 AI 安全防火墙与 MCP 护栏 ----------------
 const AIGW_MODE_LABEL = { observe: '审计放行', redact: '动态脱敏与还原', block: '严格阻断' };
@@ -400,4 +400,164 @@ async function loadUEBA() {
 if (typeof loaders === 'object' && loaders.learn) {
   const _origLearn = loaders.learn;
   loaders.learn = () => Promise.allSettled([Promise.resolve(_origLearn()), loadUEBA()]);
+}
+
+// ---------------- 7. Phase 3: SOAR 可视化编排剧本与连接器 ----------------
+const SOAR_ACT_LABEL = {
+  block_ip: 'IPS 封禁', cloud_waf_block: '云防火墙/WAF', identity_revoke: '身份熔断',
+  k8s_isolate: 'K8s 隔离', im_notify: 'IM 告警群', assign_incident: '分派事件',
+};
+let soarState = { playbooks: [], runs: [] };
+
+async function loadSOAR() {
+  const panel = $('#soarPanel');
+  if (!panel || !canOperate()) return;
+  let r;
+  try { r = await api('/api/soar'); } catch (_) { return; }
+  soarState = r;
+  const books = r.playbooks || [];
+  const runs = r.runs || [];
+  $('#soarSummary').textContent = `已配置 ${num(books.length)} 个动态编排剧本 · 累计轨迹 ${num(runs.length)} 条`;
+  $('#soarTable').innerHTML = `<thead><tr><th>剧本 ID / 名称</th><th>状态</th><th>触发条件</th><th>编排动作节点</th><th>审批 / 冷却</th><th></th></tr></thead><tbody>${
+    books.map((b) => {
+      const tr = b.trigger || {};
+      const conds = [`≥ ${tr.min_severity || 'high'}`];
+      if (tr.only_proven) conds.push('仅实锤/疑似成功');
+      if (tr.only_ai_risk) conds.push('仅 AI 风险');
+      if ((tr.categories || []).length) conds.push(tr.categories.join('/'));
+      const acts = (b.actions || []).map((a) => `<span class="chip">${esc(SOAR_ACT_LABEL[a.type] || a.type)}${a.vendor ? `·${esc(a.vendor)}` : ''}</span>`).join('');
+      return `<tr><td><b>${esc(b.name)}</b><div class="mono muted">${esc(b.id)}</div></td>
+        <td><span class="badge ${b.enabled ? 'lv-low bg-low' : 'lv-info bg-info'}">${b.enabled ? '已启用' : '停用'}</span></td>
+        <td class="muted">${esc(conds.join(' · '))}</td>
+        <td><div class="cell-chips">${acts}</div></td>
+        <td class="muted">${b.require_approval ? '需审批' : '自动执行'} · ${num(b.cooldown_minutes || 30)}m</td>
+        <td class="nowrap"><button type="button" class="btn sm" data-soar-dry="${esc(b.id)}">模拟演练</button>${isAdmin() ? ` <button type="button" class="btn sm danger" data-soar-del="${esc(b.id)}">删除</button>` : ''}</td></tr>`;
+    }).join('') || empty(6, '尚未配置动态 SOAR 剧本：点击右上角「新建 SOAR 剧本」编排云防火墙、身份熔断、K8s 隔离与 IPS 联动')
+  }</tbody>`;
+  $('#soarRunInfo').textContent = runs.length ? `最近 ${num(Math.min(runs.length, 15))} 条` : '';
+  $('#soarRunTable').innerHTML = `<thead><tr><th>时间</th><th>剧本</th><th>触发方式</th><th>目标</th><th>结果</th><th>步骤详情</th></tr></thead><tbody>${
+    runs.slice(0, 15).map((x) => {
+      const cls = x.status === 'success' ? 'lv-low bg-low' : x.status === 'dry_run' ? 'lv-info bg-info' : x.status === 'partial' ? 'lv-medium bg-medium' : 'lv-critical bg-critical';
+      const detail = (x.steps || []).map((s) => `${SOAR_ACT_LABEL[s.type] || s.type}:${s.detail}`).join('；');
+      return `<tr><td class="nowrap muted">${esc(fmtShort(x.time))}</td><td><b>${esc(x.playbook_name)}</b></td><td>${esc(x.trigger_mode)}</td>
+        <td class="mono">${esc(x.target_ip || x.target_user || '-')}</td><td><span class="badge ${cls}">${esc(x.status)}</span></td>
+        <td class="muted">${esc(detail)}</td></tr>`;
+    }).join('') || empty(6, '尚无 SOAR 剧本执行记录')
+  }</tbody>`;
+}
+
+if (typeof loaders === 'object' && loaders.protect) {
+  const _origProt = loaders.protect;
+  loaders.protect = () => Promise.allSettled([Promise.resolve(_origProt()), loadSOAR()]);
+}
+
+$('#soarAddBtn')?.addEventListener('click', () => {
+  $('#soarID').value = '';
+  $('#soarName').value = '';
+  $('#soarCats').value = '';
+  $('#soarTarget').value = '24';
+  $('#soarEndpoint').value = '';
+  $('#soarSecret').value = '';
+  setMsg('#soarMsg', '');
+  openModal('soarModal');
+});
+$('#soarForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const type = $('#soarActType').value;
+  const targetVal = $('#soarTarget').value.trim();
+  const primary = {
+    type,
+    vendor: $('#soarVendor').value,
+    endpoint: $('#soarEndpoint').value.trim(),
+    secret: $('#soarSecret').value.trim(),
+    target: targetVal,
+    ttl_hours: Number(targetVal) || 24,
+  };
+  const actions = [primary];
+  if ($('#soarAlsoIM').checked && type !== 'im_notify') actions.push({ type: 'im_notify' });
+  ntBusy($('#soarSave'), async () => {
+    try {
+      await api('/api/soar/playbooks', 'POST', {
+        id: $('#soarID').value.trim(),
+        name: $('#soarName').value.trim(),
+        enabled: $('#soarEnabled').checked,
+        require_approval: $('#soarApproval').checked,
+        cooldown_minutes: Number($('#soarCD').value) || 30,
+        trigger: {
+          min_severity: $('#soarSev').value,
+          categories: splitCSV($('#soarCats').value),
+          only_proven: $('#soarProven').checked,
+          only_ai_risk: $('#soarAIRisk').checked,
+        },
+        actions,
+      });
+      closeModal('soarModal');
+      ui.toast('SOAR 动态编排剧本已保存并生效', 'ok');
+      await loadSOAR();
+    } catch (err) { setMsg('#soarMsg', err.message); }
+  });
+});
+$('#soarTable')?.addEventListener('click', async (e) => {
+  const dry = e.target.closest('[data-soar-dry]');
+  const del = e.target.closest('[data-soar-del]');
+  if (dry) {
+    ntBusy(dry, async () => {
+      try {
+        const res = await api(`/api/soar/playbooks/${encodeURIComponent(dry.dataset.soarDry)}/run`, 'POST', { ip: '198.51.100.88', dry_run: true });
+        ui.toast(`演练完成：${res.steps ? res.steps.length : 0} 个节点验证通过`, 'ok');
+        await loadSOAR();
+      } catch (err) { ui.toast(err.message, 'err'); }
+    });
+  } else if (del && (await ui.confirm(`删除 SOAR 编排剧本「${del.dataset.soarDel}」？`, { danger: true, ok: '删除' }))) {
+    try {
+      await api(`/api/soar/playbooks/${encodeURIComponent(del.dataset.soarDel)}`, 'DELETE');
+      ui.toast('剧本已删除', 'ok');
+      await loadSOAR();
+    } catch (err) { ui.toast(err.message, 'err'); }
+  }
+});
+
+// ---------------- 8. Phase 3: Micro-BAS 18 项安全防护有效性自测 ----------------
+function renderBAS(rep) {
+  if (!rep) return;
+  $('#basSummary').textContent = `${rep.summary}（耗时 ${num(rep.duration_ms || 0)}ms · ${fmtShort(rep.run_at)}）`;
+  const gradeClr = rep.score >= 90 ? 'var(--low)' : rep.score >= 75 ? 'var(--accent)' : 'var(--high)';
+  $('#basMetrics').innerHTML = [
+    ['综合防护评分', `${num(rep.score)} 分 · ${rep.grade} 级`, gradeClr],
+    ['攻击检出率', `${num(rep.detected)} / ${num(rep.total)}`, 'var(--hl)'],
+    ['主动阻断/护栏就绪', `${num(rep.blocked)} 项`, 'var(--accent)'],
+    ...(rep.by_category || []).map((c) => [c.category, `${c.detected}/${c.total} (${c.rate}%)`, c.rate === 100 ? 'var(--low)' : 'var(--medium)']),
+  ].map(([l, v, c]) => `<div class="aigw-m"><span>${esc(l)}</span><b style="color:${c}">${esc(v)}</b></div>`).join('');
+  $('#basTable').innerHTML = `<thead><tr><th>维度</th><th>攻防仿真向量</th><th>技术编号</th><th>检出状态</th><th>阻断/护栏</th><th>命中规则与详情</th><th>改进建议</th></tr></thead><tbody>${
+    (rep.results || []).map((x) => `<tr><td><span class="chip">${esc(x.category)}</span></td><td><b>${esc(x.name)}</b></td><td class="mono muted">${esc(x.technique)}</td>
+      <td><span class="badge ${x.detected ? 'lv-low bg-low' : 'lv-critical bg-critical'}">${x.detected ? '已检出' : '漏报'}</span></td>
+      <td><span class="badge ${x.blocked ? 'lv-low bg-low' : 'lv-info bg-info'}">${x.blocked ? '已阻断' : '仅检测'}</span></td>
+      <td class="muted">${esc(x.detail)}</td><td class="muted">${esc(x.remediation || '—')}</td></tr>`).join('')
+  }</tbody>`;
+}
+async function loadBASLast() {
+  const panel = $('#basPanel');
+  if (!panel) return;
+  try {
+    const r = await api('/api/bas/last');
+    if (r.ready && r.report) {
+      renderBAS(r.report);
+    } else {
+      $('#basMetrics').innerHTML = '';
+      $('#basTable').innerHTML = `<tbody>${empty(7, '点击右上角「一键运行 18 项自测」在内存中安全验证 Web/API/主机/AI 规则与护栏有效性（不污染告警库）')}</tbody>`;
+    }
+  } catch (_) {}
+}
+$('#basRunBtn')?.addEventListener('click', () => {
+  ntBusy($('#basRunBtn'), async () => {
+    try {
+      const rep = await api('/api/bas/run', 'POST', {});
+      renderBAS(rep);
+      ui.toast(`Micro-BAS 自测完成：${rep.score} 分（${rep.grade} 级，检出 ${rep.detected}/${rep.total}）`, 'ok');
+    } catch (err) { ui.toast(err.message, 'err'); }
+  });
+});
+if (typeof loaders === 'object' && loaders.assess) {
+  const _origAssess = loaders.assess;
+  loaders.assess = () => Promise.allSettled([Promise.resolve(_origAssess()), loadBASLast()]);
 }

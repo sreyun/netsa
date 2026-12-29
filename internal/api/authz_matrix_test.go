@@ -33,6 +33,8 @@ var routePolicy = map[string]string{
 	"GET /api/guard/sync": auth.RoleViewer, "GET /api/guard/agents": auth.RoleViewer, "DELETE /api/guard/agents/{name}": auth.RoleAdmin,
 	"POST /api/guard/events": auth.RoleAnalyst, "POST /api/ingest/webhook": auth.RoleAnalyst, "GET /api/shield": auth.RoleViewer, "PUT /api/shield": auth.RoleAdmin, "PUT /api/shield/rules/{id}": auth.RoleAdmin, "POST /api/shield/batch": auth.RoleAdmin,
 	"GET /api/ips/summary": auth.RoleViewer, "GET /api/ips/suricata": auth.RoleAnalyst, "GET /api/ips/shield-bundle": auth.RoleAnalyst,
+	"GET /api/soar": auth.RoleAnalyst, "POST /api/soar/playbooks": auth.RoleAdmin, "DELETE /api/soar/playbooks/{id}": auth.RoleAdmin, "POST /api/soar/playbooks/{id}/run": auth.RoleAnalyst,
+	"POST /api/bas/run": auth.RoleAnalyst, "GET /api/bas/last": auth.RoleViewer,
 	"GET /api/rules": auth.RoleViewer, "GET /api/rules/stats": auth.RoleViewer, "GET /api/rules/managed": auth.RoleViewer, "GET /api/exposure": auth.RoleViewer,
 	"GET /api/stream": auth.RoleViewer, "GET /api/export/blocklist": auth.RoleViewer, "GET /api/report": auth.RoleViewer, "GET /api/archive/status": auth.RoleViewer,
 	"GET /api/archive/alerts": auth.RoleViewer, "GET /api/archive/stats": auth.RoleViewer, "GET /api/archive/export": auth.RoleViewer, "GET /api/incidents": auth.RoleViewer,

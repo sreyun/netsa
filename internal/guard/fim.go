@@ -55,6 +55,9 @@ var webshellMarkers = []struct {
 	{"PHP 输入流 / 回调执行后门", regexp.MustCompile(`(?i)(?:eval|assert)\s*\(\s*@?file_get_contents\s*\(\s*['"]php://input['"]|preg_replace\s*\(\s*['"][^'"]{1,24}/e['"]|(?:array_map|array_filter|usort|uasort)\s*\(\s*['"](?:assert|system|exec|shell_exec|passthru)['"]`)},
 	{"JSP ScriptEngine / 内存马特征", regexp.MustCompile(`(?i)(?:javax\.script\.ScriptEngineManager|ScriptEngineManager\s*\(\s*\).{0,160}eval\s*\(|getDeclaredMethod\s*\(\s*["']defineClass["'])`)},
 	{"Node.js / Python 动态执行后门", regexp.MustCompile(`(?i)(?:require\s*\(\s*['"]child_process['"]\s*\)\s*\.\s*exec(?:Sync)?|__import__\s*\(\s*['"]os['"]\s*\)\s*\.\s*(?:popen|system))`)},
+	{"反弹 Shell 持久化脚本（YARA-Lite）", regexp.MustCompile(`(?i)(?:/dev/tcp/\d{1,3}(?:\.\d{1,3}){3}/\d+|mkfifo\s+/tmp/|nc\s+-e\s+/bin/(?:ba)?sh|powershell[^\n]{0,80}TCPClient)`)},
+	{"挖矿木马 / Stratum 矿池配置（YARA-Lite）", regexp.MustCompile(`(?i)(?:stratum\+(?:tcp|ssl)://|xmrig\b|minerd\b|cryptonight|pool\.supportxmr|nanopool\.org)`)},
+	{"高频混淆字符串拼接后门（YARA-Lite）", regexp.MustCompile(`(?i)(?:chr\s*\(\s*\d+\s*\)\s*\.\s*chr\s*\(\s*\d+\s*\)\s*\.\s*chr\s*\(|String\.fromCharCode\s*\(\s*(?:\d+\s*,\s*){8,})`)},
 }
 
 const fimMaxRead = 256 << 10
