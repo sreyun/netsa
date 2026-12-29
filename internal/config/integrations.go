@@ -109,7 +109,7 @@ type ForwardConfig struct {
 	Name     string `yaml:"name"`
 	Address  string `yaml:"address"`   // 主机:端口
 	Protocol string `yaml:"protocol"`  // udp / tcp / tls（默认 tls）
-	Format   string `yaml:"format"`    // cef / json / rfc5424（默认 cef）
+	Format   string `yaml:"format"`    // cef / json / rfc5424 / ocsf（默认 cef）
 	MinLevel string `yaml:"min_level"` // 最低转发等级（默认 low）
 	CAFile   string `yaml:"ca_file"`   // tls 时校验对端的内部 CA 证书
 }
@@ -127,9 +127,9 @@ func (c ForwardConfig) validate(i int) error {
 		return fmt.Errorf("forward[%d].protocol 只能是 udp、tcp 或 tls", i)
 	}
 	switch c.Format {
-	case "", "cef", "json", "rfc5424":
+	case "", "cef", "json", "rfc5424", "ocsf":
 	default:
-		return fmt.Errorf("forward[%d].format 只能是 cef、json 或 rfc5424", i)
+		return fmt.Errorf("forward[%d].format 只能是 cef、json、rfc5424 或 ocsf", i)
 	}
 	return nil
 }

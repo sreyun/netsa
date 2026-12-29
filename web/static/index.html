@@ -471,8 +471,9 @@
         <div id="rpBody" class="rp-body"><div class="muted">加载中…</div></div>
         <div class="nt-help" id="rpMailInfo"></div>
       </div>
-      <div class="panel need-admin"><h3>等保 2.0 合规检查 <small>GB/T 22239-2019 第三级（技术证据自动判定）</small></h3>
+      <div class="panel need-admin"><h3>合规检查 <small id="cpStdTitle">等保 2.0 三级 · 生成式 AI 合规 · 数据安全法 / PIPL</small></h3>
         <div class="toolbar">
+          <span class="seg rp-seg" id="cpFramework"><button type="button" data-fw="mlps" class="active">等保 2.0 三级</button><button type="button" data-fw="genai">生成式 AI 合规</button><button type="button" data-fw="dsl">数据安全 / PIPL</button></span>
           <span class="muted" id="cpTime"></span><span class="spacer"></span>
           <button type="button" class="btn" id="cpRefresh">重新检查</button>
           <button type="button" class="btn" id="cpOpen">打开打印版</button>
@@ -626,6 +627,21 @@
         <a class="btn" id="auExport" href="/api/audit/export?format=csv">导出 CSV</a>
       </div>
       <div class="scroll"><table class="table" id="auditTable"></table></div></div>
+    <div class="panel" id="tenantPanel"><h3>企业多租户空间与 NETSA MCP Server <small id="tenantInfo">集团联邦隔离 · 标准化 AI Agent 接入（JSON-RPC 2.0）</small>
+      <button type="button" class="btn primary" id="tenantAdd" style="margin-left:auto">＋ 新建租户空间</button></h3>
+      <div class="table-wrap"><table class="table" id="tenantTable"></table></div>
+      <details class="dq-fmt" style="margin-top:10px"><summary>NETSA MCP Server 生态接入配置（供 Claude / Cursor / 企业 AI 智能体调用 7 项 SOC 工具）</summary>
+        <pre class="mono" id="mcpConfigSample">{
+  "mcpServers": {
+    "netsa-soc": {
+      "url": "https://&lt;平台地址&gt;/api/mcp",
+      "headers": { "Authorization": "Bearer &lt;运营分析员或管理员 API 令牌&gt;" }
+    }
+  }
+}
+# 暴露工具：netsa_get_overview / netsa_list_incidents / netsa_inspect_ip / netsa_hunt / netsa_get_aigw_telemetry / netsa_request_block / netsa_run_micro_bas</pre>
+      </details>
+    </div>
     <div class="panel"><h3 style="margin-bottom:0">软件授权 <small>Ed25519 正版验签 · 20 位激活码在线激活与内网离线 .lic 导入</small><a class="btn" href="/upgrade" style="margin-left:auto;text-decoration:none">管理授权 ↗</a></h3></div>
   </section>
 
@@ -1196,6 +1212,23 @@ access_log /var/log/nginx/access.log netsa;</pre>
       <div class="form-msg" id="soarMsg" role="status"></div>
     </div>
     <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="soarModal">取消</button><button type="submit" class="btn primary" id="soarSave">保存剧本</button></div>
+  </form>
+</div>
+
+<!-- 企业多租户空间配置 -->
+<div class="modal-mask" id="tenantModal" hidden>
+  <form class="modal" role="dialog" aria-modal="true" aria-labelledby="tenantModalTitle" id="tenantForm" autocomplete="off" novalidate>
+    <div class="modal-head"><b id="tenantModalTitle">新建多租户空间</b><button type="button" class="close" data-close="tenantModal" aria-label="关闭">✕</button></div>
+    <div class="modal-body">
+      <label class="field"><span class="flabel">租户 ID</span><input id="tnID" spellcheck="false" placeholder="如 fin-east / subsidiary-a"></label>
+      <label class="field"><span class="flabel">租户名称</span><input id="tnName" placeholder="如：华东金融子公司"></label>
+      <label class="field"><span class="flabel">归属数据源</span><input id="tnSources" spellcheck="false" placeholder="数据源名或前缀，逗号分隔，如 fin-nginx, fin-fw"></label>
+      <label class="field"><span class="flabel">归属域名/网段</span><input id="tnHosts" spellcheck="false" placeholder="逗号分隔，如 fin.corp.local, 10.20."></label>
+      <label class="field"><span class="flabel">授权成员账号</span><input id="tnMembers" spellcheck="false" placeholder="平台用户名，逗号分隔，如 alice, ops_fin"></label>
+      <label class="field"><span class="flabel">联络人与备注</span><input id="tnNote" placeholder="可选，负责人或 SLA 说明"></label>
+      <div class="form-msg" id="tnMsg" role="status"></div>
+    </div>
+    <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-close="tenantModal">取消</button><button type="submit" class="btn primary" id="tnSave">保存租户</button></div>
   </form>
 </div>
 

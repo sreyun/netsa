@@ -151,33 +151,34 @@ func main() {
 
 // app 是装配好的系统组件。
 type app struct {
-	cfg       *config.Config
-	geo       *geo.Resolver
-	intel     *intel.DB
-	engine    *detect.Engine
-	store     *store.Store
-	notifier  *alert.Notifier
-	broker    *api.Broker
-	pipe      *pipeline.Pipeline
-	ingest    *ingest.Manager
-	rdap      *geo.RDAPClient
-	archive   *archive.Archive   // 可选的 PostgreSQL 告警归档
-	suppress  *suppress.Manager  // 误报抑制规则
-	authscan  *authscan.Manager  // 授权扫描登记
-	whitelist *whitelist.Manager // 全局白名单（配置文件 detect.whitelist 与页面登记）
-	deception *deception.Manager // 诱饵
-	aiuse     *aiuse.Manager     // AI 使用统计（未开启时为 nil）
-	raw       *rawlog.Store      // 原始日志留存
-	assets    *assets.Manager    // 资产与漏洞
-	exposure  *exposure.Manager  // 对外发布服务清单（DNAT 映射）
-	learn     *learn.Learner     // 自学习（研判反馈、平台行为基线、合规自检）
-	rules     *rulemgr.Manager
-	forward   *forward.Forwarder
-	block     *block.Manager
-	playbooks *playbook.Engine
-	api       *api.Server
-	srcui     *srcui.Store      // 页面添加的数据源（只在实时服务中启用）
-	queuesui  *srcui.QueueStore // 页面添加的 Kafka / Redis / 云日志平台队列消费通道
+	cfg        *config.Config
+	geo        *geo.Resolver
+	intel      *intel.DB
+	engine     *detect.Engine
+	store      *store.Store
+	notifier   *alert.Notifier
+	broker     *api.Broker
+	pipe       *pipeline.Pipeline
+	ingest     *ingest.Manager
+	rdap       *geo.RDAPClient
+	archive    *archive.Archive           // 可选的 PostgreSQL 告警归档
+	clickhouse *archive.ClickHouseArchive // 可选的 ClickHouse 亿级列式归档
+	suppress   *suppress.Manager          // 误报抑制规则
+	authscan   *authscan.Manager          // 授权扫描登记
+	whitelist  *whitelist.Manager         // 全局白名单（配置文件 detect.whitelist 与页面登记）
+	deception  *deception.Manager         // 诱饵
+	aiuse      *aiuse.Manager             // AI 使用统计（未开启时为 nil）
+	raw        *rawlog.Store              // 原始日志留存
+	assets     *assets.Manager            // 资产与漏洞
+	exposure   *exposure.Manager          // 对外发布服务清单（DNAT 映射）
+	learn      *learn.Learner             // 自学习（研判反馈、平台行为基线、合规自检）
+	rules      *rulemgr.Manager
+	forward    *forward.Forwarder
+	block      *block.Manager
+	playbooks  *playbook.Engine
+	api        *api.Server
+	srcui      *srcui.Store      // 页面添加的数据源（只在实时服务中启用）
+	queuesui   *srcui.QueueStore // 页面添加的 Kafka / Redis / 云日志平台队列消费通道
 }
 
 func build(cfg *config.Config) (*app, error) {
@@ -373,6 +374,27 @@ func build(cfg *config.Config) (*app, error) {
 		a.archive = ar
 		log.Printf("[archive] 告警归档已启用：%s（后台连接中）", ar.Server())
 	}
+	if chURL := firstNonEmptyStr(os.Getenv("NETSA_CLICKHOUSE_URL"), cfg.Archive.ClickHouseURL); chURL != "" {
+		chPass := ""
+		if cfg.Archive.ClickHousePasswordEnv != "" {
+			chPass = os.Getenv(cfg.Archive.ClickHousePasswordEnv)
+		}
+		ch, err := archive.OpenClickHouse(context.Background(), archive.ClickHouseOptions{
+			URL:           chURL,
+			Database:      cfg.Archive.ClickHouseDB,
+			Username:      cfg.Archive.ClickHouseUser,
+			Password:      chPass,
+			RetentionDays: cfg.Archive.ClickHouseRetentionDays,
+			BatchSize:     cfg.Archive.BatchSize,
+			FlushInterval: cfg.Archive.FlushInterval,
+			QueueSize:     cfg.Archive.QueueSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+		a.clickhouse = ch
+		log.Printf("[archive] ClickHouse 分层归档已启用（库：%s）", cfg.Archive.ClickHouseDB)
+	}
 	if rc := cfg.RawLog; rc.Enabled {
 		dir := dataFile(cfg, rc.Dir, "rawlog")
 		if dir == "" {
@@ -393,7 +415,7 @@ func (a *app) server(listen string) (*http.Server, error) {
 	s := &api.Server{
 		Cfg: a.cfg, Store: a.store, Ingest: a.ingest, Pipeline: a.pipe, Geo: a.geo, Engine: a.engine,
 		RDAP: a.rdap, Static: staticFS(a.cfg), Version: version, Broker: a.broker, Notifier: a.notifier,
-		Archive: a.archive, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
+		Archive: a.archive, ClickHouse: a.clickhouse, Suppress: a.suppress, AuthScan: a.authscan, Whitelist: a.whitelist, Deception: a.deception, RawLog: a.raw, Assets: a.assets, Exposure: a.exposure, Learn: a.learn, AI: ai.New(a.cfg.AI, os.Getenv),
 		SourcesUI: a.srcui, QueuesUI: a.queuesui, Guard: guard.NewRegistry(dataFile(a.cfg, "", "guard-agents.json")),
 	}
 	// 虚拟补丁（netsa shield）的模式设置；文件损坏时按默认（观察）重新开始，不影响服务启动
@@ -420,16 +442,18 @@ func (a *app) server(listen string) (*http.Server, error) {
 	s.Rules, s.Block, s.Forward, s.Playbooks, s.Intel = a.rules, a.block, a.forward, a.playbooks, a.intel
 	s.AIUse = a.aiuse
 	s.StateDir, _ = stateDir(a.cfg)
-	if a.aiuse != nil && a.archive != nil {
+	if a.aiuse != nil && (a.archive != nil || a.clickhouse != nil) {
 		a.aiuse.SetSessionSink(func(sess aiuse.AISession) {
-			a.archive.AddAISession(archive.AISessionRecord{
+			rec := archive.AISessionRecord{
 				Time: sess.Time, SrcIP: sess.SrcIP, User: sess.User, APIKeyMask: sess.APIKeyMask,
 				Provider: sess.Provider, ServiceID: sess.ServiceID, Model: sess.Model, Endpoint: sess.Endpoint,
 				SessionID: sess.SessionID, RequestID: sess.RequestID, PromptTokens: sess.PromptTokens,
 				CompletionTokens: sess.CompletionTokens, TotalTokens: sess.TotalTokens, LatencyMS: sess.LatencyMS,
 				Status: sess.Status, Action: sess.Action, RiskLevel: sess.RiskLevel, RiskFlags: sess.RiskFlags,
 				PromptPreview: sess.PromptPreview, Source: sess.Source,
-			})
+			}
+			a.archive.AddAISession(rec)
+			a.clickhouse.AddAISession(rec)
 		})
 	}
 	s.AIGateway = aigw.New(a.cfg.AIGateway, s.StateDir, func(ev *model.Event) {
@@ -525,10 +549,20 @@ func archiveDSN(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.Archive.DSN)
 }
 
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 // onAlert 把告警推送到大屏实时流，并投递到归档与 IPS 自动处置引擎（未启用时忽略）。
 func (a *app) onAlert(al *model.Alert) {
 	a.broker.Publish(al)
 	a.archive.Add(al)
+	a.clickhouse.Add(al)
 	a.forward.Send(al)
 	a.playbooks.OnAlert(al)
 	if a.api != nil {
@@ -846,8 +880,9 @@ func cmdServe(args []string) error {
 			}
 			// 写完归档队列中剩余的告警与原始日志（两者互不依赖，同时进行，缩短停止服务的时间）
 			var closing sync.WaitGroup
-			closing.Add(2)
+			closing.Add(3)
 			go func() { defer closing.Done(); a.archive.Close(10 * time.Second) }()
+			go func() { defer closing.Done(); a.clickhouse.Close() }()
 			go func() { defer closing.Done(); a.raw.Close(10 * time.Second) }()
 			closing.Wait()
 			a.suppress.Flush()

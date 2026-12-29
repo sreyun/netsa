@@ -108,7 +108,7 @@ func requiredRole(r *http.Request) string {
 	if selfService[p] {
 		return ""
 	}
-	if p == "/api/alerts/review" || p == "/api/alert/action" || p == "/api/bas/run" || (strings.HasPrefix(p, "/api/soar/playbooks/") && strings.HasSuffix(p, "/run")) || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
+	if p == "/api/alerts/review" || p == "/api/alert/action" || p == "/api/mcp" || p == "/api/bas/run" || (strings.HasPrefix(p, "/api/soar/playbooks/") && strings.HasSuffix(p, "/run")) || p == "/api/surface/findings/review" || p == "/api/compromised/dispose" || strings.HasPrefix(p, "/api/incidents") || strings.HasPrefix(p, "/api/suppressions") || strings.HasPrefix(p, "/api/authscans") || strings.HasPrefix(p, "/api/deception") || strings.HasPrefix(p, "/api/learn/suggestions") || r.Method == http.MethodPut && strings.HasPrefix(p, "/api/vulns/") {
 		return auth.RoleAnalyst
 	}
 	return auth.RoleAdmin

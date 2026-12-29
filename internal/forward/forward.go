@@ -236,6 +236,8 @@ func Format(format string, a *model.Alert, host, version string) []byte {
 	switch format {
 	case "json":
 		line = jsonBody(a)
+	case "ocsf":
+		line = ocsfBody(a, version)
 	case "rfc5424":
 		line = syslogHeader(a, host) + jsonBody(a)
 	default:

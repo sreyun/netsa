@@ -31,15 +31,21 @@ const (
 var EnforceInTest bool
 
 type Limits struct {
-	MaxSources     int  `json:"max_sources"` // 0 = unlimited
-	AllowAI        bool `json:"allow_ai"`
-	AllowAutoBlock bool `json:"allow_auto_block"`
-	AllowSSO       bool `json:"allow_sso"`
+	MaxSources       int  `json:"max_sources"` // 0 = unlimited
+	MaxTenants       int  `json:"max_tenants,omitempty"`
+	AllowAI          bool `json:"allow_ai"`
+	AllowAutoBlock   bool `json:"allow_auto_block"`
+	AllowSSO         bool `json:"allow_sso"`
+	AllowAIGateway   bool `json:"allow_ai_gateway,omitempty"`
+	AllowSOAR        bool `json:"allow_soar,omitempty"`
+	AllowMultiTenant bool `json:"allow_multi_tenant,omitempty"`
 }
 
 var (
-	CommunityLimits = Limits{MaxSources: 3, AllowAI: false, AllowAutoBlock: false, AllowSSO: false}
-	ProLimits       = Limits{MaxSources: 0, AllowAI: true, AllowAutoBlock: true, AllowSSO: true}
+	CommunityLimits  = Limits{MaxSources: 3, MaxTenants: 1, AllowAI: false, AllowAutoBlock: false, AllowSSO: false, AllowAIGateway: false, AllowSOAR: false, AllowMultiTenant: false}
+	ProLimits        = Limits{MaxSources: 0, MaxTenants: 5, AllowAI: true, AllowAutoBlock: true, AllowSSO: true, AllowAIGateway: true, AllowSOAR: true, AllowMultiTenant: false}
+	EnterpriseLimits = Limits{MaxSources: 0, MaxTenants: 50, AllowAI: true, AllowAutoBlock: true, AllowSSO: true, AllowAIGateway: true, AllowSOAR: true, AllowMultiTenant: true}
+	MSSPLimits       = Limits{MaxSources: 0, MaxTenants: 200, AllowAI: true, AllowAutoBlock: true, AllowSSO: true, AllowAIGateway: true, AllowSOAR: true, AllowMultiTenant: true}
 )
 
 type Claims struct {
@@ -198,8 +204,10 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time) Status {
 	}
 	edition := "pro"
 	limits := ProLimits
-	if strings.HasPrefix(rawEd, "enterprise") {
-		edition = "enterprise"
+	if strings.HasPrefix(rawEd, "mssp") {
+		edition, limits = "mssp", MSSPLimits
+	} else if strings.HasPrefix(rawEd, "enterprise") || strings.HasPrefix(rawEd, "ent") {
+		edition, limits = "enterprise", EnterpriseLimits
 	} else if strings.HasPrefix(rawEd, "community") || strings.HasPrefix(rawEd, "free") {
 		edition, limits = "community", CommunityLimits
 	}

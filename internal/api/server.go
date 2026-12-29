@@ -39,6 +39,7 @@ import (
 	"netsa/internal/ingest"
 	"netsa/internal/intel"
 	"netsa/internal/learn"
+	"netsa/internal/mcpserver"
 	"netsa/internal/model"
 	"netsa/internal/pipeline"
 	"netsa/internal/playbook"
@@ -50,6 +51,7 @@ import (
 	"netsa/internal/sso"
 	"netsa/internal/store"
 	"netsa/internal/suppress"
+	"netsa/internal/tenant"
 	"netsa/internal/whitelist"
 )
 
@@ -73,47 +75,52 @@ func extendDeadline(w http.ResponseWriter, d time.Duration) {
 
 // Server 是 HTTP 服务。
 type Server struct {
-	Cfg       *config.Config
-	Store     *store.Store
-	Ingest    *ingest.Manager
-	Pipeline  *pipeline.Pipeline
-	Geo       *geo.Resolver
-	Engine    *detect.Engine
-	RDAP      *geo.RDAPClient // 为 nil 表示禁用
-	Static    fs.FS
-	Version   string
-	Broker    *Broker
-	Notifier  *alert.Notifier
-	Auth      *auth.Manager      // 为 nil 表示未开启登录
-	Archive   *archive.Archive   // 为 nil 表示未启用告警归档
-	Suppress  *suppress.Manager  // 误报抑制规则
-	AuthScan  *authscan.Manager  // 授权扫描登记
-	Whitelist *whitelist.Manager // 全局白名单（配置文件 detect.whitelist 与页面登记）
-	Deception *deception.Manager // 诱饵
-	RawLog    *rawlog.Store      // 原始日志留存，为 nil 表示未启用
-	Assets    *assets.Manager    // 资产与漏洞
-	Exposure  *exposure.Manager  // 对外发布服务清单（DNAT 映射），为 nil 表示未启用
-	SourcesUI *srcui.Store       // 页面添加的数据源，为 nil 表示不可用（离线分析、温备机）
-	QueuesUI  *srcui.QueueStore  // 页面添加的 Kafka / Redis / 云日志队列消费通道，为 nil 表示不可用
-	Learn     *learn.Learner     // 自学习（研判反馈、平台行为基线、合规自检），可为空
-	AI        *ai.Client         // 可选的外部大模型（研判参考），未启用时为 nil
-	Trail     *audit.Trail       // 防篡改审计链
-	OIDC      *sso.OIDC          // 单点登录，未配置时为 nil
-	Rules     *rulemgr.Manager   // 页面维护的规则与规则包
-	Block     *block.Manager     // 联动封禁（是否启用见 Block.Enabled，可在页面上切换）
-	Guard     *guard.Registry    // 执行代理（netsa guard）的登记与同步状态
-	Shield    *shield.Store      // 虚拟补丁（netsa shield）的模式设置，为 nil 表示不可用
-	Forward   *forward.Forwarder // SIEM 转发，未配置时为 nil
-	Playbooks *playbook.Engine   // 处置剧本，未配置时为 nil
-	SOAR      *soar.Engine       // 动态可视化 SOAR 编排与云/身份/K8s 连接器引擎
-	Intel     *intel.DB          // 情报库
-	AIUse     *aiuse.Manager     // AI 使用统计，未开启时为 nil
-	AIGateway *aigw.Gateway      // 内联 AI 安全防火墙与 MCP 护栏（可热启停）
-	StateDir  string             // 状态目录，用于下载备份
+	Cfg        *config.Config
+	Store      *store.Store
+	Ingest     *ingest.Manager
+	Pipeline   *pipeline.Pipeline
+	Geo        *geo.Resolver
+	Engine     *detect.Engine
+	RDAP       *geo.RDAPClient // 为 nil 表示禁用
+	Static     fs.FS
+	Version    string
+	Broker     *Broker
+	Notifier   *alert.Notifier
+	Auth       *auth.Manager              // 为 nil 表示未开启登录
+	Archive    *archive.Archive           // 为 nil 表示未启用告警归档
+	ClickHouse *archive.ClickHouseArchive // 可选 ClickHouse 亿级列式冷热分层归档
+	Suppress   *suppress.Manager          // 误报抑制规则
+	AuthScan   *authscan.Manager          // 授权扫描登记
+	Whitelist  *whitelist.Manager         // 全局白名单（配置文件 detect.whitelist 与页面登记）
+	Deception  *deception.Manager         // 诱饵
+	RawLog     *rawlog.Store              // 原始日志留存，为 nil 表示未启用
+	Assets     *assets.Manager            // 资产与漏洞
+	Exposure   *exposure.Manager          // 对外发布服务清单（DNAT 映射），为 nil 表示未启用
+	SourcesUI  *srcui.Store               // 页面添加的数据源，为 nil 表示不可用（离线分析、温备机）
+	QueuesUI   *srcui.QueueStore          // 页面添加的 Kafka / Redis / 云日志队列消费通道，为 nil 表示不可用
+	Learn      *learn.Learner             // 自学习（研判反馈、平台行为基线、合规自检），可为空
+	AI         *ai.Client                 // 可选的外部大模型（研判参考），未启用时为 nil
+	Trail      *audit.Trail               // 防篡改审计链
+	OIDC       *sso.OIDC                  // 单点登录，未配置时为 nil
+	Rules      *rulemgr.Manager           // 页面维护的规则与规则包
+	Block      *block.Manager             // 联动封禁（是否启用见 Block.Enabled，可在页面上切换）
+	Guard      *guard.Registry            // 执行代理（netsa guard）的登记与同步状态
+	Shield     *shield.Store              // 虚拟补丁（netsa shield）的模式设置，为 nil 表示不可用
+	Forward    *forward.Forwarder         // SIEM 转发，未配置时为 nil
+	Playbooks  *playbook.Engine           // 处置剧本，未配置时为 nil
+	SOAR       *soar.Engine               // 动态可视化 SOAR 编排与云/身份/K8s 连接器引擎
+	Tenants    *tenant.Manager            // 企业多租户与 MSSP 联邦空间注册表
+	Intel      *intel.DB                  // 情报库
+	AIUse      *aiuse.Manager             // AI 使用统计，未开启时为 nil
+	AIGateway  *aigw.Gateway              // 内联 AI 安全防火墙与 MCP 护栏（可热启停）
+	StateDir   string                     // 状态目录，用于下载备份
 
-	soarMu  sync.Mutex
-	basMu   sync.RWMutex
-	basLast *bas.Report
+	soarMu     sync.Mutex
+	mcpMu      sync.Mutex
+	mcpHandler *mcpserver.Handler
+	tenantMu   sync.Mutex
+	basMu      sync.RWMutex
+	basLast    *bas.Report
 
 	opsMu     sync.RWMutex // 推送与报告设置（页面修改，见 opsettings.go）
 	opsCur    OpsSettings
@@ -341,6 +348,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/periodic", s.periodicReport)
 	mux.HandleFunc("GET /api/reports/war-brief", s.warBriefReport)
 	mux.HandleFunc("GET /api/compliance/mlps", s.compliance)
+	mux.HandleFunc("GET /api/compliance/frameworks", s.complianceFramework)
+	mux.HandleFunc("POST /api/mcp", s.mcpEndpoint)
+	mux.HandleFunc("GET /api/tenants", s.tenantsList)
+	mux.HandleFunc("POST /api/admin/tenants", s.tenantUpsert)
+	mux.HandleFunc("DELETE /api/admin/tenants/{id}", s.tenantDelete)
 	mux.HandleFunc("POST /api/reports/email", s.reportEmail)
 	mux.HandleFunc("GET /api/audit", s.auditSearch)
 	mux.HandleFunc("GET /api/audit/export", s.auditExport)

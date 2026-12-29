@@ -6,7 +6,7 @@
 // 4. AI 规则工坊（CVE/PoC 造规则 + 历史原始日志影子回放 + 一键上线）
 // 5. 护网重保战情模式与一键每日战报导出
 
-OPS_MODALS.push('aigwModal', 'rfModal', 'warModal', 'soarModal');
+OPS_MODALS.push('aigwModal', 'rfModal', 'warModal', 'soarModal', 'tenantModal');
 
 // ---------------- 1. 内联 AI 安全防火墙与 MCP 护栏 ----------------
 const AIGW_MODE_LABEL = { observe: '审计放行', redact: '动态脱敏与还原', block: '严格阻断' };
@@ -561,3 +561,103 @@ if (typeof loaders === 'object' && loaders.assess) {
   const _origAssess = loaders.assess;
   loaders.assess = () => Promise.allSettled([Promise.resolve(_origAssess()), loadBASLast()]);
 }
+
+// ---------------- 9. Phase 4: 多框架合规检查包（等保 2.0 / 生成式 AI / 数据安全法） ----------------
+let curCompFW = 'mlps';
+async function loadComplianceFramework(fw) {
+  curCompFW = fw || curCompFW || 'mlps';
+  $$('#cpFramework button').forEach((b) => b.classList.toggle('active', b.dataset.fw === curCompFW));
+  const url = curCompFW === 'mlps' ? '/api/compliance/mlps' : `/api/compliance/frameworks?framework=${encodeURIComponent(curCompFW)}`;
+  let r;
+  try { r = await api(url); } catch (err) { ui.toast(err.message, 'err'); return; }
+  if ($('#cpStdTitle')) $('#cpStdTitle').textContent = r.standard || '';
+  if ($('#cpTime')) $('#cpTime').textContent = `检查于 ${fmtShort(r.generated)}`;
+  const rate = r.rate >= 0 ? `${Math.round(r.rate * 100)}%` : '—';
+  if ($('#cpSummary')) {
+    $('#cpSummary').innerHTML = `<div class="cp-kpi"><b>${rate}</b><span>技术项符合率</span></div>
+      <div class="cp-kpi"><b class="nt-on">${num(r.pass)}</b><span>符合</span></div>
+      <div class="cp-kpi"><b class="lv-medium">${num(r.partial)}</b><span>部分符合</span></div>
+      <div class="cp-kpi"><b class="lv-critical">${num(r.fail)}</b><span>不符合</span></div>`;
+  }
+  if ($('#cpTable')) {
+    $('#cpTable').innerHTML = `<thead><tr><th>层面 / 控制点</th><th>合规要求</th><th>结果</th><th>技术证据与整改建议</th></tr></thead><tbody>${
+      (r.items || []).map((x) => {
+        const cls = x.status === 'pass' ? 'lv-low bg-low' : x.status === 'partial' ? 'lv-medium bg-medium' : x.status === 'fail' ? 'lv-critical bg-critical' : 'lv-info bg-info';
+        return `<tr><td><div class="muted">${esc(x.layer)}</div><b>${esc(x.control)}</b></td><td>${esc(x.require)}</td>
+          <td class="nowrap"><span class="badge ${cls}">${esc(x.label)}</span></td>
+          <td><div>${esc(x.evidence)}</div>${x.advice ? `<div class="lv-medium" style="margin-top:3px">建议：${esc(x.advice)}</div>` : ''}</td></tr>`;
+      }).join('')
+    }</tbody>`;
+  }
+}
+$('#cpFramework')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-fw]');
+  if (b) loadComplianceFramework(b.dataset.fw);
+});
+$('#cpOpen')?.addEventListener('click', (e) => {
+  if (curCompFW !== 'mlps') {
+    e.stopImmediatePropagation();
+    window.open(`/api/compliance/frameworks?framework=${encodeURIComponent(curCompFW)}&format=html`, '_blank', 'noopener');
+  }
+}, true);
+$('#cpRefresh')?.addEventListener('click', (e) => {
+  if (curCompFW !== 'mlps') {
+    e.stopImmediatePropagation();
+    loadComplianceFramework(curCompFW);
+  }
+}, true);
+
+// ---------------- 10. Phase 4: 企业多租户联邦空间管理 ----------------
+async function loadTenants() {
+  const tbl = $('#tenantTable');
+  if (!tbl) return;
+  let r;
+  try { r = await api('/api/tenants'); } catch (_) { return; }
+  const list = r.tenants || [];
+  $('#tenantInfo').textContent = list.length ? `已配置 ${num(list.length)} 个独立租户空间 · 集团联邦视图` : '尚未划分租户空间（默认单租户全局模式）';
+  tbl.innerHTML = `<thead><tr><th>租户 ID / 名称</th><th>归属数据源</th><th>归属域名 / 网段</th><th>授权成员</th><th class="num">24h 告警（高危+）</th><th></th></tr></thead><tbody>${
+    list.map((t) => `<tr><td><b>${esc(t.name)}</b><div class="mono muted">${esc(t.id)}</div></td>
+      <td class="mono">${esc((t.sources || []).join(', ') || '—')}</td>
+      <td class="mono">${esc((t.hosts || []).join(', ') || '—')}</td>
+      <td>${esc((t.members || []).join(', ') || '共享可见')}</td>
+      <td class="num"><b>${num(t.alerts_24h || 0)}</b>${t.high_24h ? ` <span class="lv-high">(${num(t.high_24h)})</span>` : ''}</td>
+      <td class="nowrap">${isAdmin() ? `<button type="button" class="btn sm danger" data-tn-del="${esc(t.id)}">删除</button>` : ''}</td></tr>`).join('')
+    || empty(6, '尚未创建多租户空间：集团或 MSSP 托管运营可点击右上角「新建租户空间」按数据源/域名/成员实现工作空间隔离')
+  }</tbody>`;
+}
+if (typeof loaders === 'object' && loaders.system) {
+  const _origSys = loaders.system;
+  loaders.system = () => Promise.allSettled([Promise.resolve(_origSys()), loadTenants()]);
+}
+$('#tenantAdd')?.addEventListener('click', () => {
+  ['#tnID', '#tnName', '#tnSources', '#tnHosts', '#tnMembers', '#tnNote'].forEach((s) => { if ($(s)) $(s).value = ''; });
+  setMsg('#tnMsg', '');
+  openModal('tenantModal');
+});
+$('#tenantForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  ntBusy($('#tnSave'), async () => {
+    try {
+      await api('/api/admin/tenants', 'POST', {
+        id: $('#tnID').value.trim(),
+        name: $('#tnName').value.trim(),
+        sources: splitCSV($('#tnSources').value),
+        hosts: splitCSV($('#tnHosts').value),
+        members: splitCSV($('#tnMembers').value),
+        note: $('#tnNote').value.trim(),
+      });
+      closeModal('tenantModal');
+      ui.toast('多租户空间已保存', 'ok');
+      await loadTenants();
+    } catch (err) { setMsg('#tnMsg', err.message); }
+  });
+});
+$('#tenantTable')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-tn-del]');
+  if (!b || !(await ui.confirm(`删除多租户空间「${b.dataset.tnDel}」？不会删除底层日志数据。`, { danger: true, ok: '删除' }))) return;
+  try {
+    await api(`/api/admin/tenants/${encodeURIComponent(b.dataset.tnDel)}`, 'DELETE');
+    ui.toast('租户空间已删除', 'ok');
+    await loadTenants();
+  } catch (err) { ui.toast(err.message, 'err'); }
+});

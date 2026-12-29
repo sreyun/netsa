@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -75,7 +76,17 @@ func archiveErr(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) archiveStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.Archive.Status(r.Context()))
+	st := s.Archive.Status(r.Context())
+	if s.ClickHouse != nil {
+		b, _ := json.Marshal(st)
+		var m map[string]any
+		if json.Unmarshal(b, &m) == nil {
+			m["clickhouse"] = s.ClickHouse.Status()
+			writeJSON(w, m)
+			return
+		}
+	}
+	writeJSON(w, st)
 }
 
 func (s *Server) archiveAlerts(w http.ResponseWriter, r *http.Request) {

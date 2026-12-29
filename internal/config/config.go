@@ -446,6 +446,12 @@ type ArchiveConfig struct {
 	BatchSize      int           `yaml:"batch_size"`     // 每批写入条数（默认 1000）
 	FlushInterval  time.Duration `yaml:"flush_interval"` // 未满一批时的最长等待时间（默认 2s）
 	QueueSize      int           `yaml:"queue_size"`     // 待写入队列容量（默认 100000），数据库不可用时在此缓冲
+	// 可选 ClickHouse 亿级列式冷热分层归档（原生 HTTP JSONEachRow 零重型驱动依赖）
+	ClickHouseURL           string `yaml:"clickhouse_url"`
+	ClickHouseDB            string `yaml:"clickhouse_db"`
+	ClickHouseUser          string `yaml:"clickhouse_user"`
+	ClickHousePasswordEnv   string `yaml:"clickhouse_password_env"`
+	ClickHouseRetentionDays int    `yaml:"clickhouse_retention_days"`
 }
 
 // AIGatewayConfig 配置内联 AI 安全防火墙与 MCP 运行时护栏代理（可随 serve 内置运行，也可用 `netsa ai-gateway` 独立运行）。

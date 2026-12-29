@@ -4,6 +4,22 @@
 
 只记录影响使用的变化。完整的改动见 [Git 提交记录](https://github.com/sreyun/netsa/commits/master)。
 
+## 2.0.0
+
+企业级多租户、亿级 ClickHouse 分层存储、OCSF / MCP 开放生态与多框架合规平台全面落成（Phase 4 全面落地，至此 4 阶段路线图全部交付）：
+
+- **NETSA 标准 MCP Server（`internal/mcpserver` + `POST /api/mcp`）**：
+  - 将 NETSA 自身暴露为标准 **Model Context Protocol (MCP) JSON-RPC 2.0** 服务端（复用现有 Bearer API 令牌认证与全量审计链），面向企业 AI 平台、IDE Agent 与 ChatOps 安全开放 7 大 SOC 工具：`netsa_get_overview`、`netsa_list_incidents`、`netsa_inspect_ip`、`netsa_hunt`、`netsa_get_aigw_telemetry`、`netsa_request_block` 与 `netsa_run_micro_bas`。
+- **可选 ClickHouse 亿级列式冷热分层归档（`internal/archive/clickhouse.go`）**：
+  - 零重型驱动依赖：基于标准 HTTP `JSONEachRow` 异步批量写入与自动 `MergeTree` 月分区 + TTL 建表（支持 `netsa_alerts` 与 `netsa_ai_sessions` 双表），通过 `archive.clickhouse_url` 或环境变量 `NETSA_CLICKHOUSE_URL` 即可平滑升级至亿级/日海量企业场景，同时保持默认单二进制零外部依赖基因。
+- **OCSF v1.1.0 国际安全数据模型导出（`internal/forward/ocsf.go`）**：
+  - SIEM 转发新增 `format: ocsf`，将告警实时映射为 Open Cybersecurity Schema Framework (OCSF v1.1.0) `Security Finding (class_uid: 2001)`，开箱兼容 AWS Security Lake、Elastic、Splunk 与企业安全数据湖。
+- **企业多租户与 MSSP 托管运营隔离（`internal/tenant` + `/api/tenants` + `/api/admin/tenants`）**：
+  - 支持按数据源名称/前缀、归属站点/网段与平台成员划分独立租户空间（持久化至 `tenants.json`），超级管理员可俯瞰跨租户 24 小时联邦告警态势，租户绑定成员仅访问其授权空间。
+- **4 级商业授权体系与多框架专项合规检查包（`internal/license` + `GET /api/compliance/frameworks`）**：
+  - 扩展 Ed25519 正版授权体系支持 `community` / `pro` / `enterprise` / `mssp` 四级版本边界（100% 向后兼容已有 Pro 授权密钥）。
+  - 在「报表与合规」新增 **生成式 AI 合规（《生成式人工智能服务管理暂行办法》+ OWASP LLM Top 10）** 与 **数据安全法 / PIPL** 两套自动技术证据合规检查包，支持与等保 2.0 三级一键切换并输出可打印/PDF 专项报告。
+
 ## 1.29.0
 
 主动云/身份/主机 SOAR 闭环、跨平台 Guard 2.0 与内置 Micro-BAS 安全自验证（Phase 3 全面落地）：

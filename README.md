@@ -2,10 +2,10 @@
 
 # netsa
 
-### 开源的网络安全态势感知、攻击面分析、AI 推理审计与 IDS / IPS 联动防护平台
+### 开源的企业级网络安全态势感知、内联 AI 安全防火墙、Agentic SOC 与主动 SOAR/IPS 防护平台
 
-**一个二进制，把 Web、WAF、防火墙 / IDS、服务器、多云日志平台（Kafka / Redis / 阿里 SLS / 腾讯 CLS / 华为 LTS）与 AI 推理调用日志，变成可溯源、可处置、可主动阻断的安全平台。**<br>
-单机零外部依赖开箱即用，也支持高吞吐 Kafka / Redis 集中式日志总线，内网离线可用，5 分钟跑起来。
+**一个二进制，把 Web / API、WAF、防火墙 / IDS、服务器 / K8s、多云日志平台（Kafka / Redis / 阿里 SLS / 腾讯 CLS / 华为 LTS）与大模型 / MCP 推理调用，升级为集“内联 AI 防火墙 + 全品类 Sigma AST / UEBA / EQL 时序检测 + Agentic SOC 副驾驶 + 动态 SOAR 闭环”于一体的企业级安全平台。**<br>
+单机零外部依赖开箱即用，也支持高吞吐 Kafka / Redis 集中式日志总线、PostgreSQL / ClickHouse 亿级分层归档、OCSF v1.1 与标准 MCP Server 生态对接，内网离线可用，5 分钟跑起来。
 
 [![CI](https://github.com/sreyun/netsa/actions/workflows/ci.yml/badge.svg)](https://github.com/sreyun/netsa/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/sreyun/netsa?label=release&color=36cfc9)](https://github.com/sreyun/netsa/tags)
@@ -34,14 +34,15 @@
 </div>
 
 
-## 在线演示与最新版本（v1.25.0）
+## 在线演示与最新版本（v2.0.0）
 
 - **在线体验**：https://netsa.demo.sreyun.com （只读演示账号：`demo` / 密码：`sreyun.com@2026`（内置 6 小时入侵剧本与每 2 秒实时攻击日志模拟器））
 - **思锐云官网**：https://www.sreyun.com · **全部产品演示中心**：https://index.demo.sreyun.com
-- **近期迭代亮点**：
-- `v1.24.1` 安全专家全模块深度加固：全平台 SSRF 纵深防护、队列凭据外带防护、虚拟补丁抗绕过与八大工作台整合改版
-- `v1.24.0` 新增 Kafka/Redis 与多云日志队列接入、AI 推理会话审计与服务器日志审计，重构安全大屏与菜单体系
-- `v1.23.0` 打通全链路处置消减联动与 IDS/IPS 防护闭环，日志自动识别格式扩充至 75+ 种
+- **v2.0.0 企业级 + AI 防护四大阶段全量里程碑**：
+  - `v2.0.0` **企业级多租户与开放生态**：标准 **NETSA MCP Server**（`POST /api/mcp`，JSON-RPC 2.0 暴露 7 大 SOC 工具）、**ClickHouse 亿级 HTTP 分层归档**、**OCSF v1.1** 安全数据湖导出、**企业多租户与 MSSP 联邦空间**、4 级商业授权体系及 **生成式 AI / 数据安全法（PIPL）+ 等保 2.0** 多框架合规检查包
+  - `v1.29.0` **主动云/身份/主机 SOAR 与 Micro-BAS**：可视化动态 **SOAR 编排引擎**（阿里云 WAF / 腾讯云 EdgeOne / 华为云 WAF / Cloudflare / 身份熔断 / K8s NetworkPolicy 隔离 / IPS / IM 审批）、跨平台 **`netsa guard 2.0`**（原生 **Windows 防火墙 `winfw`** + 机队遥测 + YARA-Lite FIM）与一键 **Micro-BAS 18 项安全攻防自验证**
+  - `v1.28.0` **硬核检测引擎全面升级**：**全品类多字段布尔 Sigma AST**（Linux/Windows/K8s/DNS/Auth/AI/Web 含 `and not filter*`）、**EQL-Lite 跨事件时序因果关联**、**零外部依赖 UEBA 实体基线**（异地切换 + AI Token Z-Score 突增）、**OWASP API Top 10**（BOLA/JWT/GraphQL/Mass Assignment/Swagger）与 **AI 防火墙 L2 混合语义分类器**
+  - `v1.27.0` **内联 AI 安全防火墙与 Agentic SOC**：内置/独立 `netsa ai-gateway` 实时代理（动态 PII/凭证脱敏与 SSE 流式还原、多轮越狱追踪、**MCP 运行时护栏**与工具投毒检测）、AI 会话持久化归档、**Agentic SOC 5 步 ReAct 自主调查**、**NL2Hunt 自然语言狩猎**、**AI 规则工坊 + 历史日志影子回放**及 **护网重保战情模式**
 
 
 ## 快速开始
