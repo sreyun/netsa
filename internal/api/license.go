@@ -72,8 +72,18 @@ func (s *Server) requireSourceQuota(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func sanitizeLicenseStatusForAPI(st license.Status) license.Status {
+	if st.Edition != "community" || st.Serial != "" || strings.Contains(st.Customer, "@") {
+		st.Customer = ""
+	}
+	if st.Edition != "community" && (st.State == "valid" || st.State == "grace") {
+		st.BuyURL = ""
+	}
+	return st
+}
+
 func (s *Server) licenseGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.currentLicense())
+	writeJSON(w, sanitizeLicenseStatusForAPI(s.currentLicense()))
 }
 
 func (s *Server) licenseInstall(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +108,7 @@ func (s *Server) licenseInstall(w http.ResponseWriter, r *http.Request) {
 		writeLicErr(w, http.StatusInternalServerError, "保存 License 失败")
 		return
 	}
-	writeJSON(w, s.currentLicense())
+	writeJSON(w, sanitizeLicenseStatusForAPI(s.currentLicense()))
 }
 
 func (s *Server) licenseActivate(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +166,7 @@ func (s *Server) licenseActivate(w http.ResponseWriter, r *http.Request) {
 		writeLicErr(w, http.StatusInternalServerError, "保存 License 失败")
 		return
 	}
-	writeJSON(w, s.currentLicense())
+	writeJSON(w, sanitizeLicenseStatusForAPI(s.currentLicense()))
 }
 
 func (s *Server) licenseRemove(w http.ResponseWriter, r *http.Request) {
@@ -209,13 +219,13 @@ func (s *Server) upgradePage(w http.ResponseWriter, r *http.Request) {
 		return v
 	}
 	metaHTML := ""
-	if st.Serial != "" || st.Customer != "" || st.Perpetual || st.ExpiresAt != "" {
+	if st.Serial != "" || st.Perpetual || st.ExpiresAt != "" {
 		expStr := "永久有效（买断版）"
 		if !st.Perpetual && st.ExpiresAt != "" {
 			expStr = st.ExpiresAt[:min(10, len(st.ExpiresAt))]
 		}
-		metaHTML = fmt.Sprintf(`<div class="hero-meta"><span>序列号 <strong>%s</strong></span><span>授权主体 <strong>%s</strong></span><span>有效期 <strong>%s</strong></span><span>验签 <strong>✓ Ed25519 官方公钥</strong></span></div>`,
-			html.EscapeString(dash(st.Serial)), html.EscapeString(dash(st.Customer)), html.EscapeString(expStr))
+		metaHTML = fmt.Sprintf(`<div class="hero-meta"><span>序列号 <strong>%s</strong></span><span>有效期 <strong>%s</strong></span><span>验签 <strong>✓ Ed25519 官方公钥</strong></span></div>`,
+			html.EscapeString(dash(st.Serial)), html.EscapeString(expStr))
 	}
 	reasonHTML := ""
 	if st.Reason != "" && st.State != "demo" {
@@ -237,7 +247,29 @@ func (s *Server) upgradePage(w http.ResponseWriter, r *http.Request) {
 	if isActivated && removeBtnHTML != "" {
 		heroRemoveAction = `<div style="margin-top:16px">` + removeBtnHTML + `</div>`
 	}
+	legacyBlock := ""
+	onlineCardTitle := "在线更换激活密钥"
+	onlineCardDesc := "输入新的 20 位激活密钥即可在线校验并更换本机授权。"
+	onlineCodeLabel := "新 20 位授权激活密钥"
+	onlineBtnText := "✓ 验证并更换密钥"
+	offlineCardTitle := "离线更换 .lic 授权文件"
+	offlineCardDesc := "复制本机机器码，上传或粘贴新的离线 .lic 授权文件即可完成替换。"
 	if !isActivated {
+		onlineCardTitle = "在线一键激活"
+		onlineCardDesc = "粘贴获取的 20 位激活码即可自动绑定本机并生效（无需额外密码）。"
+		onlineCodeLabel = "20 位授权激活码"
+		onlineBtnText = "⚡ 立即在线激活"
+		offlineCardTitle = "离线 .lic 文件导入"
+		offlineCardDesc = "纯内网环境请复制本机机器码，获取离线 .lic 授权文件后拖入下方即可生效。"
+		legacyBlock = `<details class="legacy">
+        <summary>旧版兼容：使用授权账号邮箱 + 密码激活</summary>
+        <label class="lbl" for="actEmail">授权账号邮箱</label>
+        <input id="actEmail" type="email" placeholder="name@company.com">
+        <label class="lbl" for="actPwd">账号密码</label>
+        <input id="actPwd" type="password" placeholder="输入登录密码（不落盘）">
+        <label class="lbl" for="actTotp">两步验证码（未开启可留空）</label>
+        <input id="actTotp" inputmode="numeric" maxlength="6" placeholder="6 位动态码（可选）">
+      </details>`
 		topStoreBtn = fmt.Sprintf(`<a class="btn btn-soft btn-sm" href="%s/portal/products/netsa" target="_blank" rel="noopener">思锐云授权商城 ↗</a>`, hub)
 		heroTitle = "NETSA 安全态势感知商业授权"
 		heroSubtitle = "免登录直达微信 / 支付宝付款，付款后 3 秒认领获取 20 位激活码，或导出内网离线 .lic 授权文件。"
@@ -389,28 +421,20 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
   %s
   <section class="dual">
     <div class="card">
-      <h3><span class="step-tag">方式一 · 推荐</span> 在线一键激活</h3>
-      <p class="muted">粘贴获取的 20 位激活码即可自动绑定本机并生效（无需额外密码）。</p>
-      <label class="lbl" for="actCode">20 位授权激活码</label>
+      <h3><span class="step-tag">方式一 · 推荐</span> %s</h3>
+      <p class="muted">%s</p>
+      <label class="lbl" for="actCode">%s</label>
       <input id="actCode" class="code-inp" maxlength="29" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
       <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-full" id="btnOnline">⚡ 立即在线激活</button>
+        <button type="button" class="btn btn-primary btn-full" id="btnOnline">%s</button>
       </div>
-      <details class="legacy">
-        <summary>旧版兼容：使用授权账号邮箱 + 密码激活</summary>
-        <label class="lbl" for="actEmail">授权账号邮箱</label>
-        <input id="actEmail" type="email" placeholder="name@company.com">
-        <label class="lbl" for="actPwd">账号密码</label>
-        <input id="actPwd" type="password" placeholder="输入登录密码（不落盘）">
-        <label class="lbl" for="actTotp">两步验证码（未开启可留空）</label>
-        <input id="actTotp" inputmode="numeric" maxlength="6" placeholder="6 位动态码（可选）">
-      </details>
+      %s
       <div id="msgOnline" class="msg" role="status"></div>
     </div>
 
     <div class="card">
-      <h3><span class="step-tag">方式二 · 内网适用</span> 离线 .lic 文件导入</h3>
-      <p class="muted">纯内网环境请复制本机机器码，获取离线 .lic 授权文件后拖入下方即可生效。</p>
+      <h3><span class="step-tag">方式二 · 内网适用</span> %s</h3>
+      <p class="muted">%s</p>
       <label class="lbl">本机机器码（Machine Code）</label>
       <div class="mc-box">
         <span class="mc-code" id="mcText">%s</span>
@@ -443,6 +467,8 @@ details.legacy summary{cursor:pointer;font-size:12px;color:var(--muted);user-sel
 		srcQuota, bt(st.Limits.AllowAI), bt(st.Limits.AllowAutoBlock), bt(st.Limits.AllowSSO),
 		metaHTML, reasonHTML, heroRemoveAction,
 		plansBlock, dualOpen,
+		onlineCardTitle, onlineCardDesc, onlineCodeLabel, onlineBtnText, legacyBlock,
+		offlineCardTitle, offlineCardDesc,
 		html.EscapeString(st.MachineCode), mcDownloadLink, removeBtnHTML,
 		dualClose, trustBlock)
 }
@@ -522,7 +548,7 @@ const netsaUpgradeJS = `(function(){
       const password = document.getElementById('actPwd')?.value || '';
       const totp = (document.getElementById('actTotp')?.value || '').trim();
       if (!code) { showMsg(msgOnline, 'err', '请先输入 20 位激活码'); return; }
-      btnOnline.disabled = true; showMsg(msgOnline, 'info', '正在连接思锐云授权服务并校验 Ed25519 签名...');
+      btnOnline.disabled = true; showMsg(msgOnline, 'info', '正在在线验证激活密钥并校验 Ed25519 签名...');
       try {
         const r = await fetch(cfg.activateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activation_code: code, email: email, password: password, totp: totp }) });
         const d = await r.json().catch(function () { return {}; });
