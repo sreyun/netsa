@@ -144,10 +144,8 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// sameOrigin 拒绝跨站提交的写请求（CSRF）。浏览器带 Sec-Fetch-Site 时以它为准（网页无法伪造）：same-origin / none 放行，
-// 其余拒绝；没有该头的旧浏览器与非浏览器客户端，带 Origin 时要求与本站 Host 一致。
-// 先比较 Origin 与 Host 的话，放在改写 Host 的反向代理之后（nginx proxy_pass 默认把 Host 改为上游地址）时，
-// 包括登录在内的所有写请求都会被判为跨站。
+// sameOrigin 拒绝跨站写入。终止 HTTPS 的代理可能把 Host 重写为 HTTP 上游地址。
+// 仅在浏览器明确声明 same-origin、外部来源为 HTTPS 且上游为明文时兼容这种差异。
 func sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -157,16 +155,21 @@ func sameOrigin(next http.Handler) http.Handler {
 				writeError(w, http.StatusForbidden, "拒绝跨站请求")
 				return
 			}
-			if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
-				if site != "same-origin" && site != "none" {
+			site := r.Header.Get("Sec-Fetch-Site")
+			if site != "" && site != "same-origin" && site != "none" {
+				writeError(w, http.StatusForbidden, "拒绝跨站请求")
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" {
+				u, err := url.Parse(o)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" ||
+					u.Path != "" || strings.ContainsAny(o, "?#, ") ||
+					(r.TLS != nil && u.Scheme != "https") {
 					writeError(w, http.StatusForbidden, "拒绝跨站请求")
 					return
 				}
-			}
-			if o := r.Header.Get("Origin"); o != "" {
-				if u, err := url.Parse(o); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
-					u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !strings.EqualFold(u.Host, r.Host) ||
-					(r.TLS != nil && u.Scheme != "https") {
+				tlsProxy := r.TLS == nil && site == "same-origin" && u.Scheme == "https"
+				if !tlsProxy && !strings.EqualFold(u.Host, r.Host) {
 					writeError(w, http.StatusForbidden, "拒绝跨站请求")
 					return
 				}

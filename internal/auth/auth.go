@@ -361,6 +361,32 @@ func (e *LockedError) Error() string {
 
 func (e *LockedError) Unwrap() error { return ErrLocked }
 
+// credentialState 保存锁外认证所依据的不可变字段。账号文件重载后同一账号会分配新对象，
+// 因此按账号实例和授权状态复核；登录时间、已使用验证码时间片等活动记录由当前对象提供。
+type credentialState struct {
+	name, identity, source, external, role string
+	hash, totpSecret                       string
+	gen                                    int
+	mustChange                             bool
+	created, changed                       time.Time
+}
+
+func credentialsOf(u *User) credentialState {
+	if u == nil {
+		return credentialState{}
+	}
+	return credentialState{
+		name: u.Name, identity: u.Identity, source: u.Source, external: u.External, role: u.Role,
+		hash: u.Hash, totpSecret: u.TOTPSecret, gen: u.Gen, mustChange: u.MustChange,
+		// JSON 往返后时区表示和单调时钟分量可能变化，统一为 UTC 的墙钟时间。
+		created: u.Created.UTC(), changed: u.Changed.UTC(),
+	}
+}
+
+func (c credentialState) matches(u *User) bool {
+	return u != nil && c == credentialsOf(u)
+}
+
 // Login 校验用户名与密码，成功时返回会话与签名令牌。失败计入锁定统计并记录审计日志。
 func (m *Manager) Login(user, password, ip, agent string) (*Session, string, error) {
 	now := m.now()
@@ -380,13 +406,7 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 		}
 	}
 	u := m.users[user]
-	var hash string
-	external := ""
-	var gen int
-	if u != nil {
-		hash, external = u.Hash, u.External
-		gen = u.Gen
-	}
+	state := credentialsOf(u)
 	ext, revision := m.ext, m.extRevision
 	conflict := u == nil && m.foldConflictLocked(user, extSourceLDAP)
 	m.mu.Unlock()
@@ -395,9 +415,9 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 	ok := false
 	extRole := ""
 	switch {
-	case u != nil && external == "":
-		ok = VerifyPassword(hash, password)
-	case ext != nil && !conflict && (u == nil || external == extSourceLDAP) && validExternalName(user):
+	case u != nil && state.external == "":
+		ok = VerifyPassword(state.hash, password)
+	case ext != nil && !conflict && (u == nil || state.external == extSourceLDAP) && validExternalName(user):
 		// 本地账号优先，避免目录服务里的同名账号接管本地管理员。目录服务收到的是用户输入的原样，
 		// 个别目录的属性区分大小写
 		role, err := ext(typed, password)
@@ -420,9 +440,9 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 		current := m.users[user]
 		if extRole != "" {
 			ok = revision == m.extRevision && !m.foldConflictLocked(user, extSourceLDAP) &&
-				(u == nil || current == u && current.Gen == gen)
+				(u == nil && current == nil || state.matches(current))
 		} else {
-			ok = current == u && current != nil && current.Gen == gen && current.Hash == hash && current.External == ""
+			ok = state.matches(current)
 		}
 	}
 	if !ok {
@@ -794,6 +814,7 @@ func (m *Manager) PasswordNote(user string) string {
 // ChangePassword 修改自己的密码（需校验当前密码），其他已登录会话随之失效。
 func (m *Manager) ChangePassword(user, current, next string) (string, error) {
 	m.mu.Lock()
+	m.reloadIfChanged()
 	u := m.users[user]
 	if u == nil {
 		m.mu.Unlock()
@@ -807,9 +828,9 @@ func (m *Manager) ChangePassword(user, current, next string) (string, error) {
 		m.mu.Unlock()
 		return "", ErrReadOnly
 	}
-	hash := u.Hash
+	state := credentialsOf(u)
 	m.mu.Unlock()
-	if !VerifyPassword(hash, current) {
+	if !VerifyPassword(state.hash, current) {
 		return "", ErrWrongCurrent
 	}
 	if current == next {
@@ -822,10 +843,11 @@ func (m *Manager) ChangePassword(user, current, next string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadIfChanged()
-	if m.users[user] == nil {
+	u = m.users[user]
+	if u == nil {
 		return "", ErrNoUser
 	}
-	if m.users[user] != u || u.Hash != hash {
+	if !state.matches(u) {
 		return "", ErrWrongCurrent
 	}
 	u.Hash, u.MustChange, u.Changed = newHash, false, m.now()
@@ -993,6 +1015,7 @@ func (m *Manager) EnableTOTP(user, code string) (recovery []string, token string
 // DisableTOTP 关闭自己的双因素认证（需同时验证口令与验证码），返回当前会话的新令牌。
 func (m *Manager) DisableTOTP(user, password, code string) (string, error) {
 	m.mu.Lock()
+	m.reloadIfChanged()
 	u := m.users[user]
 	if u == nil {
 		m.mu.Unlock()
@@ -1002,15 +1025,16 @@ func (m *Manager) DisableTOTP(user, password, code string) (string, error) {
 		m.mu.Unlock()
 		return "", ErrTOTPNone
 	}
-	hash := u.Hash
+	state := credentialsOf(u)
 	m.mu.Unlock()
-	if !VerifyPassword(hash, password) {
+	if !VerifyPassword(state.hash, password) {
 		return "", ErrWrongCurrent
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadIfChanged()
-	if m.users[user] != u || u.Hash != hash {
+	u = m.users[user]
+	if !state.matches(u) {
 		return "", ErrWrongCurrent
 	}
 	if u.TOTPSecret == "" {

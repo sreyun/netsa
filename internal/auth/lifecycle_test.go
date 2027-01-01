@@ -9,6 +9,94 @@ import (
 	"time"
 )
 
+func TestCredentialStateAcrossReload(t *testing.T) {
+	now := time.Now()
+	u := User{Name: "ops", Identity: randomID(), Gen: 2, Source: "local", Role: RoleAnalyst,
+		Hash: "initial", TOTPSecret: "bound", Created: now, Changed: now}
+	before := credentialsOf(&u)
+	raw, err := json.Marshal(&u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current User
+	if err := json.Unmarshal(raw, &current); err != nil {
+		t.Fatal(err)
+	}
+	current.Source = "local" // 与 Manager.load 相同
+	current.LastLogin, current.TOTPLast = now.Add(time.Minute), 123
+	if !before.matches(&current) || before.matches(nil) {
+		t.Fatal("热重载及活动记录变化应保留身份，删除账号必须使校验失效")
+	}
+	for field, change := range map[string]func(*User){
+		"账号实例": func(u *User) { u.Identity = randomID() },
+		"创建时间": func(u *User) { u.Created = u.Created.Add(time.Second) },
+		"代数":   func(u *User) { u.Gen++ },
+		"角色":   func(u *User) { u.Role = RoleAdmin },
+		"密码":   func(u *User) { u.Hash = "changed" },
+		"双因素":  func(u *User) { u.TOTPSecret = "replaced" },
+		"外部来源": func(u *User) { u.External = extSourceLDAP },
+		"强制改密": func(u *User) { u.MustChange = true },
+	} {
+		changed := current
+		change(&changed)
+		if before.matches(&changed) {
+			t.Errorf("%s 变化后仍接受旧凭据", field)
+		}
+	}
+}
+
+func TestDisableTOTPAfterAccountFileReload(t *testing.T) {
+	opt := Options{File: filepath.Join(t.TempDir(), "users.json"), InitialAdmin: "Adm1n-pass!"}
+	m, _ := newMgr(t, opt)
+	now := time.Now().Truncate(time.Minute)
+	m.nowFunc = func() time.Time { return now }
+	secret, _, err := m.BeginTOTP("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.EnableTOTP("admin", codeAt(t, secret, now)); err != nil {
+		t.Fatal(err)
+	}
+	// 另一实例正常重写同一个账号文件，强制下一次检查重载，避免依赖文件时间戳精度。
+	other, _ := newMgr(t, opt)
+	other.LogAction("admin", "192.0.2.1", "test", "", true, "")
+	m.fileMod = time.Time{}
+	now = now.Add(time.Minute)
+	token, err := m.DisableTOTP("admin", "Adm1n-pass!", codeAt(t, secret, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, _ := newMgr(t, opt)
+	if s, _, ok := reopened.Verify(token); !ok || s.TwoFactor || userView(reopened, "admin").TwoFactor {
+		t.Fatal("关闭双因素必须写回热重载后的账号，并签发可验证的新会话")
+	}
+}
+
+func TestDirectoryAuthenticationAcrossAccountFileReload(t *testing.T) {
+	m, _ := newMgr(t, Options{File: filepath.Join(t.TempDir(), "users.json"), ConfigUser: "operator", ConfigPassword: "Demo-pass1"})
+	m.SetExternalAuth(func(string, string) (string, error) { return RoleViewer, nil })
+	if _, _, err := m.Login("staff", "demo", "192.0.2.1", ""); err != nil {
+		t.Fatal(err)
+	}
+	m.SetExternalAuth(func(string, string) (string, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return RoleViewer, m.load()
+	})
+	if _, _, err := m.Login("staff", "demo", "192.0.2.1", ""); err != nil {
+		t.Fatalf("同一账号重载后认证失败: %v", err)
+	}
+	m.SetExternalAuth(func(string, string) (string, error) {
+		if err := m.UpdateUser("staff", RoleAnalyst, ""); err != nil {
+			t.Fatal(err)
+		}
+		return RoleViewer, nil
+	})
+	if _, _, err := m.Login("staff", "demo", "192.0.2.1", ""); !errors.Is(err, ErrBadCredentials) || userView(m, "staff").Role != RoleAnalyst {
+		t.Fatal("认证期间权限发生变化时必须拒绝旧查询结果并保留新权限")
+	}
+}
+
 func TestSessionIdentitySurvivesRestartButNotRecreation(t *testing.T) {
 	opt := Options{File: filepath.Join(t.TempDir(), "users.json"), ConfigUser: "operator", ConfigPassword: "Demo-pass1"}
 	m, _ := newMgr(t, opt)

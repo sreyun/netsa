@@ -57,6 +57,34 @@ func TestWriteOriginSignalsMustAgree(t *testing.T) {
 	}
 }
 
+func TestProxyOriginRequiresUnambiguousBrowserSignal(t *testing.T) {
+	h := sameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	for _, tc := range []struct {
+		origin, site, extra string
+	}{
+		{"https://public.example", "none", ""},
+		{"http://public.example", "same-origin", ""},
+		{"https://", "same-origin", ""},
+		{"https://public.example?", "same-origin", ""},
+		{"https://public.example#frag", "same-origin", ""},
+		{"https://public.example,https://other.example", "same-origin", ""},
+		{"https://public.example", "same-origin", "Origin"},
+		{"https://public.example", "same-origin", "Sec-Fetch-Site"},
+	} {
+		r := httptest.NewRequest("POST", "http://backend/api/settings", nil)
+		r.Header.Set("Origin", tc.origin)
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		if tc.extra != "" {
+			r.Header.Add(tc.extra, r.Header.Get(tc.extra))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Errorf("%+v returned %d", tc, w.Code)
+		}
+	}
+}
+
 func TestCompressedCacheIsolationAndAccounting(t *testing.T) {
 	cache := newRespCache()
 	calls := 0
