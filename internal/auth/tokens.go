@@ -23,17 +23,18 @@ const TokenPrefix = "nsa_"
 
 // APIToken 是一个 API 令牌。
 type APIToken struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Prefix   string    `json:"prefix"` // 令牌开头的若干字符，便于识别
-	Hash     string    `json:"hash"`
-	User     string    `json:"user"` // 所属账号：账号删除后令牌失效，令牌权限不超过账号权限
-	Role     string    `json:"role"`
-	Created  time.Time `json:"created"`
-	Creator  string    `json:"creator"`
-	Expires  time.Time `json:"expires,omitempty"`
-	LastUsed time.Time `json:"last_used,omitempty"`
-	LastIP   string    `json:"last_ip,omitempty"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Prefix       string    `json:"prefix"` // 令牌开头的若干字符，便于识别
+	Hash         string    `json:"hash"`
+	User         string    `json:"user"` // 所属账号：账号删除后令牌失效，令牌权限不超过账号权限
+	Role         string    `json:"role"`
+	Created      time.Time `json:"created"`
+	Creator      string    `json:"creator"`
+	Expires      time.Time `json:"expires,omitempty"`
+	LastUsed     time.Time `json:"last_used,omitempty"`
+	LastIP       string    `json:"last_ip,omitempty"`
+	persistedUse time.Time // 最近一次成功落盘的使用时间，独立于每次请求更新的 LastUsed
 }
 
 // TokenView 是令牌在界面上的展示信息（不含哈希）。
@@ -51,9 +52,13 @@ type TokenView struct {
 	Expired  bool      `json:"expired"`
 }
 
+func (t *APIToken) expired(now time.Time) bool {
+	return !t.Expires.IsZero() && !now.Before(t.Expires)
+}
+
 func (t *APIToken) view(now time.Time) TokenView {
 	return TokenView{ID: t.ID, Name: t.Name, Prefix: t.Prefix, User: t.User, Role: t.Role, Created: t.Created, Creator: t.Creator,
-		Expires: t.Expires, LastUsed: t.LastUsed, LastIP: t.LastIP, Expired: !t.Expires.IsZero() && now.After(t.Expires)}
+		Expires: t.Expires, LastUsed: t.LastUsed, LastIP: t.LastIP, Expired: t.expired(now)}
 }
 
 func hashToken(raw string) string {
@@ -85,7 +90,7 @@ func roleRank(r string) int {
 
 // RoleAtLeast 判断角色是否具备 need 所需的权限。
 func RoleAtLeast(role, need string) bool {
-	return roleRank(role) >= roleRank(need) && roleRank(role) > 0
+	return roleRank(need) > 0 && roleRank(role) >= roleRank(need)
 }
 
 // CreateToken 为账号创建令牌，返回令牌明文（只此一次）。days 为 0 表示永久有效。
@@ -99,6 +104,7 @@ func (m *Manager) CreateToken(owner, name, role, creator string, days int) (stri
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.reloadIfChanged()
 	u := m.users[owner]
 	if u == nil {
 		return "", TokenView{}, ErrNoUser
@@ -131,18 +137,18 @@ func (m *Manager) VerifyToken(raw, ip string) (*Session, bool) {
 		return nil, false
 	}
 	h := hashToken(raw)
-	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if time.Since(m.statAt) >= time.Second {
 		m.reloadIfChanged()
 	}
+	now := m.now()
 	t := m.tokens[h]
-	if t == nil || !t.Expires.IsZero() && now.After(t.Expires) {
+	if t == nil || t.expired(now) || !ValidRole(t.Role) && t.Role != RoleMetrics {
 		return nil, false
 	}
 	u := m.users[t.User]
-	if u == nil {
+	if u == nil || !ValidRole(u.Role) {
 		return nil, false
 	}
 	role := t.Role
@@ -150,18 +156,23 @@ func (m *Manager) VerifyToken(raw, ip string) (*Session, bool) {
 		role = u.Role
 	}
 	// 最近使用时间只在内存中更新，每小时最多写一次文件，避免每个请求都写盘
-	persist := now.Sub(t.LastUsed) > time.Hour
+	persist := t.persistedUse.IsZero() || now.Sub(t.persistedUse) >= time.Hour
 	t.LastUsed, t.LastIP = now, ip
-	if persist {
+	if persist && m.opt.File != "" {
 		m.saveLocked()
 	}
-	return &Session{User: u.Name, Role: role, ID: "token:" + t.ID, AuthTime: now, Expires: now.Add(time.Minute), Via: "token"}, true
+	exp := now.Add(time.Minute)
+	if !t.Expires.IsZero() && t.Expires.Before(exp) {
+		exp = t.Expires
+	}
+	return &Session{User: u.Name, Role: role, ID: "token:" + t.ID, AuthTime: now, Expires: exp, Via: "token"}, true
 }
 
 // Tokens 返回全部令牌（新的在前）。
 func (m *Manager) Tokens() []TokenView {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.reloadIfChanged()
 	now := m.now()
 	out := make([]TokenView, 0, len(m.tokens))
 	for _, t := range m.tokens {
@@ -175,6 +186,7 @@ func (m *Manager) Tokens() []TokenView {
 func (m *Manager) DeleteToken(id string) (TokenView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.reloadIfChanged()
 	for h, t := range m.tokens {
 		if t.ID == id {
 			delete(m.tokens, h)

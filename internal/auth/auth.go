@@ -32,6 +32,7 @@ func ValidRole(r string) bool { return r == RoleAdmin || r == RoleAnalyst || r =
 // User 是一个登录账号。
 type User struct {
 	Name       string    `json:"name"`
+	Identity   string    `json:"identity,omitempty"` // 新建账号的稳定标识，同名重建不继承原会话。旧账号保持空值兼容已签发会话。
 	Hash       string    `json:"hash"`
 	Role       string    `json:"role"`
 	Created    time.Time `json:"created"`
@@ -122,19 +123,21 @@ type failure struct {
 
 // Manager 管理账号、会话令牌、登录失败锁定与审计。
 type Manager struct {
-	mu      sync.Mutex
-	ext     ExternalAuth // 外部账号的密码认证（LDAP），可为空
-	opt     Options
-	users   map[string]*User
-	key     []byte               // 会话令牌签名密钥
-	revoked map[string]time.Time // 已退出登录的会话 ID → 令牌过期时间
-	fails   map[string]*failure  // "u:用户名" / "ip:地址"
-	audit   []Record
-	fileMod time.Time            // 账号文件的修改时间（命令行修改密码后自动重新加载）
-	statAt  time.Time            // 最近一次检查账号文件的时间（每个请求都要校验会话，检查频率限制为每秒一次）
-	basicOK sync.Map             // Basic 认证成功结果缓存：摘要 → basicHit，避免脚本每次请求都做一次耗时的哈希
-	tokens  map[string]*APIToken // 令牌哈希 → 令牌
-	nowFunc func() time.Time
+	mu          sync.Mutex
+	ext         ExternalAuth // 外部账号的密码认证（LDAP），可为空
+	extRevision uint64       // 外部认证配置变化后，不采信先前启动的目录查询
+	opt         Options
+	users       map[string]*User
+	key         []byte               // 会话令牌签名密钥
+	revoked     map[string]time.Time // 已退出登录的会话 ID → 令牌过期时间
+	revokeSweep time.Time            // 最近一次回收过期吊销记录的时间
+	fails       map[string]*failure  // "u:用户名" / "ip:地址"
+	audit       []Record
+	fileMod     time.Time            // 账号文件的修改时间（命令行修改密码后自动重新加载）
+	statAt      time.Time            // 最近一次检查账号文件的时间（每个请求都要校验会话，检查频率限制为每秒一次）
+	basicOK     sync.Map             // Basic 认证成功结果缓存：摘要 → basicHit，避免脚本每次请求都做一次耗时的哈希
+	tokens      map[string]*APIToken // 令牌哈希 → 令牌
+	nowFunc     func() time.Time
 }
 
 type fileData struct {
@@ -194,7 +197,7 @@ func New(opt Options) (m *Manager, initial string, err error) {
 		if must {
 			initial = RandomPassword()
 		}
-		m.users["admin"] = &User{Name: "admin", Hash: HashPassword(initial), Role: RoleAdmin, Created: m.now(), Changed: m.now(), MustChange: must, Source: "local"}
+		m.users["admin"] = &User{Name: "admin", Identity: randomID(), Hash: HashPassword(initial), Role: RoleAdmin, Created: m.now(), Changed: m.now(), MustChange: must, Source: "local"}
 		if !must {
 			initial = "" // 通过环境变量指定的密码不回显到日志
 		}
@@ -253,13 +256,15 @@ func (m *Manager) load() error {
 		}
 	}
 	m.users = users
+	m.basicOK.Clear()
 	if d.Revoked != nil {
 		m.revoked = d.Revoked
 	}
 	m.audit = d.Audit
 	m.tokens = map[string]*APIToken{}
 	for _, t := range d.Tokens {
-		if t != nil && t.Hash != "" && t.ID != "" {
+		if t != nil && t.Hash != "" && t.ID != "" && (ValidRole(t.Role) || t.Role == RoleMetrics) {
+			t.persistedUse = t.LastUsed
 			m.tokens[t.Hash] = t
 		}
 	}
@@ -282,14 +287,18 @@ func (m *Manager) reloadIfChanged() {
 
 // saveLocked 保存账号文件（权限 0600，包含密码哈希与令牌签名密钥）。
 func (m *Manager) saveLocked() error {
+	now := m.now()
+	// 纯内存运行也须回收已过期的退出记录和一次性挑战，避免每次保存都扫描全部记录。
+	if m.revokeSweep.IsZero() || now.Sub(m.revokeSweep) >= time.Minute {
+		for id, exp := range m.revoked {
+			if !now.Before(exp) {
+				delete(m.revoked, id)
+			}
+		}
+		m.revokeSweep = now
+	}
 	if m.opt.File == "" {
 		return nil
-	}
-	now := m.now()
-	for id, exp := range m.revoked {
-		if now.After(exp) {
-			delete(m.revoked, id)
-		}
 	}
 	d := fileData{Key: hex.EncodeToString(m.key), Revoked: m.revoked, Audit: m.audit}
 	for _, u := range m.users {
@@ -316,6 +325,9 @@ func (m *Manager) saveLocked() error {
 	if err := os.Rename(tmp, m.opt.File); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("保存账号文件失败: %w", err)
+	}
+	for _, t := range m.tokens {
+		t.persistedUse = t.LastUsed
 	}
 	if fi, err := os.Stat(m.opt.File); err == nil {
 		m.fileMod = fi.ModTime()
@@ -370,10 +382,12 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 	u := m.users[user]
 	var hash string
 	external := ""
+	var gen int
 	if u != nil {
 		hash, external = u.Hash, u.External
+		gen = u.Gen
 	}
-	ext := m.ext
+	ext, revision := m.ext, m.extRevision
 	conflict := u == nil && m.foldConflictLocked(user, extSourceLDAP)
 	m.mu.Unlock()
 
@@ -391,7 +405,7 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 			if !errors.Is(err, ErrBadCredentials) {
 				log.Printf("[auth] 外部认证失败（%s）: %v", user, err)
 			}
-		} else {
+		} else if ValidRole(role) {
 			ok, extRole = true, role
 		}
 	default:
@@ -400,6 +414,17 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// 口令计算与目录查询在锁外，结果仅适用于发起认证时的账号和凭据。
+	m.reloadIfChanged()
+	if ok {
+		current := m.users[user]
+		if extRole != "" {
+			ok = revision == m.extRevision && !m.foldConflictLocked(user, extSourceLDAP) &&
+				(u == nil || current == u && current.Gen == gen)
+		} else {
+			ok = current == u && current != nil && current.Gen == gen && current.Hash == hash && current.External == ""
+		}
+	}
 	if !ok {
 		m.failLocked("ip:"+ip, now, ipMaxFail, failWindow, lockTime)
 		m.failLocked("p:"+user+"|"+ip, now, pairMaxFail, failWindow, lockTime)
@@ -419,7 +444,7 @@ func (m *Manager) Login(user, password, ip, agent string) (*Session, string, err
 	}
 	if u.TOTPSecret != "" {
 		// 口令正确，签发只能用于第二步验证的挑战凭据（不是会话令牌）
-		c := claims{U: u.Name, G: u.Gen, SID: randomID(), IAT: now.Unix(), EXP: now.Add(5 * time.Minute).Unix(), T: "2fa"}
+		c := claims{U: u.Name, A: u.Identity, G: u.Gen, SID: randomID(), IAT: now.Unix(), EXP: now.Add(5 * time.Minute).Unix(), T: "2fa"}
 		return nil, "", &TwoFactorRequired{Challenge: m.signClaims(c)}
 	}
 	return m.finishLoginLocked(u, ip, agent, now, "")
@@ -436,19 +461,23 @@ func (m *Manager) finishLoginLocked(u *User, ip, agent string, now time.Time, re
 
 // sessionLocked 构造账号的会话信息（调用方持锁）。
 func (m *Manager) sessionLocked(u *User, id string, auth, exp time.Time) *Session {
+	if limit := auth.Add(m.opt.MaxAge); exp.After(limit) {
+		exp = limit
+	}
 	return &Session{User: u.Name, Role: u.Role, MustChange: u.MustChange, TwoFactor: u.TOTPSecret != "",
 		MustEnroll: m.opt.Require2FA && u.TOTPSecret == "" && u.Source != "config" && u.External == "", ID: id, AuthTime: auth, Expires: exp, Via: "session"}
 }
 
 // Login2FA 用口令验证后得到的挑战凭据与双因素验证码（或恢复码）完成登录。验证码错误同样计入登录失败锁定。
 func (m *Manager) Login2FA(challenge, code, ip, agent string) (*Session, string, error) {
-	c, ok := m.parseClaims(challenge)
-	now := m.now()
-	if !ok || c.T != "2fa" || now.After(time.Unix(c.EXP, 0)) {
-		return nil, "", errors.New("登录已超时，请重新输入用户名和密码")
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.reloadIfChanged()
+	c, ok := parseClaims(challenge, m.key)
+	now := m.now()
+	if !ok || c.T != "2fa" || !now.Before(time.Unix(c.EXP, 0)) {
+		return nil, "", errors.New("登录已超时，请重新输入用户名和密码")
+	}
 	user := c.U
 	for _, k := range []string{"ip:" + ip, "p:" + user + "|" + ip, "u:" + user} {
 		if wait := m.lockedLocked(k, now); wait > 0 {
@@ -457,7 +486,7 @@ func (m *Manager) Login2FA(challenge, code, ip, agent string) (*Session, string,
 		}
 	}
 	u := m.users[user]
-	if u == nil || u.Gen != c.G || u.TOTPSecret == "" {
+	if !c.belongsTo(u) || u.TOTPSecret == "" {
 		return nil, "", errors.New("登录已失效，请重新输入用户名和密码")
 	}
 	if _, used := m.revoked[c.SID]; used {
@@ -567,6 +596,7 @@ func (m *Manager) LogAction(user, ip, action, detail string, ok bool, reason str
 // 令牌由服务端签名，重启后仍有效；修改密码（代数递增）或退出登录（吊销会话 ID）后失效。
 type claims struct {
 	U   string `json:"u"`
+	A   string `json:"a,omitempty"`
 	G   int    `json:"g"`
 	SID string `json:"sid"`
 	IAT int64  `json:"iat"` // 登录时间
@@ -574,8 +604,12 @@ type claims struct {
 	T   string `json:"t,omitempty"` // 为空表示会话令牌；2fa 表示双因素验证的挑战凭据
 }
 
+func (c claims) belongsTo(u *User) bool {
+	return u != nil && u.Name == c.U && u.Gen == c.G && u.Identity == c.A
+}
+
 func (m *Manager) sign(s *Session, gen int) string {
-	return m.signClaims(claims{U: s.User, G: gen, SID: s.ID, IAT: s.AuthTime.Unix(), EXP: s.Expires.Unix()})
+	return m.signClaims(claims{U: s.User, A: m.users[s.User].Identity, G: gen, SID: s.ID, IAT: s.AuthTime.Unix(), EXP: s.Expires.Unix()})
 }
 
 func (m *Manager) signClaims(c claims) string {
@@ -587,13 +621,13 @@ func (m *Manager) signClaims(c claims) string {
 }
 
 // parseClaims 校验签名并解析载荷（不检查有效期与类型）。
-func (m *Manager) parseClaims(token string) (claims, bool) {
+func parseClaims(token string, key []byte) (claims, bool) {
 	var c claims
 	p, sig, found := strings.Cut(token, ".")
 	if !found || len(token) > 1024 {
 		return c, false
 	}
-	mac := hmac.New(sha256.New, m.key)
+	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(p))
 	got, err := base64.RawURLEncoding.DecodeString(sig)
 	if err != nil || !hmac.Equal(got, mac.Sum(nil)) {
@@ -608,13 +642,12 @@ func (m *Manager) parseClaims(token string) (claims, bool) {
 
 // Verify 校验令牌并返回会话；refresh 不为空时表示应下发续期后的新令牌（剩余有效期不足一半时）。
 func (m *Manager) Verify(token string) (s *Session, refresh string, ok bool) {
-	c, ok := m.parseClaims(token)
+	// 账号文件热重载可以替换签名密钥。在锁外按不可变快照校验，进入授权阶段再核对一次。
+	m.mu.Lock()
+	key := m.key
+	m.mu.Unlock()
+	c, ok := parseClaims(token, key)
 	if !ok || c.T != "" { // 双因素挑战凭据不能当作会话令牌使用
-		return nil, "", false
-	}
-	now := m.now()
-	exp, iat := time.Unix(c.EXP, 0), time.Unix(c.IAT, 0)
-	if now.After(exp) || now.Sub(iat) > m.opt.MaxAge {
 		return nil, "", false
 	}
 	m.mu.Lock()
@@ -622,8 +655,10 @@ func (m *Manager) Verify(token string) (s *Session, refresh string, ok bool) {
 	if time.Since(m.statAt) >= time.Second { // 会话校验是每个请求的热路径，不必每次都读取文件状态
 		m.reloadIfChanged()
 	}
+	now := m.now()
+	exp, iat := time.Unix(c.EXP, 0), time.Unix(c.IAT, 0)
 	u := m.users[c.U]
-	if u == nil || u.Gen != c.G {
+	if !now.Before(exp) || !now.Before(iat.Add(m.opt.MaxAge)) || !hmac.Equal(key, m.key) || !c.belongsTo(u) {
 		return nil, "", false
 	}
 	if _, gone := m.revoked[c.SID]; gone {
@@ -636,7 +671,9 @@ func (m *Manager) Verify(token string) (s *Session, refresh string, ok bool) {
 		if limit := iat.Add(m.opt.MaxAge); s.Expires.After(limit) {
 			s.Expires = limit
 		}
-		refresh = m.sign(s, u.Gen)
+		if s.Expires.Unix() > c.EXP {
+			refresh = m.sign(s, u.Gen)
+		}
 	}
 	return s, refresh, true
 }
@@ -666,11 +703,15 @@ func (m *Manager) CheckBasic(user, password, ip string) (*Session, error) {
 	now := m.now()
 	if v, ok := m.basicOK.Load(key); ok && now.Before(v.(basicHit).exp) {
 		m.mu.Lock()
+		if time.Since(m.statAt) >= time.Second {
+			m.reloadIfChanged()
+		}
+		current, cached := m.basicOK.Load(key)
 		u := m.users[user]
 		var s *Session
 		// 账号代数变了（改过密码、重置过）就不再采信缓存；会话由 sessionLocked 统一构造，
 		// 改密、绑定双因素等要求与登录时一致（手工拼会话会漏掉 MustEnroll，第二次请求起绕过 require_2fa）
-		if u != nil && u.TOTPSecret == "" && u.Gen == v.(basicHit).gen {
+		if cached && current == v && u != nil && u.TOTPSecret == "" && u.Gen == v.(basicHit).gen {
 			s = m.sessionLocked(u, "basic", now, now.Add(time.Minute))
 			s.Via = "basic"
 		}
@@ -679,7 +720,7 @@ func (m *Manager) CheckBasic(user, password, ip string) (*Session, error) {
 			return s, nil
 		}
 	}
-	s, _, err := m.Login(user, password, ip, "HTTP Basic")
+	s, signed, err := m.Login(user, password, ip, "HTTP Basic")
 	var tfr *TwoFactorRequired
 	if errors.As(err, &tfr) {
 		return nil, ErrBasic2FA
@@ -689,8 +730,14 @@ func (m *Manager) CheckBasic(user, password, ip string) (*Session, error) {
 	}
 	s.Via = "basic"
 	m.mu.Lock()
-	if u := m.users[user]; u != nil {
-		m.basicOK.Store(key, basicHit{exp: now.Add(5 * time.Minute), gen: u.Gen})
+	// 不能将旧口令的认证结果按并发重置后的新代数缓存。
+	c, valid := parseClaims(signed, m.key)
+	if !valid || !c.belongsTo(m.users[s.User]) {
+		m.mu.Unlock()
+		return nil, ErrBadCredentials
+	}
+	if user == s.User {
+		m.basicOK.Store(key, basicHit{exp: now.Add(5 * time.Minute), gen: c.G})
 	}
 	m.mu.Unlock()
 	return s, nil
@@ -718,7 +765,7 @@ var (
 // bump 使该账号已签发的登录令牌与 Basic 认证缓存全部失效（调用方持锁）。
 func (m *Manager) bump(u *User) {
 	u.Gen++
-	m.basicOK.Range(func(k, _ any) bool { m.basicOK.Delete(k); return true })
+	m.basicOK.Clear()
 }
 
 // PasswordNote 说明账号的密码不能在页面修改的原因（配置文件账号、外部账号），可以修改时返回空串。
@@ -774,9 +821,12 @@ func (m *Manager) ChangePassword(user, current, next string) (string, error) {
 	newHash := HashPassword(next)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	u = m.users[user]
-	if u == nil {
+	m.reloadIfChanged()
+	if m.users[user] == nil {
 		return "", ErrNoUser
+	}
+	if m.users[user] != u || u.Hash != hash {
+		return "", ErrWrongCurrent
 	}
 	u.Hash, u.MustChange, u.Changed = newHash, false, m.now()
 	m.bump(u)
@@ -823,7 +873,7 @@ func (m *Manager) CreateUser(name, role, password string) error {
 		return errors.New("账号数量已达上限（200 个）")
 	}
 	now := m.now()
-	m.users[name] = &User{Name: name, Hash: hash, Role: role, Created: now, Changed: now, MustChange: true, Source: "local"}
+	m.users[name] = &User{Name: name, Identity: randomID(), Hash: hash, Role: role, Created: now, Changed: now, MustChange: true, Source: "local"}
 	return m.saveLocked()
 }
 
@@ -882,7 +932,7 @@ func (m *Manager) DeleteUser(name string) error {
 			delete(m.tokens, h)
 		}
 	}
-	m.basicOK.Range(func(k, _ any) bool { m.basicOK.Delete(k); return true })
+	m.basicOK.Clear()
 	return m.saveLocked()
 }
 
@@ -959,7 +1009,11 @@ func (m *Manager) DisableTOTP(user, password, code string) (string, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if u = m.users[user]; u == nil || u.TOTPSecret == "" {
+	m.reloadIfChanged()
+	if m.users[user] != u || u.Hash != hash {
+		return "", ErrWrongCurrent
+	}
+	if u.TOTPSecret == "" {
 		return "", ErrTOTPNone
 	}
 	if _, ok := verifyTOTP(u.TOTPSecret, code, m.now(), u.TOTPLast); !ok {
@@ -1030,7 +1084,7 @@ func SetPassword(file, name, password string) error {
 	now := m.now()
 	u := m.users[name]
 	if u == nil {
-		u = &User{Name: name, Role: RoleAdmin, Created: now, Source: "local"}
+		u = &User{Name: name, Identity: randomID(), Role: RoleAdmin, Created: now, Source: "local"}
 		m.users[name] = u
 	}
 	u.Hash, u.MustChange, u.Changed = HashPassword(password), false, now
@@ -1079,6 +1133,8 @@ func (m *Manager) SetExternalAuth(f ExternalAuth) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ext = f
+	m.extRevision++
+	m.basicOK.Clear()
 }
 
 func validExternalName(name string) bool { return nameRe.MatchString(name) }
@@ -1098,18 +1154,16 @@ func (m *Manager) foldConflictLocked(name, source string) bool {
 	return false
 }
 
-// upsertExternalLocked 创建或更新外部账号（调用方持锁）。角色降低时吊销已签发的会话。
+// upsertExternalLocked 创建或更新外部账号（调用方持锁）。任何角色变化都要求旧会话重新认证。
 func (m *Manager) upsertExternalLocked(name, role, source string, now time.Time) *User {
 	u := m.users[name]
 	if u == nil {
-		u = &User{Name: name, Hash: HashPassword(randomID() + randomID()), Role: role, Created: now, Changed: now, Source: "local", External: source}
+		u = &User{Name: name, Identity: randomID(), Hash: HashPassword(randomID() + randomID()), Role: role, Created: now, Changed: now, Source: "local", External: source}
 		m.users[name] = u
 		return u
 	}
 	if u.Role != role {
-		if roleRank(role) < roleRank(u.Role) {
-			m.bump(u)
-		}
+		m.bump(u)
 		u.Role = role
 	}
 	return u
