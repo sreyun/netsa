@@ -128,7 +128,7 @@ curl -fsSL  $base/configs/docker.yaml -o configs/docker.yaml
 
 ```dotenv
 # 固定明确版本标签，便于审计与一键回滚
-NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.1.0
+NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.2.0
 
 # 置于 HTTPS 反向代理（Nginx / 1Panel / 宝塔 / Caddy）之后时，限定仅监听本机回环
 NETSA_HTTP_PORT=127.0.0.1:8080
