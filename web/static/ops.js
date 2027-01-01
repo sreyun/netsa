@@ -9,6 +9,7 @@ let tfForced = false;
 function openModal(id) { rememberFocus(); $('#' + id).hidden = false; }
 function closeModal(id) {
   if (id === 'tfModal' && tfForced) return; // 强制绑定双因素时不能关闭
+  if (id === 'incModal') inc.detailSeq++;
   $('#' + id).hidden = true;
 }
 const anyModalOpen = () => !!document.querySelector('.ui-mask') || [...OPS_MODALS, 'pwModal', 'userModal', 'ntModal'].some((id) => !$('#' + id).hidden);
@@ -57,7 +58,7 @@ const IMPC = (l) => (l ? `<span class="chip ${l === 'core' ? 'warn' : ''}">${esc
 
 // ---------------- 事件处置 ----------------
 const INC_PAGE = 50;
-const inc = { offset: 0, list: [], sel: new Set(), cur: null, assignees: null };
+const inc = { seq: 0, detailSeq: 0, offset: 0, list: [], sel: new Set(), cur: null, assignees: null };
 async function loadAssignees() {
   if (inc.assignees) return inc.assignees;
   if (!canOperate()) return []; // 只读账号无权查看账号列表
@@ -70,7 +71,12 @@ function incDue(i) {
   return left < 0 ? `<b class="lv-critical">超时 ${ago(left)}</b>` : `<span class="${left < 3600e3 ? 'lv-medium' : 'muted'}">剩余 ${ago(left)}</span>`;
 }
 function renderIncCounts(c) {
-  $('#incCntActive').textContent = num(c.open + c.investigating);
+  const active = c.open + c.investigating;
+  const ratio = active ? Math.min(100, c.overdue * 100 / active) : 0;
+  $('#incActiveTotal').textContent = num(active);
+  $('#incDueShare').textContent = active ? '超时 ' + num(c.overdue) + ' · ' + ratio.toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%' : '暂无待办';
+  $('.inc-progress i').style.width = ratio + '%';
+  $('#incCntActive').textContent = num(active);
   $('#incCntOpen').textContent = num(c.open);
   $('#incCntInv').textContent = num(c.investigating);
   $('#incCntClosed').textContent = num(c.resolved + c.false_positive + c.ignored);
@@ -82,34 +88,123 @@ function renderIncCounts(c) {
   badgeEl.classList.toggle('hot', !!c.overdue);
   badgeEl.title = c.overdue ? `${c.overdue} 个事件超过处置时限` : `${c.open} 个事件待处理`;
 }
-async function loadIncidents() {
+function incidentParams() {
   const p = new URLSearchParams({ status: segVal('#incStatus', 's') ?? 'active', severity: $('#incSev').value, q: $('#incSearch').value.trim(), limit: INC_PAGE, offset: inc.offset });
   if ($('#incMine').checked) p.set('assignee', 'me');
   if ($('#incOverdue').checked) p.set('overdue', '1');
-  const r = await api('/api/incidents?' + p);
+  return p;
+}
+function syncIncLens(p) {
+  const active = p.get('status') === 'active' && !p.get('q');
+  const mine = p.has('assignee'), overdue = p.has('overdue'), severity = p.get('severity');
+  let lens = '';
+  if (active) {
+    if (!severity && !mine) lens = overdue ? 'urgent' : 'reset';
+    if (!severity && mine && !overdue) lens = 'mine';
+    if (severity === 'high' && !mine && !overdue) lens = 'high';
+  }
+  $$('.inc-presets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lens === lens)));
+}
+function incPaused() {
+  return inc.sel.size || inc.offset || inc.writing || incDebounce || $('#incTable').contains(document.activeElement);
+}
+function syncIncLive() {
+  $('#incLive').textContent = inc.error ? '更新失败，请重试' :
+    inc.pending || incDebounce ? '正在同步' : incPaused() ? '已暂停自动刷新' : '每 10 秒刷新';
+  $('#incReload').disabled = !!(inc.pending || inc.writing);
+  $('#incTable').setAttribute('aria-busy', String(!!(inc.pending || incDebounce)));
+}
+function setIncStale(stale) {
+  $('#incTable').inert = stale || !!inc.writing;
+  $('#incPager').inert = stale;
+  if (stale) $('#incTotal').textContent = '筛选结果待更新';
+}
+function incBackgroundBlocked() {
+  return currentTab !== 'incidents' || document.hidden || incPaused() || anyModalOpen();
+}
+async function loadIncidents(background = false) {
+  if (background && (inc.pending || incBackgroundBlocked())) return;
+  clearTimeout(incDebounce);
+  incDebounce = null;
+  const p = incidentParams(), key = p.toString();
+  syncIncLens(p);
+  if (inc.key !== key) {
+    inc.sel.clear();
+    renderIncBulk();
+    setIncStale(true);
+  }
+  const seq = ++inc.seq;
+  inc.pending = true;
+  inc.error = false;
+  if (!background) syncIncLive();
+  let r;
+  try {
+    r = await api('/api/incidents?' + key);
+  } catch (err) {
+    if (seq === inc.seq) inc.error = true;
+    throw err;
+  } finally {
+    if (seq === inc.seq) {
+      inc.pending = false;
+      syncIncLive();
+    }
+  }
+  if (seq !== inc.seq || key !== incidentParams().toString() || (background && incBackgroundBlocked())) return;
+  if (!r.incidents.length && inc.offset > 0 && inc.offset >= r.total) {
+    inc.offset = Math.max(0, Math.ceil(r.total / INC_PAGE) - 1) * INC_PAGE;
+    return loadIncidents();
+  }
+  inc.key = key;
+  setIncStale(false);
+  const visible = new Set(r.incidents.map((i) => i.id));
+  if (!canOperate()) inc.sel.clear();
+  for (const id of inc.sel) if (!visible.has(id)) inc.sel.delete(id);
   inc.list = r.incidents;
   renderIncCounts(r.counts);
   $('#incTotal').textContent = `共 ${num(r.total)} 个事件`;
   const ops = canOperate();
+  const sig = JSON.stringify([key, ops, r.total, r.incidents]);
+  if (sig === inc.sig) {
+    // 时间相对值仍需更新，保持用户的焦点和滚动位置。
+    $$('#incTable .inc-deadline').forEach((td, j) => {
+      const html = incDue(inc.list[j]);
+      if (td.innerHTML !== html) td.innerHTML = html;
+    });
+  } else {
+    inc.sig = sig;
+    renderIncTable(r, ops);
+  }
+  renderIncBulk();
+  const want = +hashParams.get('incident');
+  if (want && currentTab === 'incidents') {
+    hashParams.delete('incident');
+    openIncident(want);
+  }
+}
+function renderIncTable(r, ops) {
   const rows = r.incidents.map((i) => `<tr class="clickable${i.overdue ? ' row-hot' : ''}" data-inc="${i.id}">
     ${ops ? `<td class="chk"><input type="checkbox" data-sel="${i.id}" ${inc.sel.has(i.id) ? 'checked' : ''} aria-label="选择事件 #${i.id}"></td>` : ''}
-    <td class="nowrap mono">#${i.id}</td>
-    <td><b>${esc(i.title)}</b><div class="cell-chips">${(i.phases || []).map((ph) => `<span class="chip">${esc(PHASE[ph] || ph)}</span>`).join('')}${(i.assets || []).map((a) => `<span class="chip ${i.asset_level === 'core' ? 'warn' : ''}">资产 ${esc(a)}</span>`).join('')}</div></td>
-    <td>${badge(i.severity)}${i.ai_from ? `<div class="muted" style="font-size:12px" title="模型判为疑似误报，等级已下调，待分析员确认">原${esc(SEV_LABEL[i.ai_from] || i.ai_from)} · AI 下调</div>` : ''}</td><td class="nowrap">${statusChip(i.status)}</td>
-    <td class="nowrap">${esc(i.assignee || '-')}</td>
-    <td class="num">${num(i.alerts)}${i.hits && i.hits !== i.alerts ? `<div class="muted" style="font-size:12px" title="同一规则在节流窗口内只记录前若干条告警，其余命中只计数">命中 ${num(i.hits)}</div>` : ''}${i.success ? (['resolved', 'false_positive', 'ignored'].includes(i.status) ? `<div class="succ-done">${num(i.success)} 次疑似成功（已消减）</div>` : `<div class="res-success" style="font-size:12px">${num(i.success)} 次疑似成功</div>`) : ''}</td>
-    <td class="nowrap muted">${esc(fmtShort(i.first_seen))}<br>${esc(fmtShort(i.last_seen))}</td>
-    <td class="nowrap">${incDue(i)}</td><td class="num">${i.notes || ''}</td></tr>`).join('');
+    <td class="nowrap mono inc-id">#${i.id}</td>
+    <td class="inc-title"><button type="button" class="inc-title-btn" aria-label="查看事件 #${i.id} ${esc(i.title)}"><b>${esc(i.title)}</b></button><div class="cell-chips">${(i.phases || []).map((ph) => `<span class="chip">${esc(PHASE[ph] || ph)}</span>`).join('')}${(i.assets || []).map((a) => `<span class="chip ${i.asset_level === 'core' ? 'warn' : ''}">资产 ${esc(a)}</span>`).join('')}</div></td>
+    <td class="inc-risk">${badge(i.severity)}${i.ai_from ? `<div class="muted" style="font-size:12px" title="模型判为疑似误报，等级已下调，待分析员确认">原${esc(SEV_LABEL[i.ai_from] || i.ai_from)} · AI 下调</div>` : ''}</td><td class="nowrap inc-state">${statusChip(i.status)}</td>
+    <td class="nowrap inc-owner" data-field="负责人">${esc(i.assignee || '-')}</td>
+    <td class="num inc-alerts" data-field="告警">${num(i.alerts)}${i.hits && i.hits !== i.alerts ? `<div class="muted" style="font-size:12px" title="同一规则在节流窗口内只记录前若干条告警，其余命中只计数">命中 ${num(i.hits)}</div>` : ''}${i.success ? (['resolved', 'false_positive', 'ignored'].includes(i.status) ? `<div class="succ-done">${num(i.success)} 次疑似成功（已消减）</div>` : `<div class="res-success" style="font-size:12px">${num(i.success)} 次疑似成功</div>`) : ''}</td>
+    <td class="nowrap muted inc-period" data-field="首次 / 最近">${esc(fmtShort(i.first_seen))}<br>${esc(fmtShort(i.last_seen))}</td>
+    <td class="nowrap inc-deadline" data-field="时限">${incDue(i)}</td><td class="num inc-notes" data-field="记录">${i.notes || ''}</td></tr>`).join('');
   $('#incTable').innerHTML = `<thead><tr>${ops ? '<th class="chk"><input type="checkbox" id="incAll" aria-label="全选本页"></th>' : ''}<th>编号</th><th>事件</th><th>等级</th><th>状态</th><th>负责人</th><th class="num">告警</th><th>首次 / 最近</th><th>处置时限</th><th class="num">记录</th></tr></thead><tbody>${rows || empty(ops ? 10 : 9, '没有符合条件的事件')}</tbody>`;
   const pages = Math.max(1, Math.ceil(r.total / INC_PAGE));
   const page = Math.floor(inc.offset / INC_PAGE) + 1;
   $('#incPager').innerHTML = pages > 1 ? `<button type="button" class="btn" data-pg="-1" ${page <= 1 ? 'disabled' : ''}>上一页</button><span class="muted">${page} / ${pages}</span><button type="button" class="btn" data-pg="1" ${page >= pages ? 'disabled' : ''}>下一页</button>` : '';
-  renderIncBulk();
-  // 超时提醒链接：#tab=incidents&incident=12
-  const want = +hashParams.get('incident');
-  if (want) { hashParams.delete('incident'); openIncident(want); }
 }
 function renderIncBulk() {
+  const all = $('#incAll');
+  if (all) {
+    all.disabled = !inc.list.length;
+    all.checked = !!inc.list.length && inc.sel.size === inc.list.length;
+    all.indeterminate = !!inc.sel.size && !all.checked;
+  }
+  $$('#incTable input[data-sel]').forEach((box) => { box.checked = inc.sel.has(+box.dataset.sel); });
+  syncIncLive();
   $('#incSel').textContent = inc.sel.size;
   $('#incBulk').hidden = !canOperate() || inc.sel.size === 0;
   $('#incBulkAI').hidden = !(meta.ai && meta.ai.enabled);
@@ -136,16 +231,65 @@ $('#incTable').addEventListener('click', (e) => {
   const tr = e.target.closest('tr[data-inc]');
   if (tr) openIncident(+tr.dataset.inc);
 });
-segInit('#incStatus', () => { inc.offset = 0; inc.sel.clear(); loadIncidents().catch(console.error); });
-['#incSev', '#incMine', '#incOverdue'].forEach((s) => $(s).addEventListener('change', () => { inc.offset = 0; loadIncidents().catch(console.error); }));
+function refreshIncFilters(delay = 0) {
+  clearTimeout(incDebounce);
+  inc.seq++;
+  inc.pending = false;
+  inc.error = false;
+  inc.offset = 0;
+  inc.sel.clear();
+  setIncStale(true);
+  syncIncLens(incidentParams());
+  if (delay) {
+    incDebounce = setTimeout(() => {
+      incDebounce = null;
+      if (currentTab === 'incidents') loadIncidents().catch(console.error);
+    }, delay);
+  } else loadIncidents().catch(console.error);
+  renderIncBulk();
+}
 let incDebounce;
-$('#incSearch').addEventListener('input', () => { clearTimeout(incDebounce); incDebounce = setTimeout(() => { inc.offset = 0; loadIncidents().catch(console.error); }, 300); });
+segInit('#incStatus', () => refreshIncFilters());
+['#incSev', '#incMine', '#incOverdue'].forEach((s) => $(s).addEventListener('change', () => refreshIncFilters()));
+$('#incSearch').addEventListener('input', () => refreshIncFilters(250));
+$('#incSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) refreshIncFilters();
+});
+$('.inc-presets').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-lens]');
+  if (!b) return;
+  const lens = b.getAttribute('aria-pressed') === 'true' ? 'reset' : b.dataset.lens;
+  segSet('#incStatus', 's', 'active');
+  $('#incSev').value = lens === 'high' ? 'high' : '';
+  $('#incMine').checked = lens === 'mine';
+  $('#incOverdue').checked = lens === 'urgent';
+  $('#incSearch').value = '';
+  refreshIncFilters();
+});
+$('#incReload').addEventListener('click', () => loadIncidents().catch(console.error));
+$('#incTable').addEventListener('focusin', syncIncLive);
+$('#incTable').addEventListener('focusout', () => queueMicrotask(syncIncLive));
 $('#incBulk').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-bulk]');
-  if (!b) return;
-  const act = b.dataset.bulk;
-  const ids = [...inc.sel];
-  if (act === 'clear') { inc.sel.clear(); loadIncidents().catch(console.error); return; }
+  if (!b || inc.writing || !canOperate() || !inc.sel.size || inc.key !== incidentParams().toString()) return;
+  if (b.dataset.bulk === 'clear') {
+    inc.sel.clear();
+    renderIncBulk();
+    return;
+  }
+  inc.writing = true;
+  $('#incTable').inert = true;
+  $$('#incBulk button').forEach((button) => { button.disabled = true; });
+  syncIncLive();
+  try { await applyIncBulk(b.dataset.bulk, [...inc.sel]); }
+  finally {
+    inc.writing = false;
+    $('#incTable').inert = inc.key !== incidentParams().toString();
+    $$('#incBulk button').forEach((button) => { button.disabled = false; });
+    renderIncBulk();
+  }
+});
+async function applyIncBulk(act, ids) {
   if (act === 'ai') {
     try {
       const r = await api('/api/incidents/ai-batch', 'POST', { ids });
@@ -158,6 +302,7 @@ $('#incBulk').addEventListener('click', async (e) => {
   const body = {};
   if (act === 'assign') {
     const names = (await loadAssignees()).map((a) => a.name);
+    if (currentTab !== 'incidents' || !ids.every((id) => inc.sel.has(id))) return;
     const f = await ui.form({ title: `指派 ${ids.length} 个事件`, ok: '指派',
       fields: [{ name: 'who', label: '负责人', type: 'select', value: names.includes(me.user) ? me.user : (names[0] || ''), options: [['', '（取消指派）'], ...names.map((n) => [n, n])] }] });
     if (!f) return;
@@ -180,11 +325,21 @@ $('#incBulk').addEventListener('click', async (e) => {
     }
   } catch (err) { ui.toast(err.message, 'err'); }
   loadIncidents().catch(console.error);
-});
+}
 
-async function openIncident(id) {
+async function openIncident(id, refresh = false) {
+  const previous = inc.cur;
+  const seq = ++inc.detailSeq, tab = currentTab;
   let d;
-  try { d = await api('/api/incidents/' + id); } catch (e) { ui.toast(e.message, 'err'); return; }
+  try { d = await api('/api/incidents/' + id); }
+  catch (e) { if (seq === inc.detailSeq && tab === currentTab) ui.toast(e.message, 'err'); return; }
+  if (seq !== inc.detailSeq || tab !== currentTab) return;
+  const ass = await loadAssignees();
+  if (seq !== inc.detailSeq || tab !== currentTab) return;
+  if (refresh && ($('#incModal').hidden || previous !== inc.cur || previous?.id !== id)) return;
+  const draft = refresh ? {
+    note: $('#incNote').value, status: $('#incSetStatus').value, assignee: $('#incSetAssignee').value,
+  } : null;
   inc.cur = d;
   if (currentTab !== 'incidents' && !$('#drawer').classList.contains('open')) { /* 从告警列表打开：保持当前页面 */ }
   $('#incTitle').innerHTML = `事件 #${d.id} ${badge(d.severity)} ${statusChip(d.status)}${d.overdue ? ' <b class="lv-critical">已超时</b>' : ''}`;
@@ -230,28 +385,33 @@ async function openIncident(id) {
     <h4>相关告警 <small>累计 ${num(d.alerts)} 条，当前内存保留最近 ${num((d.alert_list || []).length)} 条</small></h4>
     <div class="scroll"><table class="table"><thead><tr><th>时间</th><th>规则</th><th>目标</th><th>结果</th><th>证据</th><th></th></tr></thead><tbody>${alerts || empty(6, '告警已超出内存保留范围')}</tbody></table></div>`;
   // 处置栏
-  const ass = await loadAssignees();
   $('#incSetAssignee').innerHTML = '<option value="__keep">负责人不变</option><option value="">取消指派</option>'
     + ass.map((a) => `<option value="${esc(a.name)}">${esc(a.name)}（${esc(ROLE[a.role] || a.role)}）</option>`).join('');
   if (!d.assignee && me.user && ass.some((a) => a.name === me.user)) $('#incSetAssignee').value = me.user;
   $('#incSetStatus').value = d.status === 'open' ? 'investigating' : '';
   $$('#incSetStatus option[value="open"]').forEach((o) => { o.hidden = d.status === 'open' || d.status === 'investigating'; });
-  $('#incNote').value = '';
+  $('#incNote').value = draft?.note || '';
+  if (draft) {
+    $('#incSetStatus').value = draft.status;
+    if ([...$('#incSetAssignee').options].some((o) => o.value === draft.assignee)) $('#incSetAssignee').value = draft.assignee;
+  }
   setMsg('#incMsg', '');
   $('#incAI').hidden = !(meta.ai && meta.ai.enabled && canOperate());
   if ($('#incInvestigate')) $('#incInvestigate').hidden = !(meta.ai && meta.ai.enabled && canOperate());
   const blockBtn = $('#incBlock');
   if (blockBtn) blockBtn.hidden = !(meta.block && canOperate());
   $('#incAIBox').hidden = true;
-  openModal('incModal');
+  if (!refresh) openModal('incModal');
+  return true;
 }
 const SEV_LABEL = { critical: '严重', high: '高危', medium: '中危', low: '低危', info: '信息' };
 $('#incBody').addEventListener('click', (e) => {
   if (e.target.id !== 'incRestoreAI') return;
+  const d = inc.cur;
   ntBusy(e.target, async () => {
     try {
-      await api('/api/incidents/' + inc.cur.id, 'POST', { restore_ai: true });
-      await openIncident(inc.cur.id);
+      await api('/api/incidents/' + d.id, 'POST', { restore_ai: true });
+      if (inc.cur === d && !$('#incModal').hidden) await openIncident(d.id, true);
       loadIncidents().catch(console.error);
     } catch (err) { setMsg('#incMsg', err.message); }
   });
@@ -283,7 +443,7 @@ $('#incAI').addEventListener('click', () => {
       const r = await api('/api/incidents/' + d.id + '/ai', 'POST', {});
       const v = r.verdict;
       const [label, cls] = AI_VERDICT[v.verdict] || AI_VERDICT.uncertain;
-      await openIncident(d.id);
+      if (inc.cur !== d || $('#incModal').hidden || !(await openIncident(d.id, true))) return;
       const list = (xs) => (xs || []).map((x) => `<li>${esc(x)}</li>`).join('');
       $('#incAIBox').innerHTML = `<div><b>AI 研判</b> <span class="muted">${esc(v.model)} · 仅供参考，已写入处置记录</span></div>
         <div class="ai-verdict">${v.unparsed ? `<b class="lv-medium">未得到结论</b> · ${esc(v.summary)}` : `<b class="${cls}">${esc(label)}</b> 置信度 ${num(v.confidence)}% · ${esc(v.summary)}`}</div>
@@ -293,7 +453,7 @@ $('#incAI').addEventListener('click', () => {
         ${v.false_positive_hint ? `<div class="muted">抑制建议：${esc(v.false_positive_hint)}</div>` : ''}
         ${v.raw ? `<pre class="cmd">${esc(v.raw)}</pre>` : ''}`;
       $('#incAIBox').hidden = false;
-    } catch (err) { setMsg('#incMsg', 'AI 研判失败：' + err.message); }
+    } catch (err) { if (inc.cur === d && !$('#incModal').hidden) setMsg('#incMsg', 'AI 研判失败：' + err.message); }
   });
 });
 $('#incBody').addEventListener('click', (e) => {
@@ -317,7 +477,7 @@ $('#incSave').addEventListener('click', () => {
   ntBusy($('#incSave'), async () => {
     try {
       await api('/api/incidents/' + d.id, 'POST', body);
-      closeModal('incModal');
+      if (inc.cur === d && !$('#incModal').hidden) closeModal('incModal');
       alertSig = '';
       if (['resolved', 'false_positive', 'ignored'].includes(body.status) && d.success > 0) {
         ui.toast(`事件 #${d.id} 已标记为「${STATUS[body.status]}」，已同步消减大屏疑似攻击成功计数`);
@@ -329,7 +489,14 @@ $('#incSave').addEventListener('click', () => {
   });
 });
 async function refreshIncBadge() {
-  try { renderIncCounts((await api('/api/incidents?status=active&limit=1')).counts); } catch (_) { /* 无权限或离线 */ }
+  if (currentTab === 'incidents' || inc.badgePending) return;
+  inc.badgePending = true;
+  const seq = inc.seq;
+  try {
+    const r = await api('/api/incidents?status=active&limit=1');
+    if (seq === inc.seq && currentTab !== 'incidents') renderIncCounts(r.counts);
+  } catch (_) { /* 无权限或离线 */ }
+  finally { inc.badgePending = false; }
 }
 
 // ---------------- 误报抑制 ----------------
@@ -385,7 +552,7 @@ $('#supForm').addEventListener('submit', (e) => {
       closeModal('supModal');
       alertSig = '';
       if (supAlert?.result === 'success') ui.toast('已添加误报抑制规则，匹配的疑似成功计数已同步消减');
-      if (!$('#incModal').hidden && inc.cur) openIncident(inc.cur.id).catch(console.error);
+      if (!$('#incModal').hidden && inc.cur) openIncident(inc.cur.id, true).catch(console.error);
       if (currentTab === 'incidents') loadIncidents().catch(console.error);
       if (currentTab === 'alerts') loadAlerts().catch(console.error);
       refreshIncBadge();
@@ -1509,7 +1676,7 @@ Object.assign(loaders, {
 // 事件处置页每 10 秒刷新（对话框打开时暂停，避免打断操作）；其他页面每 30 秒刷新导航上的待处置数
 setInterval(() => {
   if (document.hidden || anyModalOpen()) return;
-  if (currentTab === 'incidents') pollOnce('incidents', loadIncidents);
+  if (currentTab === 'incidents') pollOnce('incidents', () => loadIncidents(true));
 }, 10000);
 setInterval(() => { if (!document.hidden && currentTab !== 'incidents') refreshIncBadge(); }, 30000);
 setTimeout(refreshIncBadge, 1500);

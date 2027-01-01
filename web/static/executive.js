@@ -426,15 +426,24 @@ function renderDecisionBar(d) {
       </div>`).join('')}</div>`;
 }
 
-async function loadExecutive() {
-  if (!$('#execHero')) return;
-  let d;
-  try { d = await api('/api/executive'); } catch (_) { return; }
-  execState.data = d;
-  renderExecHero(d);
-  renderCyberFlow(d);
-  renderROIGrid(d);
-  renderDecisionBar(d);
+let execRequest, execSignature;
+function loadExecutive(force = false) {
+  if (!$('#execHero')) return Promise.resolve();
+  if (execRequest && !force) return execRequest;
+  const request = api('/api/executive').then((d) => {
+    if (request !== execRequest || currentTab !== 'overview') return;
+    const signature = JSON.stringify([d, isAdmin(), document.documentElement.dataset.theme]);
+    if (!force && signature === execSignature) return;
+    execState.data = d;
+    renderExecHero(d);
+    renderCyberFlow(d);
+    renderROIGrid(d);
+    renderDecisionBar(d);
+    execSignature = signature;
+  }).catch(() => { /* 离线提示由 api 处理，下轮重试 */ })
+    .finally(() => { if (request === execRequest) execRequest = null; });
+  execRequest = request;
+  return request;
 }
 
 async function switchAutopilot(level) {
@@ -449,7 +458,7 @@ async function switchAutopilot(level) {
   try {
     const res = await api('/api/autopilot', 'POST', { level });
     ui.toast(`已切换至「${labels[level]}」：${(res.changes || []).slice(0, 2).join('；') || '配置已热生效'}`, 'ok');
-    await loadExecutive();
+    await loadExecutive(true);
     if (typeof loadOverview === 'function') loadOverview().catch(console.error);
   } catch (err) {
     ui.toast(err.message, 'err');
@@ -539,6 +548,6 @@ if (typeof loaders === 'object' && loaders.overview) {
 }
 setInterval(() => {
   if (!document.hidden && currentTab === 'overview' && typeof pollOnce === 'function') {
-    pollOnce('executive', loadExecutive);
+    if (!openDialog()) pollOnce('executive', () => loadExecutive());
   }
 }, 8000);

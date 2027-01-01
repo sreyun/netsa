@@ -105,6 +105,17 @@
   <!-- 态势总览（v6 未来科技感高管指挥舱：全息防线护盾 + 全链路动态拓扑 + ROI 价值矩阵 + 今日决策 + 全域态势） -->
   <section id="tab-overview" class="tab active">
     <div class="exec-hero" id="execHero"></div>
+    <section class="pulse-strip" id="riskPulse" aria-label="攻击脉冲" hidden>
+      <div class="pulse-kpi">
+        <span>攻击脉冲 <small id="pulseWindow"></small></span>
+        <div><strong id="pulseTotal"></strong><span>次攻击</span><b id="pulseHigh"></b></div>
+      </div>
+      <div class="pulse-plot">
+        <div id="pulseBars" role="group" aria-label="选择时段查看告警"></div>
+        <div class="pulse-axis"><span id="pulseFrom"></span><span>点选时段查看告警</span><span id="pulseTo"></span></div>
+      </div>
+      <button type="button" id="pulsePeak" class="pulse-peak"><span></span><strong></strong></button>
+    </section>
     <div class="panel cyber-flow-panel" id="cyberFlowPanel">
       <h3>全链路安全数据流向与主动防御闭环
         <span class="flow-meta" id="cyberFlowMeta"></span>
@@ -346,14 +357,27 @@
 
   <!-- 事件处置 -->
   <section id="tab-incidents" class="tab">
+    <div class="inc-lens">
+      <div class="inc-health">
+        <div><span>未关闭事件</span><strong id="incActiveTotal">—</strong><span class="inc-due" id="incDueShare"></span></div>
+        <div class="inc-progress" aria-hidden="true"><i></i></div>
+      </div>
+      <div class="inc-presets" role="group" aria-label="快捷筛选未关闭事件">
+        <button type="button" data-lens="urgent" aria-pressed="false">已超时</button>
+        <button type="button" data-lens="high" aria-pressed="false">高危及以上</button>
+        <button type="button" data-lens="mine" aria-pressed="false">我负责的</button>
+        <button type="button" data-lens="reset" aria-pressed="true">重置筛选</button>
+      </div>
+      <div class="inc-live"><span role="status" id="incLive">正在同步</span><button type="button" id="incReload" class="btn">刷新</button></div>
+    </div>
     <div class="toolbar">
       <span class="seg inc-seg" id="incStatus" role="tablist">
         <button data-s="active" class="active" title="待处理与处置中的事件">未关闭 <b id="incCntActive">0</b></button><button data-s="open">待处理 <b id="incCntOpen">0</b></button><button data-s="investigating">处置中 <b id="incCntInv">0</b></button><button data-s="closed">已关闭 <b id="incCntClosed">0</b></button><button data-s="">全部</button>
       </span>
-      <select id="incSev"><option value="">全部等级</option><option value="critical">严重</option><option value="high">高危及以上</option><option value="medium">中危及以上</option><option value="low">低危及以上</option></select>
+      <select id="incSev" aria-label="事件等级"><option value="">全部等级</option><option value="critical">严重</option><option value="high">高危及以上</option><option value="medium">中危及以上</option><option value="low">低危及以上</option></select>
       <label class="muted"><input type="checkbox" id="incMine"> 只看我负责的</label>
       <label class="muted"><input type="checkbox" id="incOverdue"> 只看超时 <b class="lv-critical" id="incCntOverdue"></b></label>
-      <input id="incSearch" placeholder="搜索事件编号 / IP / 归属地 / 攻击类型 / 资产">
+      <input id="incSearch" type="search" aria-label="搜索事件" placeholder="搜索事件编号 / IP / 归属地 / 攻击类型 / 资产">
       <span class="spacer"></span>
       <span class="muted" id="incTotal"></span>
     </div>
@@ -367,7 +391,7 @@
       <button type="button" class="btn" data-bulk="ai" id="incBulkAI" hidden>AI 研判</button>
       <button type="button" class="btn" data-bulk="clear">取消选择</button>
     </div>
-    <div class="panel"><div class="table-wrap"><table class="table" id="incTable"></table></div><div class="pager" id="incPager"></div></div>
+    <div class="panel"><div class="table-wrap"><table class="table" id="incTable" aria-label="事件列表"></table></div><div class="pager" id="incPager"></div></div>
   </section>
 
   <!-- 检测调优：误报抑制、授权扫描、诱饵 -->

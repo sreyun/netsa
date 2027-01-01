@@ -678,7 +678,12 @@ document.addEventListener('click', (e) => {
 // ---------------- 态势总览 ----------------
 let lastOverview = null;
 let lastIPS = null;
-async function loadOverview() {
+let overviewRead;
+function loadOverview() {
+  if (!overviewRead) overviewRead = refreshOverview().finally(() => { overviewRead = null; });
+  return overviewRead;
+}
+async function refreshOverview() {
   const [o, ips] = await Promise.all([api('/api/overview'), api('/api/ips/summary').catch(() => null)]);
   lastOverview = o;
   if (ips) lastIPS = ips;
@@ -797,7 +802,7 @@ let trendMinutes = 360;
 $$('#trendRange button').forEach((b) => b.addEventListener('click', () => {
   trendMinutes = +b.dataset.m;
   $$('#trendRange button').forEach((x) => x.classList.toggle('active', x === b));
-  loadTrend();
+  loadTrend().catch(console.error);
 }));
 // ---------------- 态势研判 ----------------
 // 总览顶部的研判条：近 1 小时攻击量环比、新增与活跃的高危攻击源、疑似成功攻击、失陷资产与安全评分，均可点击下钻。
@@ -860,8 +865,83 @@ chartSetup.cTrend = (c) => c.getZr().on('click', (e) => {
   const step = trendData.length > 1 ? trendData[1].t - trendData[0].t : 60;
   drillTo('alerts', { params: { from: b.t, to: b.t + step }, label: `时间段 ${fmtHM(b.t)} ~ ${fmtHM(b.t + step)}（攻击 ${num(b.attacks)} 次）` });
 });
-async function loadTrend() {
-  const data = (await api(`/api/timeline?minutes=${trendMinutes}`)) || [];
+// 复用趋势接口的实际时段，按时间顺序分箱。柱高是攻击计数，红色部分是高危与严重。
+function renderPulse(data, minutes) {
+  const root = $('#riskPulse');
+  root.hidden = !data.length;
+  if (!data.length) return;
+  const step = data.length > 1 ? data[1].t - data[0].t : 60;
+  const count = Math.min(8, data.length);
+  const bins = Array.from({ length: count }, (_, k) => {
+    const start = Math.floor(k * data.length / count);
+    const end = Math.floor((k + 1) * data.length / count);
+    const bin = { from: data[start].t, to: data[end - 1].t + step, total: 0, high: 0 };
+    for (let j = start; j < end; j++) {
+      bin.total += data[j].attacks;
+      bin.high += data[j].sev[3] + data[j].sev[4];
+    }
+    return bin;
+  });
+  const peak = bins.reduce((best, b) => b.total >= best.total ? b : best);
+  $('#pulseWindow').textContent = $('#trendRange [data-m="' + minutes + '"]').textContent + ' 窗口';
+  $('#pulseTotal').textContent = num(bins.reduce((n, b) => n + b.total, 0));
+  $('#pulseHigh').textContent = '高危及以上 ' + num(bins.reduce((n, b) => n + b.high, 0));
+  $('#pulseFrom').textContent = fmtHM(bins[0].from);
+  $('#pulseTo').textContent = fmtHM(bins[count - 1].to);
+  const plot = $('#pulseBars');
+  const peakBtn = $('#pulsePeak');
+  const bindBin = (button, b) => {
+    const label = fmtHM(b.from) + ' 至 ' + fmtHM(b.to) + ' · 攻击 ' + num(b.total) + ' 次 · 高危及以上 ' + num(b.high) + ' 次';
+    button.title = label;
+    button.setAttribute('aria-label', (button === peakBtn ? '峰值时段 ' : '') + label + (b.total ? '，查看告警' : ''));
+    button.dataset.from = b.from;
+    button.dataset.to = b.to;
+    button.disabled = !b.total;
+  };
+  // 数值刷新时保留键盘焦点，避免整块替换 DOM。
+  while (plot.children.length > count) plot.lastElementChild.remove();
+  bins.forEach((b, j) => {
+    let bar = plot.children[j];
+    if (!bar) {
+      bar = document.createElement('button');
+      bar.type = 'button';
+      bar.innerHTML = '<i><i></i></i>';
+      plot.appendChild(bar);
+    }
+    bindBin(bar, b);
+    bar.classList.toggle('peak', b === peak && !!b.total);
+    bar.firstElementChild.style.height = b.total ? Math.max(5, 100 * b.total / peak.total) + '%' : '0';
+    bar.firstElementChild.firstElementChild.style.height = b.total ? 100 * b.high / b.total + '%' : '0';
+  });
+  bindBin(peakBtn, peak);
+  $('#pulsePeak span').textContent = peak.total ? '峰值时段 · ' + num(peak.total) + ' 次 ↗' : '暂无攻击';
+  $('#pulsePeak strong').textContent = peak.total ? fmtHM(peak.from) + ' – ' + fmtHM(peak.to) : '窗口内未记录攻击';
+}
+$('#riskPulse').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-from]');
+  if (b && !b.disabled) drillTo('alerts', {
+    params: { from: +b.dataset.from, to: +b.dataset.to }, label: b.title,
+  });
+});
+
+let trendRequest = null, trendSignature = '';
+function loadTrend() {
+  const minutes = trendMinutes;
+  if (trendRequest?.minutes === minutes) return trendRequest.promise;
+  const request = { minutes };
+  trendRequest = request;
+  request.promise = api('/api/timeline?minutes=' + minutes).then((rows) => {
+    if (request !== trendRequest || minutes !== trendMinutes) return;
+    const data = rows || [];
+    const sig = JSON.stringify([minutes, TEXT, GRID_LINE, data[0] && fmtHM(data[0].t), data]);
+    if (sig === trendSignature && charts.cTrend) return;
+    renderPulse(data, minutes);
+    drawTrend(data);
+    trendSignature = sig;
+  }).finally(() => { if (request === trendRequest) trendRequest = null; });
+  return request.promise;
+}
+function drawTrend(data) {
   trendData = data;
   const x = data.map((b) => {
     const d = new Date(b.t * 1000);
@@ -888,7 +968,7 @@ async function loadTrend() {
       { name: '攻击事件', type: 'bar', yAxisIndex: 1, data: data.map((b) => b.attacks), itemStyle: { color: '#ff7a45' }, barMaxWidth: 6 },
       { name: '高危/严重', type: 'line', yAxisIndex: 1, smooth: true, showSymbol: false, data: data.map((b) => b.sev[3] + b.sev[4]), lineStyle: { width: 1.5, color: '#ff4d4f' }, itemStyle: { color: '#ff4d4f' } },
     ],
-  }, true);
+  });
 }
 
 // ---------------- 攻击来源地图 ----------------
@@ -1490,14 +1570,47 @@ function fillAlertFilters() {
   const res = $('#alResult');
   if (res.options.length <= 1) Object.entries(RESULT).forEach(([k, v]) => res.add(new Option(v, k)));
 }
-async function loadAlerts() {
+let alertRead = 0, alertLoading = false, alertKey;
+function markAlertStale() {
+  alSel.clear();
+  renderAlBulk();
+  alertSig = '';
+  $('#alTable').inert = true;
+  $('#alPager').inert = true;
+  $('#alSummary').textContent = '正在更新告警列表…';
+}
+function canPollAlerts() {
+  return currentTab === 'alerts' && alMode === 'live' && $('#alAuto').checked &&
+    !document.hidden && !alSel.size && alPg.page === 0 && !alDebounce &&
+    !$('#alTable').contains(document.activeElement) && !openDialog();
+}
+async function loadAlerts(background = false) {
+  if (background && (alertLoading || !canPollAlerts())) return;
+  clearTimeout(alDebounce);
+  alDebounce = null;
+  const seq = ++alertRead;
   fillAlertFilters();
   syncAlHandled();
   const q = new URLSearchParams({
     ...drillParams('alerts'), q: $('#alSearch').value, severity: $('#alSev').value,
     category: $('#alCat').value, result: $('#alResult').value, handled: $('#alHandled').value, kind: $('#alKind').value, limit: 300,
   });
-  const [list, sum] = await Promise.all([api('/api/alerts?' + q), api('/api/alerts/summary')]);
+  const key = q.toString();
+  if (key !== alertKey && !$('#alTable').inert) markAlertStale();
+  alertLoading = true;
+  let list, sum;
+  try {
+    [list, sum] = await Promise.all([api('/api/alerts?' + q), api('/api/alerts/summary')]);
+  } catch (err) {
+    if (seq === alertRead && $('#alTable').inert) $('#alSummary').textContent = '更新失败，请重新筛选或等待自动刷新';
+    throw err;
+  } finally {
+    if (seq === alertRead) alertLoading = false;
+  }
+  if (seq !== alertRead || alMode !== 'live' || (background && !canPollAlerts())) return;
+  alertKey = key;
+  $('#alTable').inert = false;
+  $('#alPager').inert = false;
   lastAlertSummary = sum;
   const rt = sum.retained || {}, hits = sum.hits || {};
   const succInfo = (sum.success_pending || sum.success_dismissed)
@@ -1511,7 +1624,7 @@ async function loadAlerts() {
   const liveIds = new Set(list.filter((a) => a.result === 'success').map((a) => a.id));
   for (const id of [...alSel]) if (!liveIds.has(id)) alSel.delete(id);
   // 内容没有变化时不重建表格：每 5 秒重建几百行会造成明显卡顿，也会打断阅读
-  const sig = JSON.stringify([list, drillState.alerts, canOperate(), $('#alResult').value, $('#alHandled').value]);
+  const sig = JSON.stringify([q.toString(), list, drillState.alerts, canOperate(), $('#alResult').value, $('#alHandled').value]);
   if (sig === alertSig) { renderAlBulk(); return; }
   alertSig = sig;
   alertRows = list;
@@ -1835,12 +1948,24 @@ $('#alBulk').addEventListener('click', (e) => {
   openAlertReview(picked, null, act);
 });
 let alDebounce;
-$('#alSearch').addEventListener('input', () => { clearTimeout(alDebounce); alDebounce = setTimeout(() => { alPg.page = 0; loadAlerts(); }, 300); });
+$('#alSearch').addEventListener('input', () => {
+  clearTimeout(alDebounce);
+  alertRead++;
+  alertLoading = false;
+  markAlertStale();
+  alDebounce = setTimeout(() => {
+    alDebounce = null;
+    alPg.page = 0;
+    if (currentTab === 'alerts' && alMode === 'live') loadAlerts().catch(console.error);
+  }, 250);
+});
 ['#alSev', '#alCat', '#alResult', '#alHandled', '#alKind'].forEach((s) => $(s).addEventListener('change', () => {
   if (s === '#alResult') syncAlHandled();
+  alertSig = '';
   alPg.page = 0;
   alSel.clear();
-  loadAlerts();
+  renderAlBulk();
+  loadAlerts().catch(console.error);
 }));
 
 // ---------------- 历史告警（PostgreSQL 归档，可选） ----------------
@@ -3635,7 +3760,7 @@ setInterval(() => {
   if (currentTab === 'overview') {
     pollOnce('overview', () => Promise.all([loadOverview(), loadTrend(), loadTopAttackers()]));
   } else if (currentTab === 'alerts' && alMode === 'live' && $('#alAuto').checked) {
-    pollOnce('alerts', loadAlerts);
+    pollOnce('alerts', () => loadAlerts(true));
   } else if (currentTab === 'notify' && $('#ntModal').hidden) {
     pollOnce('notify', loadNotify);
   } else if (currentTab === 'sources') {
