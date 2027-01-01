@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,11 +36,20 @@ func decodeForm(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // decodeFormMax 与 decodeForm 相同，请求体上限为 limit 字节（批量上报使用）。
 func decodeFormMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || len(r.Header.Values("Content-Type")) != 1 || media != "application/json" ||
+		(params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
 		writeError(w, http.StatusUnsupportedMediaType, "请求体必须为 JSON")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	// Check the full envelope before decoding into the caller's form. A valid
+	// prefix must not be accepted if the body is over the limit or ambiguous.
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil || !json.Valid(data) || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误")
@@ -141,13 +153,20 @@ func sameOrigin(next http.Handler) http.Handler {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
+			if len(r.Header.Values("Sec-Fetch-Site")) > 1 || len(r.Header.Values("Origin")) > 1 {
+				writeError(w, http.StatusForbidden, "拒绝跨站请求")
+				return
+			}
 			if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
 				if site != "same-origin" && site != "none" {
 					writeError(w, http.StatusForbidden, "拒绝跨站请求")
 					return
 				}
-			} else if o := r.Header.Get("Origin"); o != "" {
-				if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, r.Host) {
+			}
+			if o := r.Header.Get("Origin"); o != "" {
+				if u, err := url.Parse(o); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+					u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !strings.EqualFold(u.Host, r.Host) ||
+					(r.TLS != nil && u.Scheme != "https") {
 					writeError(w, http.StatusForbidden, "拒绝跨站请求")
 					return
 				}

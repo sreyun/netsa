@@ -6,6 +6,7 @@ import (
 	"container/list"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,13 +38,14 @@ type respCache struct {
 }
 
 type cacheEntry struct {
-	key     string
-	mu      sync.Mutex
-	body    []byte
-	ctype   string
-	expires time.Time
-	exp     atomic.Int64 // expires 的副本（UnixNano），清理过期条目时不必拿条目锁
-	size    int64        // 计入 rc.bytes 的字节数（rc.mu 保护）
+	key      string
+	mu       sync.Mutex
+	body     []byte
+	gzipBody []byte // immutable compressed representation of this generation
+	ctype    string
+	expires  time.Time
+	exp      atomic.Int64 // expires 的副本（UnixNano），清理过期条目时不必拿条目锁
+	size     int64        // 计入 rc.bytes 的字节数（rc.mu 保护）
 }
 
 func newRespCache() *respCache {
@@ -63,7 +65,7 @@ func (rc *respCache) removeLocked(el *list.Element) {
 func (rc *respCache) account(e *cacheEntry, size int64) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	if _, ok := rc.items[e.key]; !ok {
+	if el := rc.items[e.key]; el == nil || el.Value.(*cacheEntry) != e {
 		return // 计算期间已被淘汰：响应照常返回，不再计入
 	}
 	rc.bytes += size - e.size
@@ -129,8 +131,19 @@ func (c *captureWriter) WriteHeader(code int)        { c.code = code }
 // wrap 返回带缓存的处理器；只缓存 200 响应。
 func (rc *respCache) wrap(ttl time.Duration, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		e := rc.entry(r.URL.Path + "?" + r.URL.RawQuery)
-		body, ctype, failed := rc.load(e, ttl, h, r)
+		if len(r.URL.RawQuery)+len(r.URL.Path) > 4096 || r.Context().Err() != nil {
+			h(w, r)
+			return
+		}
+		// Keep users, roles and authentication methods isolated. Do not put
+		// credentials or the session cookie into the key.
+		key := r.URL.EscapedPath() + "?" + r.URL.RawQuery
+		if sess := sessionOf(r); sess != nil {
+			key = strconv.Quote(sess.User) + ":" + strconv.Quote(sess.Role) + ":" + strconv.Quote(sess.Via) + ":" + key
+		}
+		e := rc.entry(key)
+		_, negotiated := w.(*gzipWriter)
+		body, ctype, compressed, failed := rc.load(e, ttl, h, r, negotiated)
 		if failed != nil { // 非 200 响应原样返回，不缓存
 			for k, v := range failed.header {
 				w.Header()[k] = v
@@ -138,6 +151,9 @@ func (rc *respCache) wrap(ttl time.Duration, h http.HandlerFunc) http.HandlerFun
 			w.WriteHeader(failed.code)
 			w.Write(failed.buf.Bytes())
 			return
+		}
+		if compressed {
+			w.Header().Set("Content-Encoding", "gzip")
 		}
 		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Cache-Control", "no-store")
@@ -147,30 +163,57 @@ func (rc *respCache) wrap(ttl time.Duration, h http.HandlerFunc) http.HandlerFun
 
 // load 返回条目的缓存内容，过期时调用处理器重新计算（同一个键只有一个请求在计算，其余等待）。
 // 用 defer 释放条目锁：处理器 panic 时 net/http 只结束该请求，锁若不释放，之后这个键的请求会全部永久挂起。
-func (rc *respCache) load(e *cacheEntry, ttl time.Duration, h http.HandlerFunc, r *http.Request) (body []byte, ctype string, failed *captureWriter) {
+func (rc *respCache) load(e *cacheEntry, ttl time.Duration, h http.HandlerFunc, r *http.Request, negotiated bool) (body []byte, ctype string, compressed bool, failed *captureWriter) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !time.Now().After(e.expires) {
 		rc.hits.Add(1)
-		return e.body, e.ctype, nil
+		return rc.representation(e, negotiated)
 	}
 	rc.miss.Add(1)
 	cw := &captureWriter{header: http.Header{}, code: http.StatusOK}
 	h(cw, r)
-	if cw.code != http.StatusOK {
-		return nil, "", cw
+	if cw.code != http.StatusOK || cw.header.Get("Set-Cookie") != "" || cw.header.Get("Content-Encoding") != "" {
+		return nil, "", false, cw
 	}
+	e.gzipBody = nil
 	body, ctype = cw.buf.Bytes(), cw.header.Get("Content-Type")
 	if len(body) > rc.maxEntry { // 太大的响应不缓存：直接返回，下一次重新计算
 		e.body, e.expires = nil, time.Time{}
 		e.exp.Store(0)
 		rc.account(e, 0)
-		return body, ctype, nil
+		return body, ctype, false, nil
 	}
 	e.body, e.ctype, e.expires = body, ctype, time.Now().Add(ttl)
 	e.exp.Store(e.expires.UnixNano())
 	rc.account(e, int64(len(body)))
-	return e.body, e.ctype, nil
+	return rc.representation(e, negotiated)
+}
+
+// Called under e.mu. Compression runs at most once per cacheable generation.
+func (rc *respCache) representation(e *cacheEntry, negotiated bool) ([]byte, string, bool, *captureWriter) {
+	if !negotiated || len(e.body) < 1024 {
+		return e.body, e.ctype, false, nil
+	}
+	if e.gzipBody == nil {
+		var buf bytes.Buffer
+		gz := gzPool.Get().(*gzip.Writer)
+		gz.Reset(&buf)
+		_, err := gz.Write(e.body)
+		closeErr := gz.Close()
+		gz.Reset(io.Discard)
+		gzPool.Put(gz)
+		if err != nil || closeErr != nil {
+			return e.body, e.ctype, false, nil
+		}
+		size := int64(len(e.body) + buf.Len())
+		if size > int64(rc.maxEntry) || size > rc.maxBytes {
+			return buf.Bytes(), e.ctype, true, nil
+		}
+		e.gzipBody = buf.Bytes()
+		rc.account(e, size)
+	}
+	return e.gzipBody, e.ctype, true, nil
 }
 
 // size 返回缓存的响应体总字节数（监控指标用）。
@@ -212,6 +255,8 @@ func (g *gzipWriter) WriteHeader(code int) {
 		// 已经压缩好的响应（静态文件的预压缩结果）原样输出
 		g.compress = code >= 200 && code != http.StatusNoContent && code != http.StatusNotModified && g.Header().Get("Content-Encoding") == ""
 		if g.compress {
+			g.gz = gzPool.Get().(*gzip.Writer)
+			g.gz.Reset(g.ResponseWriter)
 			g.Header().Del("Content-Length")
 			g.Header().Set("Content-Encoding", "gzip")
 		}
@@ -238,20 +283,35 @@ func gzipHandler(next http.Handler) http.Handler {
 		if r.URL.Path != "/api/stream" {
 			w.Header().Add("Vary", "Accept-Encoding") // 无论是否压缩都声明，避免共享缓存把未压缩版本发给所有客户端
 		}
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") || r.Header.Get("Range") != "" ||
+		if !allowsGzip(r.Header.Get("Accept-Encoding")) || r.Header.Get("Range") != "" ||
 			r.URL.Path == "/api/stream" || r.Method == http.MethodHead {
 			next.ServeHTTP(w, r)
 			return
 		}
-		gz := gzPool.Get().(*gzip.Writer)
-		gz.Reset(w)
-		gw := &gzipWriter{ResponseWriter: w, gz: gz}
+		gw := &gzipWriter{ResponseWriter: w}
 		defer func() {
-			if gw.compress {
-				gz.Close()
+			if gw.gz != nil {
+				gw.gz.Close()
+				gw.gz.Reset(io.Discard)
+				gzPool.Put(gw.gz)
 			}
-			gzPool.Put(gz)
 		}()
 		next.ServeHTTP(gw, r)
 	})
+}
+
+func allowsGzip(header string) bool {
+	for part := range strings.SplitSeq(header, ",") {
+		enc, options, has := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(enc), "gzip") {
+			continue
+		}
+		if !has {
+			return true
+		}
+		name, value, ok := strings.Cut(options, "=")
+		q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		return ok && strings.EqualFold(strings.TrimSpace(name), "q") && err == nil && q > 0 && q <= 1
+	}
+	return false
 }

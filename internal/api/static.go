@@ -112,7 +112,7 @@ func (sf *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Content-Type", e.ctype)
 	body := e.raw
-	if e.gz != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if e.gz != nil && allowsGzip(r.Header.Get("Accept-Encoding")) && r.Header.Get("Range") == "" {
 		h.Set("Content-Encoding", "gzip") // 外层 gzipHandler 见到已压缩的响应不再压缩
 		body = e.gz
 	}
