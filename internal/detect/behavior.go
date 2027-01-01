@@ -53,8 +53,7 @@ type webWin struct {
 	reqs, n404, login, n401 int
 	n5xx                    int
 	paths                   map[string]struct{}
-	loginStatus             map[int]int    // 窗口内登录提交的响应码分布
-	loginPaths              map[string]int // 各登录接口的提交次数（疑似成功须出现在被反复提交的同一接口上）
+	loginPaths              map[loginKey]*loginResponses // 同一来源下各站点、各接口独立的响应码分布
 	fired                   int
 	scan                    scanSignals // 窗口内命中的攻击特征（判断自动化漏洞扫描）
 	// 判断高频请求是不是页面资源加载：静态资源（脚本、样式、图片、字体）的成功请求数，以及请求数过半 CC 阈值后
@@ -71,14 +70,23 @@ type webWin struct {
 const ccPageLoadPaths = 20
 
 type fwWin struct {
-	start    time.Time
-	events   int
-	webOK    int // 被放行、目标有应答的 Web 端口连接
-	ports    map[int]struct{}
-	sweep    map[int]map[string]struct{}
-	auth     map[int]int    // 端口 → 同一主机上的最大连接数
-	authHost map[string]int // 端口/主机 → 连接数
-	fired    int
+	start  time.Time
+	events int
+	webOK  int // 被放行、目标有应答的 Web 端口连接
+	ports  map[int]struct{}
+	sweep  map[int]map[string]struct{}
+	// 大多数来源只访问一个目标。出现第二个目标时才将首个目标和计数迁入集合。
+	first     dstKey
+	firstAuth int
+	authHost  map[dstKey]int // 同一主机同一端口的认证服务连接数
+	fired     int
+}
+
+type loginKey struct{ host, path string }
+
+type loginResponses struct {
+	n      int
+	status map[int]int
 }
 
 // loginWin 是一个登录接口的全局窗口，用于发现分布式暴力破解（撞库）：每个来源只尝试少量几次，
@@ -124,7 +132,7 @@ type Behavior struct {
 	th         config.Thresholds
 	web        map[string]*webWin
 	fw         map[string]*fwWin
-	logins     map[string]*loginWin    // 登录接口 → 全局窗口
+	logins     map[loginKey]*loginWin  // 登录接口 → 全局窗口
 	enum       map[string]*enumWin     // 来源 → 接口遍历窗口
 	beacons    map[string]*beacon      // 内网主机>外部地址:端口 → 连接时间
 	beaconDst  map[string]*beaconPeers // 外部地址:端口 → 已告警周期性外连的内网主机（多台主机同规律外连多为统一部署的软件）
@@ -170,7 +178,7 @@ const maxWindows = 300000
 const maxAuthHosts = 256
 
 func NewBehavior(th config.Thresholds) *Behavior {
-	return &Behavior{th: th, web: map[string]*webWin{}, fw: map[string]*fwWin{}, logins: map[string]*loginWin{},
+	return &Behavior{th: th, web: map[string]*webWin{}, fw: map[string]*fwWin{}, logins: map[loginKey]*loginWin{},
 		enum: map[string]*enumWin{}, beacons: map[string]*beacon{}, beaconDst: map[string]*beaconPeers{}, auth: map[string]*authWin{}, dns: map[string]*dnsWin{}, errs: map[string]*hostErr{},
 		slow: map[string]*slowWin{}, attacked: map[string]time.Time{}, impact: map[string]*hostImpact{},
 		sites: map[string]*siteWin{}, dsts: map[dstKey]*dstWin{}, homes: map[string]*homeSize{},
@@ -235,8 +243,9 @@ func (b *Behavior) observeCore(ev *model.Event, ruleHits []model.Hit) []model.Hi
 	}
 	// 单向流量记录的应答方向：只计入入向带宽（反射放大的流量就是应答）
 	if ev.Response {
-		if ev.Kind == model.KindFirewall && !isPrivateIP(ev.SrcIP) {
+		if ev.Kind == model.KindFirewall {
 			b.mu.Lock()
+			b.maybePrune(ev)
 			b.observeBandwidth(ev)
 			b.mu.Unlock()
 		}
@@ -273,7 +282,7 @@ func (b *Behavior) observeCore(ev *model.Event, ruleHits []model.Hit) []model.Hi
 	b.noteLatest(ev.Time, now)
 	// 按系统时间定期清理：若按日志时间调度，一条未来时间的异常日志会使清理长期不再执行。
 	// 表满时提前清理，但同样限速：表里的条目都还新鲜时一条也删不掉，不限速的话之后每条事件都要在锁内遍历全部表
-	full := len(b.web)+len(b.fw) >= maxWindows || len(b.beacons) >= 200000
+	full := len(b.web)+len(b.fw) >= maxWindows || len(b.beacons) >= 200000 || len(b.bw) >= maxBWDsts
 	if d := now.Sub(b.lastPrune); d > 30*time.Second || full && d > 2*time.Second {
 		b.prune(b.latest)
 		b.lastPrune = now
@@ -337,13 +346,14 @@ func (b *Behavior) observeWeb(ev *model.Event, sig scanSignals) []model.Hit {
 	}
 	// 对不存在的路径返回首页（200）的站点（单页应用、统一兜底页），与首页大小相同的 200 等同于 404
 	miss := ev.Status == 404 || b.softMiss(ev, host, path)
+	isLogin := loginSubmit(ev.Method, path)
 	switch {
 	case miss:
 		w.n404++
 	case ev.Status == 401:
 		// 只统计登录提交与 HTTP Basic 认证（日志记录了 $remote_user）的 401：App、单页应用带着过期令牌
 		// 启动或轮询时，十几个业务接口（含 GET /auth/bootstrap 这类会话引导接口）会同时返回 401，那是会话过期，不是暴力破解
-		if ev.User != "" || loginSubmit(ev.Method, path) {
+		if ev.User != "" || isLogin {
 			w.n401++
 		}
 	case ev.Status >= 500:
@@ -372,23 +382,28 @@ func (b *Behavior) observeWeb(ev *model.Event, sig scanSignals) []model.Hit {
 		}
 		w.paths[path] = struct{}{}
 	}
-	isLogin := loginSubmit(ev.Method, path)
 	// 判断“疑似破解成功”需要基于本次之前的响应码分布
-	bruteOK := false
+	previous := 0
 	if isLogin {
-		bruteOK = w.fired&bitBrute != 0 && w.loginPaths[path] >= 3 && looksLikeLoginSuccess(w.loginStatus, ev.Status)
-		if w.loginPaths == nil {
-			w.loginPaths = map[string]int{}
-		}
-		if _, ok := w.loginPaths[path]; ok || len(w.loginPaths) < 8 {
-			w.loginPaths[path]++
-		}
 		w.login++
-		if w.loginStatus == nil {
-			w.loginStatus = map[int]int{}
+		key := loginKey{ev.Host, path}
+		r := w.loginPaths[key]
+		if r == nil && len(w.loginPaths) < 8 {
+			if w.loginPaths == nil {
+				w.loginPaths = make(map[loginKey]*loginResponses)
+			}
+			r = &loginResponses{status: make(map[int]int)}
+			w.loginPaths[loginKey{strings.Clone(ev.Host), strings.Clone(path)}] = r
 		}
-		if len(w.loginStatus) < 16 {
-			w.loginStatus[ev.Status]++
+		if r != nil {
+			// 来源整体高频不足以推断某一站点登录成功。该接口自身必须先达到提交阈值。
+			if w.fired&bitBrute != 0 && r.n >= max(3, b.th.BruteLogin) && looksLikeLoginSuccess(r.status, ev.Status) {
+				previous = r.n
+			}
+			r.n++
+			if _, known := r.status[ev.Status]; known || len(r.status) < 16 {
+				r.status[ev.Status]++
+			}
 		}
 	}
 	win := fmtDur(b.th.WebWindow)
@@ -434,10 +449,10 @@ func (b *Behavior) observeWeb(ev *model.Event, sig scanSignals) []model.Hit {
 		return model.Hit{RuleID: "bhv-webbrute", Name: "Web登录暴力破解", Category: CatBruteForce,
 			Severity: model.SevHigh, Phase: model.PhaseCredential, Evidence: fmt.Sprintf("%s内登录提交 %d 次，401 响应 %d 次，最近路径 %s", win, w.login, w.n401, Printable(path, 80))}
 	})
-	fire(bitBruteOK, bruteOK, func() model.Hit {
+	fire(bitBruteOK, previous > 0, func() model.Hit {
 		return model.Hit{RuleID: "bhv-webbrute-ok", Name: "暴力破解疑似成功", Category: CatBruteForce, Severity: model.SevCritical,
 			Phase: model.PhaseCredential, Result: model.ResultSuccess,
-			Evidence: fmt.Sprintf("连续 %d 次登录失败后 %s 返回与失败时不同的响应码 %d", w.login-1, Printable(path, 80), ev.Status)}
+			Evidence: fmt.Sprintf("同一站点的 %s 已提交登录 %d 次，本次返回与此前主要响应不同的响应码 %d", Printable(path, 80), previous, ev.Status)}
 	})
 	fire(bit5xx, w.n5xx >= b.th.Server5xx && !b.outage(ev.Host), func() model.Hit {
 		return model.Hit{RuleID: "bhv-5xx", Name: "异常请求引发大量服务端错误", Category: CatProtocol,
@@ -462,17 +477,18 @@ func (b *Behavior) observeWeb(ev *model.Event, sig scanSignals) []model.Hit {
 // distBrute 检测分布式暴力破解（撞库）：同一登录接口在窗口内收到大量来自不同来源的失败登录（401 / 403 / 429）。
 // 达到阈值后，继续参与的每个来源各告警一次。
 func (b *Behavior) distBrute(ev *model.Event, path string) (model.Hit, bool) {
-	key := ev.Host + " " + path
+	// 只有明确失败的登录才消耗有限的全局窗口。正常登录也不应推进或重置失败窗口。
+	if ev.Status != 401 && ev.Status != 403 && ev.Status != 429 {
+		return model.Hit{}, false
+	}
+	key := loginKey{ev.Host, path}
 	lw := b.logins[key]
 	if lw == nil || outside(ev.Time, lw.start, b.th.DistWindow) {
 		if lw == nil && len(b.logins) >= 5000 {
 			return model.Hit{}, false
 		}
-		lw = &loginWin{start: ev.Time, ips: map[string]struct{}{}, alerted: map[string]struct{}{}}
-		b.logins[key] = lw
-	}
-	if ev.Status != 401 && ev.Status != 403 && ev.Status != 429 {
-		return model.Hit{}, false
+		lw = &loginWin{start: ev.Time, ips: map[string]struct{}{}}
+		b.logins[loginKey{strings.Clone(ev.Host), strings.Clone(path)}] = lw
 	}
 	lw.fails++
 	if len(lw.ips) < 20000 {
@@ -483,6 +499,9 @@ func (b *Behavior) distBrute(ev *model.Event, path string) (model.Hit, bool) {
 	}
 	if _, done := lw.alerted[ev.SrcIP]; done || len(lw.alerted) >= 20000 {
 		return model.Hit{}, false
+	}
+	if lw.alerted == nil {
+		lw.alerted = make(map[string]struct{})
 	}
 	lw.alerted[ev.SrcIP] = struct{}{}
 	return model.Hit{RuleID: "bhv-distbrute", Name: "分布式暴力破解/撞库", Category: CatBruteForce, Severity: model.SevHigh,
@@ -740,7 +759,80 @@ func looksLikeLoginSuccess(prev map[int]int, status int) bool {
 			dominant, domN = s, n
 		}
 	}
-	return dominant != status && prev[status]*10 <= total && domN*10 >= total*8
+	// 缺失状态码、服务端故障后恢复均不能作为失败登录的依据。
+	return dominant >= 200 && dominant < 500 && dominant != status && prev[status]*10 <= total && domN*10 >= total*8
+}
+
+// recordTarget 在单个目的地址和端口的常见情形下只更新窗口内的字段。
+// 切换到多目标后仍按端口、主机、认证服务三个独立上限统计。
+func (w *fwWin) recordTarget(k dstKey, auth bool, maxPorts, maxHosts int) int {
+	if k.port <= 0 {
+		return 0
+	}
+	if w.ports == nil {
+		if w.first.port == 0 {
+			w.first = dstKey{strings.Clone(k.ip), k.port}
+		}
+		if k == w.first {
+			if auth {
+				w.firstAuth++
+			}
+			return w.firstAuth
+		}
+		w.ports = map[int]struct{}{w.first.port: {}}
+		if w.first.ip != "" {
+			w.sweep = map[int]map[string]struct{}{w.first.port: {w.first.ip: {}}}
+		}
+		if w.firstAuth != 0 {
+			w.authHost = map[dstKey]int{w.first: w.firstAuth}
+		}
+		w.first, w.firstAuth = dstKey{}, 0
+	}
+	if len(w.ports) < maxPorts {
+		w.ports[k.port] = struct{}{}
+	}
+	if k.ip != "" {
+		if w.sweep == nil {
+			w.sweep = make(map[int]map[string]struct{})
+		}
+		s := w.sweep[k.port]
+		if s == nil && len(w.sweep) < 64 {
+			s = make(map[string]struct{})
+			w.sweep[k.port] = s
+		}
+		if s != nil && len(s) < maxHosts {
+			if _, seen := s[k.ip]; !seen {
+				k.ip = strings.Clone(k.ip)
+				s[k.ip] = struct{}{}
+			}
+		}
+	}
+	if !auth {
+		return 0
+	}
+	if w.authHost == nil {
+		w.authHost = make(map[dstKey]int)
+	}
+	n, seen := w.authHost[k]
+	if !seen && len(w.authHost) >= maxAuthHosts {
+		return 0
+	}
+	w.authHost[k] = n + 1
+	return n + 1
+}
+
+func (w *fwWin) portCount() int {
+	if w.first.port != 0 {
+		return 1
+	}
+	return len(w.ports)
+}
+
+func (w *fwWin) hostCount(port int) int {
+	if w.first.port == port && w.first.ip != "" {
+		return 1
+	}
+	return len(w.sweep[port])
 }
 
 func (b *Behavior) observeFw(ev *model.Event) []model.Hit {
@@ -758,41 +850,10 @@ func (b *Behavior) observeFw(ev *model.Event) []model.Hit {
 		w.webOK++
 	}
 	highScan := b.th.PortScanPorts * 5
-	if ev.DstPort > 0 {
-		if len(w.ports) < highScan {
-			if w.ports == nil {
-				w.ports = map[int]struct{}{}
-			}
-			w.ports[ev.DstPort] = struct{}{}
-		}
-		if ev.DstIP != "" {
-			if w.sweep == nil {
-				w.sweep = map[int]map[string]struct{}{}
-			}
-			s := w.sweep[ev.DstPort]
-			if s == nil && len(w.sweep) < 64 {
-				s = map[string]struct{}{}
-				w.sweep[ev.DstPort] = s
-			}
-			if s != nil && len(s) < b.th.HostSweep {
-				s[ev.DstIP] = struct{}{}
-			}
-		}
-		// 内部来源被策略放行的连接是业务访问（应用服务器的连接池、定时任务连数据库），连接次数不能说明暴力破解；
-		// 只统计被拒绝的。外部来源的放行连接照常统计
-		if _, ok := authPorts[ev.DstPort]; ok && !(internal && ev.Action == model.ActionAllow) {
-			if w.auth == nil {
-				w.auth, w.authHost = map[int]int{}, map[string]int{}
-			}
-			// 按「同一主机的同一端口」计数：暴力破解是对一个服务反复尝试；对大量主机各连几次是横向扫描，
-			// 由 bhv-hostsweep 判断。累加到端口上会把互联网背景扫描误判为暴力破解
-			key := strconv.Itoa(ev.DstPort) + "/" + ev.DstIP
-			if _, seen := w.authHost[key]; seen || len(w.authHost) < maxAuthHosts {
-				w.authHost[key]++
-				w.auth[ev.DstPort] = max(w.auth[ev.DstPort], w.authHost[key])
-			}
-		}
-	}
+	// 认证服务只累计同一主机、同一端口，跳过内部已放行的业务连接和无法确定目的主机的日志。
+	name, auth := authPorts[ev.DstPort]
+	auth = auth && ev.DstIP != "" && !(internal && ev.Action == model.ActionAllow)
+	conns := w.recordTarget(dstKey{ev.DstIP, ev.DstPort}, auth, highScan, b.th.HostSweep)
 	win := fmtDur(b.th.FwWindow)
 	var hits []model.Hit
 	fire := func(bit int, cond bool, mk func() model.Hit) {
@@ -803,7 +864,7 @@ func (b *Behavior) observeFw(ev *model.Event) []model.Hit {
 			hits = append(hits, h)
 		}
 	}
-	nPorts := len(w.ports)
+	nPorts := w.portCount()
 	// 来自互联网的扫描是常态，低一级：只有内网来源的扫描才是需要优先处理的横向移动信号
 	external := !internal
 	sev, sweepSev := model.SevMedium, model.SevMedium
@@ -823,16 +884,16 @@ func (b *Behavior) observeFw(ev *model.Event) []model.Hit {
 		return model.Hit{RuleID: "bhv-portscan", Name: "端口扫描", Category: CatPortScan,
 			Severity: sev, Phase: model.PhaseRecon, Evidence: fmt.Sprintf("%s内探测 %d 个以上不同端口（大范围扫描），最近目标 %s", win, nPorts, ev.Target())}
 	})
-	if s := w.sweep[ev.DstPort]; len(s) >= b.th.HostSweep {
+	if n := w.hostCount(ev.DstPort); n >= b.th.HostSweep {
 		fire(bitSweep, true, func() model.Hit {
 			return model.Hit{RuleID: "bhv-hostsweep", Name: "主机存活/横向扫描", Category: CatHostSweep,
-				Severity: sweepSev, Phase: model.PhaseRecon, Evidence: fmt.Sprintf("%s内对 %d 台以上主机的 %d 端口发起连接", win, len(s), ev.DstPort)}
+				Severity: sweepSev, Phase: model.PhaseRecon, Evidence: fmt.Sprintf("%s内对 %d 台以上主机的 %d 端口发起连接", win, n, ev.DstPort)}
 		})
 	}
-	if name, ok := authPorts[ev.DstPort]; ok && w.auth[ev.DstPort] >= b.th.BruteConns {
+	if auth && conns >= b.th.BruteConns {
 		fire(bitFwBrute, true, func() model.Hit {
 			return model.Hit{RuleID: "bhv-fwbrute", Name: name + "暴力破解", Category: CatBruteForce,
-				Severity: model.SevMedium, Phase: model.PhaseCredential, Evidence: fmt.Sprintf("%s内对同一主机的 %s 端口发起 %d 次连接（防火墙日志只能看到连接次数，看不到认证结果）", win, name, w.auth[ev.DstPort])}
+				Severity: model.SevMedium, Phase: model.PhaseCredential, Evidence: fmt.Sprintf("%s内对同一主机的 %s 端口发起 %d 次连接（防火墙日志只能看到连接次数，看不到认证结果）", win, name, conns)}
 		})
 	}
 	// 事件多但分散在大量端口 / 主机上的是高速扫描（已由端口扫描、主机扫描告警），不是洪泛：
@@ -856,8 +917,11 @@ func (b *Behavior) observeFw(ev *model.Event) []model.Hit {
 
 // scanLike 判断窗口内的连接是否分散在大量端口或主机上（扫描），而不是集中打向少数目标。
 func (b *Behavior) scanLike(w *fwWin) bool {
-	if len(w.ports) >= b.th.PortScanPorts {
+	if w.portCount() >= b.th.PortScanPorts {
 		return true
+	}
+	if w.first.port != 0 {
+		return w.hostCount(w.first.port) >= b.th.HostSweep
 	}
 	hosts := map[string]struct{}{}
 	for _, s := range w.sweep {
@@ -890,7 +954,7 @@ func (b *Behavior) SweepHosts(src string, port int) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if w := b.fw[src]; w != nil {
-		return len(w.sweep[port])
+		return w.hostCount(port)
 	}
 	return 0
 }

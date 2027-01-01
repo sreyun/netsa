@@ -3,6 +3,7 @@ package detect
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"path"
 	"sort"
 	"strings"
@@ -130,7 +131,20 @@ func (b *Behavior) observeExfil(ev *model.Event) (model.Hit, bool) {
 	return model.Hit{RuleID: "bhv-exfil", Name: "外发流量突增（疑似数据外传）", Category: CatExfil, Severity: sev, Phase: model.PhaseCollection,
 		Result: fwResult(ev),
 		Evidence: fmt.Sprintf("%s内 %s 向外发送 %s（%s），%d 个会话；主要目的地址 %s（%s，%d%%）", fmtDur(b.th.ExfilWindow), ev.SrcIP,
-			fmtBytes(total), base, sessions, top, fmtBytes(topBytes), min(topBytes*100/max(total, 1), 100))}, true
+			fmtBytes(total), base, sessions, top, fmtBytes(topBytes), bytePercent(topBytes, total))}, true
+}
+
+// bytePercent 计算已封顶的累计字节占比，避免先乘 100 使大计数溢出。
+func bytePercent(part, total int64) int64 {
+	if part <= 0 || total <= 0 {
+		return 0
+	}
+	if part >= total {
+		return 100
+	}
+	hi, lo := bits.Mul64(uint64(part), 100)
+	q, _ := bits.Div64(hi, lo, uint64(total))
+	return int64(q)
 }
 
 // windowShare 返回一个统计窗口内的量：长连接结束时一次性报告的字节数、包数按持续时间平均折算，
