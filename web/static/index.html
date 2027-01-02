@@ -107,14 +107,30 @@
     <div class="exec-hero" id="execHero"></div>
     <section class="pulse-strip" id="riskPulse" aria-label="攻击脉冲" hidden>
       <div class="pulse-kpi">
-        <span>攻击脉冲 <small id="pulseWindow"></small></span>
-        <div><strong id="pulseTotal"></strong><span>次攻击</span><b id="pulseHigh"></b></div>
+        <div class="pulse-title">攻击脉冲<select id="pulseWindow" aria-label="攻击脉冲和流量趋势时间范围" aria-controls="pulseBars cTrend"></select></div>
+        <div class="pulse-legend"><span><strong id="pulseTotal"></strong> 次攻击</span><span id="pulseHigh"></span></div>
       </div>
-      <div class="pulse-plot">
-        <div id="pulseBars" role="group" aria-label="选择时段查看告警"></div>
-        <div class="pulse-axis"><span id="pulseFrom"></span><span>点选时段查看告警</span><span id="pulseTo"></span></div>
+      <div class="pulse-plot" hidden>
+        <div class="pulse-track">
+          <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <defs><linearGradient id="pulseFade" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" stop-color="currentColor" stop-opacity=".18"/>
+              <stop offset="1" stop-color="currentColor" stop-opacity=".01"/>
+            </linearGradient></defs>
+            <path class="pulse-grid" d="M0 10H1000 M0 50H1000 M0 90H1000"/>
+            <path id="pulseArea" fill="url(#pulseFade)"/>
+            <path id="pulseLine" fill="none" stroke="currentColor"/>
+            <path id="pulseRiskLine" fill="none" stroke="currentColor"/>
+          </svg>
+          <div id="pulseBars" role="group" aria-label="用左右方向键选择时段，回车查看告警"></div>
+          <button type="button" id="pulsePreview" tabindex="-1" hidden>
+            <strong></strong><b>查看告警 ›</b><span></span>
+          </button>
+        </div>
+        <div class="pulse-axis"><span id="pulseFrom"></span><span id="pulseStep"></span><span id="pulseTo"></span></div>
       </div>
-      <button type="button" id="pulsePeak" class="pulse-peak"><span></span><strong></strong></button>
+      <button type="button" id="pulsePeak" class="pulse-peak" hidden><span></span><strong></strong></button>
+      <div id="pulseStatus" role="status" hidden></div>
     </section>
     <div class="panel cyber-flow-panel" id="cyberFlowPanel">
       <h3>全链路安全数据流向与主动防御闭环

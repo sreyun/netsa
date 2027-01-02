@@ -43,7 +43,7 @@ services:
   netsa:
     <<: *hardening
     # 生产环境强烈建议在 .env 中固定明确版本标签，便于审计与一键回滚，例如：
-    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.2.0
+    #   NETSA_IMAGE=swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:2.2.1
     image: ${NETSA_IMAGE:-swr.cn-east-3.myhuaweicloud.com/sreyun/netsa:latest}
     container_name: netsa
     restart: unless-stopped

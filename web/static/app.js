@@ -799,11 +799,23 @@ chartSetup.cGauge = (c) => c.getZr().on('click', () => {
 });
 
 let trendMinutes = 360;
-$$('#trendRange button').forEach((b) => b.addEventListener('click', () => {
-  trendMinutes = +b.dataset.m;
-  $$('#trendRange button').forEach((x) => x.classList.toggle('active', x === b));
+const pulseWindow = $('#pulseWindow');
+function chooseTrend(minutes) {
+  trendMinutes = minutes;
+  pulseWindow.value = String(minutes);
+  $$('#trendRange button').forEach((b) => {
+    b.classList.toggle('active', +b.dataset.m === minutes);
+    b.setAttribute('aria-pressed', String(+b.dataset.m === minutes));
+  });
   loadTrend().catch(console.error);
-}));
+}
+$$('#trendRange button').forEach((b) => {
+  const selected = +b.dataset.m === trendMinutes;
+  b.setAttribute('aria-pressed', String(selected));
+  pulseWindow.add(new Option(b.textContent, b.dataset.m, selected, selected));
+  b.addEventListener('click', () => chooseTrend(+b.dataset.m));
+});
+pulseWindow.addEventListener('change', () => chooseTrend(+pulseWindow.value));
 // ---------------- 态势研判 ----------------
 // 总览顶部的研判条：近 1 小时攻击量环比、新增与活跃的高危攻击源、疑似成功攻击、失陷资产与安全评分，均可点击下钻。
 async function loadSituationAssess() {
@@ -865,17 +877,49 @@ chartSetup.cTrend = (c) => c.getZr().on('click', (e) => {
   const step = trendData.length > 1 ? trendData[1].t - trendData[0].t : 60;
   drillTo('alerts', { params: { from: b.t, to: b.t + step }, label: `时间段 ${fmtHM(b.t)} ~ ${fmtHM(b.t + step)}（攻击 ${num(b.attacks)} 次）` });
 });
-// 复用趋势接口的实际时段，按时间顺序分箱。柱高是攻击计数，红色部分是高危与严重。
-function renderPulse(data, minutes) {
-  const root = $('#riskPulse');
-  root.hidden = !data.length;
-  if (!data.length) return;
+// 时间轴接口按最新日志时间返回连续的等距桶。缺失、乱序或异常计数不能当作零攻击。
+function validTimeline(rows) {
+  if (!Array.isArray(rows) || rows.length > 360) return false;
+  const step = rows.length > 1 ? rows[1]?.t - rows[0]?.t : 60;
+  if (!Number.isSafeInteger(step) || step < 60 || step % 60) return false;
+  const count = (n) => Number.isSafeInteger(n) && n >= 0;
+  let total = 0;
+  for (const [i, b] of rows.entries()) {
+    if (!b || !count(b.t) || !Number.isFinite(new Date((b.t + step) * 1000).getTime())
+      || (i && b.t !== rows[i - 1].t + step)) return false;
+    if (!count(b.attacks) || !count(b.web) || !count(b.fw) || !Array.isArray(b.sev)
+      || !count(b.sev[3]) || !count(b.sev[4]) || b.sev[3] + b.sev[4] > b.attacks) return false;
+    total += b.attacks;
+  }
+  return count(total);
+}
+
+const pulseBars = $('#pulseBars');
+const pulsePreview = $('#pulsePreview');
+const pulsePeak = $('#pulsePeak');
+function pulseStatus(message) {
+  $('#riskPulse').hidden = false;
+  $('#pulseStatus').hidden = !message;
+  $('#pulseStatus').textContent = message;
+  $('.pulse-legend').hidden = $('.pulse-plot').hidden = pulsePeak.hidden = !!message;
+  if (message) {
+    previewBin(null);
+    pulseBars.replaceChildren();
+    pulsePeak.disabled = true;
+    $('#pulseTotal').textContent = $('#pulseHigh').textContent = '';
+  }
+}
+
+function renderPulse(data) {
+  pulseStatus('');
   const step = data.length > 1 ? data[1].t - data[0].t : 60;
-  const count = Math.min(8, data.length);
+  // 完整的 1 小时窗口显示 12 段，6 小时、24 小时、7 天显示 24 段。短样本保留原有分组。
+  const count = Math.min(data.length, data.length <= 24 ? 8 : data.length <= 120 ? 12 : 24);
   const bins = Array.from({ length: count }, (_, k) => {
     const start = Math.floor(k * data.length / count);
     const end = Math.floor((k + 1) * data.length / count);
-    const bin = { from: data[start].t, to: data[end - 1].t + step, total: 0, high: 0 };
+    const bin = { from: data[start].t, to: data[end - 1].t + step, total: 0, high: 0,
+      x: (start + end) * 500 / data.length, width: end - start };
     for (let j = start; j < end; j++) {
       bin.total += data[j].attacks;
       bin.high += data[j].sev[3] + data[j].sev[4];
@@ -883,62 +927,144 @@ function renderPulse(data, minutes) {
     return bin;
   });
   const peak = bins.reduce((best, b) => b.total >= best.total ? b : best);
-  $('#pulseWindow').textContent = $('#trendRange [data-m="' + minutes + '"]').textContent + ' 窗口';
-  $('#pulseTotal').textContent = num(bins.reduce((n, b) => n + b.total, 0));
-  $('#pulseHigh').textContent = '高危及以上 ' + num(bins.reduce((n, b) => n + b.high, 0));
+  const total = bins.reduce((n, b) => n + b.total, 0);
+  const high = bins.reduce((n, b) => n + b.high, 0);
+  $('#pulseTotal').textContent = numShort(total);
+  $('#pulseHigh').textContent = '高危及以上 ' + numShort(high);
+  $('.pulse-legend').title = `攻击 ${num(total)} 次 · 高危及以上 ${num(high)} 次`;
   $('#pulseFrom').textContent = fmtHM(bins[0].from);
   $('#pulseTo').textContent = fmtHM(bins[count - 1].to);
-  const plot = $('#pulseBars');
-  const peakBtn = $('#pulsePeak');
+  const interval = data.length * step / (60 * count);
+  $('#pulseStep').textContent = data.length % count ? `${count} 个时段`
+    : interval % 60 ? `每 ${interval} 分钟` : `每 ${interval / 60} 小时`;
+
+  // 两条线共用零基线和峰值刻度。按真实时段中心定位，首尾各延展至时段边缘。
+  const y = (value) => 90 - value * 80 / (peak.total || 1);
+  const line = (key) => `M0 ${y(bins[0][key])} ` + bins.map((b) => `L${b.x} ${y(b[key])}`).join(' ') + ' H1000';
+  const attacks = line('total');
+  $('#pulseLine').setAttribute('d', attacks);
+  $('#pulseArea').setAttribute('d', attacks + ' V90 H0 Z');
+  $('#pulseRiskLine').setAttribute('d', high ? line('high') : '');
   const bindBin = (button, b) => {
-    const label = fmtHM(b.from) + ' 至 ' + fmtHM(b.to) + ' · 攻击 ' + num(b.total) + ' 次 · 高危及以上 ' + num(b.high) + ' 次';
-    button.title = label;
-    button.setAttribute('aria-label', (button === peakBtn ? '峰值时段 ' : '') + label + (b.total ? '，查看告警' : ''));
+    const from = fmtHM(b.from), to = fmtHM(b.to);
+    const range = from + ' – ' + (from.slice(0, 5) === to.slice(0, 5) ? to.slice(6) : to);
+    const summary = `攻击 ${num(b.total)} 次 · 高危及以上 ${num(b.high)} 次`;
+    const label = range + ' · ' + summary;
+    button.setAttribute('aria-label', (b === peak && b.total ? '峰值时段 ' : '') + label + (b.total ? '，查看告警' : ''));
+    button.setAttribute('aria-disabled', String(!b.total));
     button.dataset.from = b.from;
     button.dataset.to = b.to;
-    button.disabled = !b.total;
+    button.dataset.summary = summary;
+    button.dataset.range = range;
+    return range;
   };
-  // 数值刷新时保留键盘焦点，避免整块替换 DOM。
-  while (plot.children.length > count) plot.lastElementChild.remove();
+  // 原位更新，避免轮询重建按钮抢走键盘焦点。
+  while (pulseBars.children.length > count) pulseBars.lastElementChild.remove();
+  const focused = pulseBars.contains(document.activeElement) ? document.activeElement : null;
   bins.forEach((b, j) => {
-    let bar = plot.children[j];
+    let bar = pulseBars.children[j];
     if (!bar) {
       bar = document.createElement('button');
       bar.type = 'button';
-      bar.innerHTML = '<i><i></i></i>';
-      plot.appendChild(bar);
+      pulseBars.appendChild(bar);
     }
     bindBin(bar, b);
+    bar.tabIndex = (focused ? bar === focused : b === peak) ? 0 : -1;
     bar.classList.toggle('peak', b === peak && !!b.total);
-    bar.firstElementChild.style.height = b.total ? Math.max(5, 100 * b.total / peak.total) + '%' : '0';
-    bar.firstElementChild.firstElementChild.style.height = b.total ? 100 * b.high / b.total + '%' : '0';
+    bar.style.flexGrow = b.width;
+    bar.style.setProperty('--point', y(b.total) + '%');
+    bar.dataset.x = b.x / 10 + '%';
   });
-  bindBin(peakBtn, peak);
-  $('#pulsePeak span').textContent = peak.total ? '峰值时段 · ' + num(peak.total) + ' 次 ↗' : '暂无攻击';
-  $('#pulsePeak strong').textContent = peak.total ? fmtHM(peak.from) + ' – ' + fmtHM(peak.to) : '窗口内未记录攻击';
+  const range = bindBin(pulsePeak, peak);
+  pulsePeak.disabled = !peak.total;
+  $('#pulsePeak span').textContent = peak.total ? `峰值 · ${numShort(peak.total)} 次` : '暂无攻击';
+  $('#pulsePeak strong').textContent = peak.total ? range : '当前时段无告警';
+  if (!pulsePreview.hidden) previewBin($('.is-current', pulseBars));
 }
+
+// 键盘与鼠标直接下钻。触屏先展示时段详情，可再点时段或点浮层进入告警。
+function previewBin(button) {
+  const prev = $('.is-current', pulseBars);
+  if (prev !== button) prev?.classList.remove('is-current');
+  pulsePreview.hidden = !button;
+  if (!button) return;
+  button.classList.add('is-current');
+  pulsePreview.style.setProperty('--x', button.dataset.x);
+  pulsePreview.disabled = button.getAttribute('aria-disabled') === 'true';
+  $('#pulsePreview strong').textContent = button.dataset.range;
+  $('#pulsePreview span').textContent = button.dataset.summary;
+  $('#pulsePreview b').hidden = pulsePreview.disabled;
+}
+pulseBars.addEventListener('keydown', (e) => {
+  const b = e.target;
+  const next = { ArrowLeft: b.previousElementSibling, ArrowRight: b.nextElementSibling,
+    Home: pulseBars.firstElementChild, End: pulseBars.lastElementChild }[e.key];
+  if (e.key === 'Escape') previewBin(null);
+  if (next) {
+    e.preventDefault();
+    next.focus();
+  }
+});
+pulseBars.addEventListener('focusin', (e) => {
+  $('button[tabindex="0"]', pulseBars)?.setAttribute('tabindex', '-1');
+  e.target.tabIndex = 0;
+  previewBin(e.target);
+});
+pulseBars.addEventListener('focusout', (e) => {
+  if (e.relatedTarget !== pulsePreview) previewBin(null);
+});
+// 某些触屏浏览器点击按钮时会先移走焦点，保留提示直到 click 完成。
+pulsePreview.addEventListener('mousedown', (e) => e.preventDefault());
+pulseBars.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'mouse' && e.target.matches('button')) previewBin(e.target);
+});
+$('.pulse-track').addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse') previewBin(pulseBars.contains(document.activeElement) ? document.activeElement : null);
+});
+let firstTouch = false;
+document.addEventListener('pointerdown', (e) => {
+  firstTouch = e.pointerType === 'touch' && pulseBars.contains(e.target) && !e.target.classList.contains('is-current');
+  if (!pulsePreview.hidden && !e.target.closest('.pulse-track')) previewBin(null);
+});
 $('#riskPulse').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-from]');
-  if (b && !b.disabled) drillTo('alerts', {
-    params: { from: +b.dataset.from, to: +b.dataset.to }, label: b.title,
-  });
+  const b = pulsePreview.contains(e.target) ? $('.is-current', pulseBars) : e.target.closest('button[data-from]');
+  if (!b) return;
+  if (firstTouch && e.detail && pulseBars.contains(b)) {
+    firstTouch = false;
+    previewBin(b);
+    return;
+  }
+  if (b.getAttribute('aria-disabled') === 'true' || b.disabled) return;
+  previewBin(null);
+  drillTo('alerts', { params: { from: +b.dataset.from, to: +b.dataset.to }, label: b.dataset.range + ' · ' + b.dataset.summary });
 });
 
-let trendRequest = null, trendSignature = '';
+let trendRequest = null, trendSignature = '', renderedMinutes;
 function loadTrend() {
   const minutes = trendMinutes;
   if (trendRequest?.minutes === minutes) return trendRequest.promise;
   const request = { minutes };
   trendRequest = request;
-  request.promise = api('/api/timeline?minutes=' + minutes).then((rows) => {
+  if (renderedMinutes !== undefined && renderedMinutes !== minutes) {
+    trendData = [];
+    trendSignature = '';
+    charts.cTrend?.clear();
+    pulseStatus('正在切换时间范围…');
+  }
+  const display = (rows, error = '') => {
     if (request !== trendRequest || minutes !== trendMinutes) return;
-    const data = rows || [];
-    const sig = JSON.stringify([minutes, TEXT, GRID_LINE, data[0] && fmtHM(data[0].t), data]);
-    if (sig === trendSignature && charts.cTrend) return;
-    renderPulse(data, minutes);
+    renderedMinutes = minutes;
+    if (rows != null && !validTimeline(rows)) error = '时间序列异常，等待刷新';
+    const data = error ? [] : rows || [];
+    const sig = JSON.stringify([minutes, TEXT, GRID_LINE, error, data[0] && fmtHM(data[0].t), data]);
+    if (sig === trendSignature && charts.cTrend && chartHealthy(charts.cTrend)) return;
+    if (data.length) renderPulse(data);
+    else pulseStatus(error || '暂无日志数据');
     drawTrend(data);
     trendSignature = sig;
-  }).finally(() => { if (request === trendRequest) trendRequest = null; });
+  };
+  request.promise = api('/api/timeline?minutes=' + minutes).then(display, () => display(null, '趋势加载失败，等待重试'))
+    .finally(() => { if (request === trendRequest) trendRequest = null; });
   return request.promise;
 }
 function drawTrend(data) {
